@@ -460,6 +460,17 @@ if strings.HasPrefix(userAgent, "OTel OTLP Exporter Go") {
 
 If you see infinite loops, check the exporter's user-agent string.
 
+### No Spans for AWS Lambda Runtime API Requests
+
+Inside an AWS Lambda execution environment, the client hook skips requests to the
+[Runtime API](https://docs.aws.amazon.com/lambda/latest/dg/runtimes-api.html), the host and
+port in `AWS_LAMBDA_RUNTIME_API`. A Lambda runtime client such as `aws-lambda-go` asks that
+API for the next event and posts the result to it. These requests are not calls the function
+makes, and the request for the next event stays open while the environment is frozen.
+
+The invocation itself is traced by the
+[`aws-lambda-go` instrumentation](../../../github.com/aws/aws-lambda-go/otelclambda/README.md).
+
 ## Future Enhancements
 
 ### Planned Features

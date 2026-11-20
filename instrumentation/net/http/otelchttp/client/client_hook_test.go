@@ -189,6 +189,22 @@ func TestBeforeRoundTrip(t *testing.T) {
 			expectSpan: false,
 		},
 		{
+			name: "Lambda Runtime API request filtered",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+				t.Setenv("AWS_LAMBDA_RUNTIME_API", "127.0.0.1:9001")
+			},
+			setupRequest: func() *http.Request {
+				req, _ := http.NewRequest(
+					http.MethodGet,
+					"http://127.0.0.1:9001/2018-06-01/runtime/invocation/next",
+					nil,
+				)
+				return req
+			},
+			expectSpan: false,
+		},
+		{
 			name: "request under an otelhttp client span is skipped",
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
@@ -226,6 +242,22 @@ func TestBeforeRoundTrip(t *testing.T) {
 					trace.WithSpanKind(trace.SpanKindClient))
 				t.Cleanup(func() { span.End() })
 				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/path", nil)
+				return req
+			},
+			expectSpan: true,
+		},
+		{
+			name: "request to another host inside Lambda",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+				t.Setenv("AWS_LAMBDA_RUNTIME_API", "127.0.0.1:9001")
+			},
+			setupRequest: func() *http.Request {
+				req, _ := http.NewRequest(
+					http.MethodGet,
+					"http://127.0.0.1:9002/2018-06-01/runtime/invocation/next",
+					nil,
+				)
 				return req
 			},
 			expectSpan: true,
