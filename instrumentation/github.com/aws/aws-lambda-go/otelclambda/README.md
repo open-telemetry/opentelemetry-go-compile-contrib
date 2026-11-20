@@ -1,0 +1,153 @@
+# aws/aws-lambda-go instrumentation
+
+Compile-time OpenTelemetry instrumentation for
+[`github.com/aws/aws-lambda-go`](https://github.com/aws/aws-lambda-go).
+
+It creates one `SERVER` span per invocation, makes it the parent of everything the handler
+does, and flushes telemetry before Lambda can freeze the execution environment.
+
+| Target | Hook | Notes |
+| --- | --- | --- |
+| `lambda.callBytesHandlerFunc` | before, after | Starts and ends the invocation span. Every `lambda.Start*` entry point reaches this function once per invocation. It recovers a panic of the handler itself and returns it as an error, so a panic ends the span the same way a returned error does. |
+| `lambda.handleInvoke` | after | Flushes telemetry. The function returns after the response or the error is posted to the Runtime API and before the next event is requested, also when the handler panicked. |
+
+Both targets are unexported functions.
+
+## Invocation span
+
+The span is named after the function (`AWS_LAMBDA_FUNCTION_NAME`). For an API Gateway event
+with a route, the name is the route, for example `/pets/{id}`.
+
+| Attribute | Value |
+| --- | --- |
+| `faas.trigger` | `http` for API Gateway (REST and HTTP), Application Load Balancer and function URL events, `other` for every other event. |
+| `faas.invocation_id` | The AWS request ID. |
+| `faas.coldstart` | `true` for the first invocation of an execution environment, unless it was initialized with provisioned concurrency. |
+| `aws.lambda.invoked_arn` | The ARN the function was invoked with. |
+| `cloud.resource_id` | The invoked ARN. An alias or other qualifier is replaced by the function version (`AWS_LAMBDA_FUNCTION_VERSION`), because an alias moves between versions. |
+| `cloud.account.id` | The account ID in the invoked ARN. |
+| `error.type` | Set when the invocation failed, see [Errors](#errors). |
+
+The trigger is read from the shape of the payload. Mapping the remaining triggers to
+`pubsub`, `datasource` and `timer` is a follow-up.
+
+### HTTP events
+
+A span for an HTTP event also carries HTTP server attributes. Each is set only when the
+event holds its value.
+
+| Attribute | API Gateway REST API, HTTP API (1.0) | HTTP API (2.0), function URL | Application Load Balancer |
+| --- | --- | --- | --- |
+| `http.request.method` | `httpMethod` | `requestContext.http.method` | `httpMethod` |
+| `http.route` | `resource` | `routeKey` without the method, not for `$default` | not set |
+| `url.path` | `path` | `rawPath` | `path` |
+| `url.query` | query parameters, encoded and ordered by key | `rawQueryString` | query parameters as received, ordered by key |
+| `url.scheme` | `X-Forwarded-Proto`, else `https` | `X-Forwarded-Proto`, else `https` | `X-Forwarded-Proto` |
+| `server.address` | `requestContext.domainName`, else `Host` | `requestContext.domainName`, else `Host` | `Host` |
+| `server.port` | `X-Forwarded-Port` | `X-Forwarded-Port` | `X-Forwarded-Port` |
+| `client.address` | `requestContext.identity.sourceIp` | `requestContext.http.sourceIp` | first address in `X-Forwarded-For` |
+| `user_agent.original` | `User-Agent` | `User-Agent` | `User-Agent` |
+| `network.protocol.version` | `requestContext.protocol` | `requestContext.http.protocol` | not set |
+
+`http.response.status_code` is the `statusCode` of the response the handler returned. A
+status code of 500 or above sets the span status to `Error` and `error.type` to the status
+code. A streamed response (`events.LambdaFunctionURLStreamingResponse`, or any other
+`io.Reader`) is not read, so its span has no status code.
+
+The values of the query parameters that the URL semantic conventions list as sensitive
+(`sig`, `Signature`, `AWSAccessKeyId`, `X-Amz-Signature`, `X-Amz-Credential`,
+`X-Amz-Security-Token`, `X-Goog-Signature`) are replaced by `REDACTED`.
+
+### Parent
+
+The parent of the span is taken from the first of these sources that holds a span context:
+
+1. W3C `traceparent`, `tracestate` and `baggage` in the Lambda client context.
+2. The headers in the payload of an HTTP event.
+3. The X-Ray trace header of the invocation, only when `OTEL_PROPAGATORS` includes
+   `xray-lambda`.
+
+The semantic conventions do not define the first two sources. The order prefers the context
+of the direct caller over a context that travels inside the event. The first two sources
+are read with the propagators selected by `OTEL_PROPAGATORS`.
+
+The client context fields are read through `LambdaContext.W3C()`, which is in
+aws-lambda-go but not in a release yet
+([aws/aws-lambda-go#646](https://github.com/aws/aws-lambda-go/pull/646)). The hook detects
+the method at run time, so it starts working with the first release that has it.
+
+The instrumentation registers `xray-lambda` as a value of `OTEL_PROPAGATORS`. Lambda sets
+the X-Ray trace header for every invocation, and without active tracing it is not sampled,
+which is why this source is opt-in. The header is read from the handler context and not
+from `_X_AMZN_TRACE_ID`, so it also works when one execution environment serves concurrent
+invocations (`AWS_LAMBDA_MAX_CONCURRENCY` above 1). For other carriers, `xray-lambda`
+behaves like `xray`.
+
+### Errors
+
+When the handler returns an error or panics:
+
+- the span status is `Error` with the error message,
+- `error.type` is the error type that aws-lambda-go reports to Lambda, for example
+  `errorString`,
+- a log record with severity `ERROR` is emitted in the context of the span, with
+  `exception.type`, `exception.message` and, for a panic, `exception.stacktrace`.
+
+The error is not recorded as a span event.
+
+## Resource
+
+The instrumentation registers the resource detector of
+[`go.opentelemetry.io/contrib/detectors/aws/lambda`](https://pkg.go.dev/go.opentelemetry.io/contrib/detectors/aws/lambda).
+It adds `cloud.provider`, `cloud.region`, `faas.name`, `faas.version`, `faas.instance` and
+`faas.max_memory`. `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` still win.
+
+## Flush
+
+Lambda freezes the execution environment between invocations, so telemetry that is still in
+a batch processor would be exported with the next invocation, or lost. The hook calls
+`runtime.ForceFlush` after every invocation with a timeout of 5 seconds. The flush runs
+after the response is posted, so it does not delay the response. It does delay the next
+invocation of the environment and it counts towards the billed duration.
+
+Go runtime metrics are on by default, so every flush exports metrics even when the function
+recorded none. Set `OTEL_GO_DISABLED_INSTRUMENTATIONS=runtimemetrics` to turn them off.
+
+## No spans for the Runtime API
+
+aws-lambda-go talks to the Lambda Runtime API over `net/http`. The `net/http` client
+instrumentation skips those requests, so the polling for the next event and the posting of
+a result do not show up as client spans.
+
+## Limits
+
+- Only the Runtime API mode is covered, which is what the `provided.al2023` and
+  `provided.al2` runtimes use. The RPC mode of the retired `go1.x` runtime does not reach
+  the hooked functions.
+- The span ends when the handler returns. For a streamed response that is before the
+  response body is sent.
+- The instrumentation is trace-only. FaaS metrics are a follow-up.
+
+### Enable / disable
+
+```bash
+export OTEL_GO_ENABLED_INSTRUMENTATIONS=aws_lambda
+export OTEL_GO_DISABLED_INSTRUMENTATIONS=aws_lambda
+```
+
+Instrumentation key: `AWS_LAMBDA` (case-insensitive). A disabled instrumentation creates no
+span, registers no resource detector and does not flush.
+
+## Supported versions
+
+- Module: `github.com/aws/aws-lambda-go`
+- Minimum bound: **v1.37.0**.
+
+## Tests
+
+```bash
+go test -C instrumentation/github.com/aws/aws-lambda-go/otelclambda ./...
+
+# Integration (requires: make build)
+go -C test test -tags=integration -run TestLambdaFunction ./integration/
+```

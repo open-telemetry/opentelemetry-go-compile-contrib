@@ -1,0 +1,23 @@
+version: "v1.2.0"
+
+# Both targets are unexported; re-check them on every aws-lambda-go upgrade.
+aws_lambda_hook_call_handler:
+  target: github.com/aws/aws-lambda-go/lambda
+  version: v1.37.0
+  where:
+    func: callBytesHandlerFunc
+  do:
+    - inject_hooks:
+        before: BeforeCallBytesHandlerFunc
+        after: AfterCallBytesHandlerFunc
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-lambda-go/otelclambda"
+
+aws_lambda_hook_handle_invoke:
+  target: github.com/aws/aws-lambda-go/lambda
+  version: v1.37.0
+  where:
+    func: handleInvoke
+  do:
+    - inject_hooks:
+        after: AfterHandleInvoke
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-lambda-go/otelclambda"

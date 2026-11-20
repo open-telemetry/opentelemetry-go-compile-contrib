@@ -1,0 +1,473 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package otelclambda
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/aws/aws-lambda-go/lambda/messages"
+	"github.com/aws/aws-lambda-go/lambdacontext"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/contrib/propagators/autoprop"
+	"go.opentelemetry.io/contrib/propagators/aws/xray"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+)
+
+const (
+	testFunctionName = "orders"
+	testRequestID    = "8476a536-e9f4-11e8-9739-2dfe598c3fcd"
+	testAliasARN     = "arn:aws:lambda:eu-west-1:123456789012:function:orders:live"
+
+	testTraceID     = "4bf92f3577b34da6a3ce929d0e0e4736"
+	testSpanID      = "00f067aa0ba902b7"
+	testTraceparent = "00-" + testTraceID + "-" + testSpanID + "-01"
+
+	testXRayHeader  = "Root=1-5759e988-bd862e3fe1be46a994272793;Parent=53995c3f42cd8ad8;Sampled=1"
+	testXRayTraceID = "5759e988bd862e3fe1be46a994272793"
+	testXRaySpanID  = "53995c3f42cd8ad8"
+)
+
+// logRecorder keeps the log records the SDK hands to its processors.
+type logRecorder struct {
+	mu      sync.Mutex
+	records []sdklog.Record
+}
+
+func (r *logRecorder) OnEmit(_ context.Context, record *sdklog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.records = append(r.records, record.Clone())
+	return nil
+}
+
+func (*logRecorder) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
+func (*logRecorder) Shutdown(context.Context) error                         { return nil }
+func (*logRecorder) ForceFlush(context.Context) error                       { return nil }
+
+func (r *logRecorder) all() []sdklog.Record {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]sdklog.Record(nil), r.records...)
+}
+
+// setup installs recording providers and resets the state that the hooks keep
+// for the lifetime of a process.
+func setup(t *testing.T) (*tracetest.SpanRecorder, *logRecorder) {
+	t.Helper()
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "aws_lambda")
+	t.Setenv("AWS_LAMBDA_FUNCTION_NAME", testFunctionName)
+	t.Setenv("AWS_LAMBDA_FUNCTION_VERSION", "3")
+
+	spans := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	logs := &logRecorder{}
+	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(logs))
+	otel.SetLoggerProvider(lp)
+	t.Cleanup(func() { _ = lp.Shutdown(context.Background()) })
+
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{}, propagation.Baggage{},
+	))
+
+	initOnce = sync.Once{}
+	invoked.Store(false)
+	t.Cleanup(func() {
+		initOnce = sync.Once{}
+		invoked.Store(false)
+	})
+	return spans, logs
+}
+
+// invocationContext returns a context like the one handleInvoke gives to
+// callBytesHandlerFunc.
+func invocationContext(xrayHeader string) context.Context {
+	ctx := lambdacontext.NewContext(context.Background(), &lambdacontext.LambdaContext{
+		AwsRequestID:       testRequestID,
+		InvokedFunctionArn: testAliasARN,
+	})
+	//nolint:staticcheck // aws-lambda-go stores the header under this plain string key
+	return context.WithValue(ctx, xrayTraceContextKey, xrayHeader)
+}
+
+// invoke runs both hooks around a handler outcome and returns the context the
+// handler would have received.
+func invoke(
+	ctx context.Context,
+	payload string,
+	response *bytes.Buffer,
+	invokeErr *messages.InvokeResponse_Error,
+) context.Context {
+	ictx := hooktest.NewMockHookContext(ctx, []byte(payload), nil)
+	BeforeCallBytesHandlerFunc(ictx, ctx, []byte(payload), nil)
+	handlerCtx, _ := ictx.GetParam(contextParamIndex).(context.Context)
+	if response == nil {
+		AfterCallBytesHandlerFunc(ictx, nil, invokeErr)
+	} else {
+		AfterCallBytesHandlerFunc(ictx, response, invokeErr)
+	}
+	return handlerCtx
+}
+
+func attrMap(attrs []attribute.KeyValue) map[attribute.Key]attribute.Value {
+	m := make(map[attribute.Key]attribute.Value, len(attrs))
+	for _, attr := range attrs {
+		m[attr.Key] = attr.Value
+	}
+	return m
+}
+
+func requireSingleSpan(t *testing.T, spans *tracetest.SpanRecorder) sdktrace.ReadOnlySpan {
+	t.Helper()
+	ended := spans.Ended()
+	require.Len(t, ended, 1)
+	return ended[0]
+}
+
+func TestInvocationSpan(t *testing.T) {
+	spans, logs := setup(t)
+
+	ctx := invocationContext("")
+	handlerCtx := invoke(ctx, `{"Records":[]}`, bytes.NewBufferString(`"done"`), nil)
+
+	span := requireSingleSpan(t, spans)
+	assert.Equal(t, testFunctionName, span.Name())
+	assert.Equal(t, trace.SpanKindServer, span.SpanKind())
+	assert.Equal(t, codes.Unset, span.Status().Code)
+	assert.False(t, span.Parent().IsValid())
+	assert.Equal(t, instrumentationName, span.InstrumentationScope().Name)
+
+	attrs := attrMap(span.Attributes())
+	assert.Equal(t, "other", attrs["faas.trigger"].AsString())
+	assert.Equal(t, testRequestID, attrs["faas.invocation_id"].AsString())
+	assert.True(t, attrs["faas.coldstart"].AsBool())
+	assert.Equal(t, testAliasARN, attrs["aws.lambda.invoked_arn"].AsString())
+	assert.Equal(t, "arn:aws:lambda:eu-west-1:123456789012:function:orders:3", attrs["cloud.resource_id"].AsString())
+	assert.Equal(t, "123456789012", attrs["cloud.account.id"].AsString())
+	assert.NotContains(t, attrs, attribute.Key("http.request.method"))
+
+	require.NotNil(t, handlerCtx)
+	assert.Equal(t, span.SpanContext(), trace.SpanContextFromContext(handlerCtx))
+	// The handler context keeps what aws-lambda-go put into it.
+	lc, ok := lambdacontext.FromContext(handlerCtx)
+	require.True(t, ok)
+	assert.Equal(t, testRequestID, lc.AwsRequestID)
+
+	assert.Empty(t, logs.all())
+}
+
+func TestColdStart(t *testing.T) {
+	t.Run("only the first invocation is a cold start", func(t *testing.T) {
+		spans, _ := setup(t)
+
+		invoke(invocationContext(""), `{}`, nil, nil)
+		invoke(invocationContext(""), `{}`, nil, nil)
+
+		ended := spans.Ended()
+		require.Len(t, ended, 2)
+		assert.True(t, attrMap(ended[0].Attributes())["faas.coldstart"].AsBool())
+		assert.False(t, attrMap(ended[1].Attributes())["faas.coldstart"].AsBool())
+	})
+
+	t.Run("provisioned concurrency has no cold start", func(t *testing.T) {
+		spans, _ := setup(t)
+		t.Setenv("AWS_LAMBDA_INITIALIZATION_TYPE", "provisioned-concurrency")
+
+		invoke(invocationContext(""), `{}`, nil, nil)
+
+		span := requireSingleSpan(t, spans)
+		assert.False(t, attrMap(span.Attributes())["faas.coldstart"].AsBool())
+	})
+}
+
+func TestSpanName(t *testing.T) {
+	tests := []struct {
+		name         string
+		functionName string
+		payload      string
+		want         string
+	}{
+		{
+			name:         "function name",
+			functionName: testFunctionName,
+			payload:      `{}`,
+			want:         testFunctionName,
+		},
+		{
+			name:         "route of an API Gateway event",
+			functionName: testFunctionName,
+			payload:      `{"resource":"/pets/{id}","httpMethod":"GET","requestContext":{}}`,
+			want:         "/pets/{id}",
+		},
+		{
+			name:         "function name for the default route",
+			functionName: testFunctionName,
+			payload:      `{"version":"2.0","routeKey":"$default","requestContext":{"http":{"method":"GET"}}}`,
+			want:         testFunctionName,
+		},
+		{
+			name:    "function name from the invoked ARN",
+			payload: `{}`,
+			want:    "orders",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spans, _ := setup(t)
+			t.Setenv("AWS_LAMBDA_FUNCTION_NAME", tt.functionName)
+
+			invoke(invocationContext(""), tt.payload, nil, nil)
+
+			assert.Equal(t, tt.want, requireSingleSpan(t, spans).Name())
+		})
+	}
+}
+
+func TestSpanNameWithoutFunctionName(t *testing.T) {
+	spans, _ := setup(t)
+	t.Setenv("AWS_LAMBDA_FUNCTION_NAME", "")
+
+	// No Lambda context either, as when the hook runs outside of Lambda.
+	invoke(context.Background(), `{}`, nil, nil)
+
+	span := requireSingleSpan(t, spans)
+	assert.Equal(t, "lambda", span.Name())
+	assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("faas.invocation_id"))
+}
+
+func TestHTTPEventSpan(t *testing.T) {
+	spans, _ := setup(t)
+
+	payload := `{
+		"resource": "/pets/{id}",
+		"path": "/pets/7",
+		"httpMethod": "GET",
+		"headers": {"traceparent": "` + testTraceparent + `", "baggage": "tenant=acme"},
+		"requestContext": {"protocol": "HTTP/1.1"}
+	}`
+	handlerCtx := invoke(invocationContext(""), payload, bytes.NewBufferString(`{"statusCode":404,"body":""}`), nil)
+
+	span := requireSingleSpan(t, spans)
+	assert.Equal(t, "/pets/{id}", span.Name())
+	assert.Equal(t, testTraceID, span.SpanContext().TraceID().String())
+	assert.Equal(t, testSpanID, span.Parent().SpanID().String())
+	assert.True(t, span.Parent().IsRemote())
+	// A client error is not an error of the server.
+	assert.Equal(t, codes.Unset, span.Status().Code)
+
+	attrs := attrMap(span.Attributes())
+	assert.Equal(t, "http", attrs["faas.trigger"].AsString())
+	assert.Equal(t, "/pets/{id}", attrs["http.route"].AsString())
+	assert.Equal(t, int64(404), attrs["http.response.status_code"].AsInt64())
+	assert.NotContains(t, attrs, attribute.Key("error.type"))
+
+	assert.Equal(t, "acme", baggage.FromContext(handlerCtx).Member("tenant").Value())
+}
+
+func TestHTTPResponseStatus(t *testing.T) {
+	const payload = `{"resource":"/pets","httpMethod":"GET","requestContext":{}}`
+
+	t.Run("server error fails the span", func(t *testing.T) {
+		spans, _ := setup(t)
+
+		invoke(invocationContext(""), payload, bytes.NewBufferString(`{"statusCode":503}`), nil)
+
+		span := requireSingleSpan(t, spans)
+		assert.Equal(t, codes.Error, span.Status().Code)
+		attrs := attrMap(span.Attributes())
+		assert.Equal(t, int64(503), attrs["http.response.status_code"].AsInt64())
+		assert.Equal(t, "503", attrs["error.type"].AsString())
+	})
+
+	t.Run("response without a status code", func(t *testing.T) {
+		for _, response := range []string{`"plain"`, `{"statusCode":"200"}`, `{"statusCode":7}`, `not json`} {
+			spans, _ := setup(t)
+
+			invoke(invocationContext(""), payload, bytes.NewBufferString(response), nil)
+
+			span := requireSingleSpan(t, spans)
+			assert.Equal(t, codes.Unset, span.Status().Code, response)
+			assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"), response)
+		}
+	})
+
+	t.Run("streamed response is not read", func(t *testing.T) {
+		spans, _ := setup(t)
+
+		ctx := invocationContext("")
+		ictx := hooktest.NewMockHookContext(ctx, []byte(payload), nil)
+		BeforeCallBytesHandlerFunc(ictx, ctx, []byte(payload), nil)
+		stream := strings.NewReader(`{"statusCode":200}`)
+		AfterCallBytesHandlerFunc(ictx, stream, nil)
+
+		span := requireSingleSpan(t, spans)
+		assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"))
+		assert.Equal(t, len(`{"statusCode":200}`), stream.Len(), "the response must stay unread")
+	})
+
+	t.Run("status code of a non-HTTP event is ignored", func(t *testing.T) {
+		spans, _ := setup(t)
+
+		invoke(invocationContext(""), `{}`, bytes.NewBufferString(`{"statusCode":500}`), nil)
+
+		span := requireSingleSpan(t, spans)
+		assert.Equal(t, codes.Unset, span.Status().Code)
+		assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"))
+	})
+}
+
+func TestInvokeError(t *testing.T) {
+	tests := []struct {
+		name           string
+		invokeErr      *messages.InvokeResponse_Error
+		wantType       string
+		wantStacktrace string
+	}{
+		{
+			name:      "returned error",
+			invokeErr: &messages.InvokeResponse_Error{Message: "order not found", Type: "errorString"},
+			wantType:  "errorString",
+		},
+		{
+			name: "panic",
+			invokeErr: &messages.InvokeResponse_Error{
+				Message: "index out of range",
+				Type:    "runtime.boundsError",
+				StackTrace: []*messages.InvokeResponse_Error_StackFrame{
+					{Path: "github.com/acme/orders/main.go", Line: 42, Label: "handle"},
+					nil,
+					{Path: "github.com/acme/orders/store.go", Line: 7, Label: "(*Store).Get"},
+				},
+				ShouldExit: true,
+			},
+			wantType: "runtime.boundsError",
+			wantStacktrace: "handle\n\tgithub.com/acme/orders/main.go:42\n" +
+				"(*Store).Get\n\tgithub.com/acme/orders/store.go:7\n",
+		},
+		{
+			name:      "error without a type",
+			invokeErr: &messages.InvokeResponse_Error{Message: "boom"},
+			wantType:  "_OTHER",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spans, logs := setup(t)
+
+			invoke(invocationContext(""), `{}`, nil, tt.invokeErr)
+
+			span := requireSingleSpan(t, spans)
+			assert.Equal(t, codes.Error, span.Status().Code)
+			assert.Equal(t, tt.invokeErr.Message, span.Status().Description)
+			assert.Equal(t, tt.wantType, attrMap(span.Attributes())["error.type"].AsString())
+			assert.Empty(t, span.Events(), "the error is a log record, not a span event")
+
+			records := logs.all()
+			require.Len(t, records, 1)
+			record := records[0]
+			assert.Equal(t, log.SeverityError, record.Severity())
+			assert.Equal(t, tt.invokeErr.Message, record.Body().AsString())
+			assert.Equal(t, span.SpanContext().TraceID(), record.TraceID())
+			assert.Equal(t, span.SpanContext().SpanID(), record.SpanID())
+
+			recordAttrs := make(map[attribute.Key]attribute.Value)
+			record.WalkAttributes(func(kv attribute.KeyValue) bool {
+				recordAttrs[kv.Key] = kv.Value
+				return true
+			})
+			assert.Equal(t, tt.wantType, recordAttrs["exception.type"].AsString())
+			assert.Equal(t, tt.invokeErr.Message, recordAttrs["exception.message"].AsString())
+			if tt.wantStacktrace == "" {
+				assert.NotContains(t, recordAttrs, attribute.Key("exception.stacktrace"))
+			} else {
+				assert.Equal(t, tt.wantStacktrace, recordAttrs["exception.stacktrace"].AsString())
+			}
+		})
+	}
+}
+
+func TestDisabled(t *testing.T) {
+	spans, logs := setup(t)
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "aws_lambda")
+
+	ctx := invocationContext("")
+	ictx := hooktest.NewMockHookContext(ctx, []byte(`{}`), nil)
+	BeforeCallBytesHandlerFunc(ictx, ctx, []byte(`{}`), nil)
+	AfterCallBytesHandlerFunc(ictx, nil, &messages.InvokeResponse_Error{Message: "boom"})
+	AfterHandleInvoke(hooktest.NewMockHookContext(), nil)
+
+	assert.Equal(t, ctx, ictx.GetParam(contextParamIndex), "the handler context must stay untouched")
+	assert.Nil(t, ictx.GetData())
+	assert.Empty(t, spans.Ended())
+	assert.Empty(t, logs.all())
+	assert.False(t, invoked.Load(), "a disabled invocation must not use up the cold start")
+}
+
+func TestAfterHookWithoutBeforeHook(t *testing.T) {
+	spans, logs := setup(t)
+
+	// The before hook returned early, so there is no span to end.
+	assert.NotPanics(t, func() {
+		AfterCallBytesHandlerFunc(hooktest.NewMockHookContext(), nil, &messages.InvokeResponse_Error{Message: "boom"})
+	})
+	assert.Empty(t, spans.Ended())
+	assert.Empty(t, logs.all())
+}
+
+func TestAfterHandleInvoke(t *testing.T) {
+	setup(t)
+
+	// pkg/runtime owns the providers that are flushed, and it has none in a
+	// unit test. The integration test covers that telemetry is delivered.
+	assert.NotPanics(t, func() {
+		AfterHandleInvoke(hooktest.NewMockHookContext(), nil)
+	})
+}
+
+func TestXRayLambdaPropagatorIsRegistered(t *testing.T) {
+	// init registered it; autoprop rejects unknown names.
+	p, err := autoprop.TextMapPropagator("tracecontext", xrayLambdaPropagator)
+	require.NoError(t, err)
+	assert.Contains(t, p.Fields(), xrayTraceHeader)
+
+	// A second registration panics inside autoprop and must be contained.
+	assert.NotPanics(t, registerXRayLambdaPropagator)
+
+	ctx := xray.Propagator{}.Extract(context.Background(), propagation.MapCarrier{xrayTraceHeader: testXRayHeader})
+	assert.Equal(t, testXRayTraceID, trace.SpanContextFromContext(ctx).TraceID().String())
+}
+
+func TestPropagatorConfigured(t *testing.T) {
+	tests := []struct {
+		value string
+		want  bool
+	}{
+		{value: "", want: false},
+		{value: "tracecontext,baggage", want: false},
+		{value: "xray", want: false},
+		{value: "xray-lambda", want: true},
+		{value: "tracecontext, xray-lambda ,baggage", want: true},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, propagatorConfigured(tt.value, xrayLambdaPropagator), tt.value)
+	}
+}
