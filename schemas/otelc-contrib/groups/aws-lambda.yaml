@@ -1,0 +1,45 @@
+groups:
+  # ---------------------------------------------------------------------------
+  # aws/aws-lambda-go instrumentation emission contract.
+  #
+  # Source of truth for this file:
+  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/hook.go   (span, error)
+  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/faas.go   (invocation attrs)
+  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/event.go  (HTTP event attrs)
+  #
+  # Trace-only: one SERVER span per invocation, no metrics. The HTTP attributes
+  # are set only for API Gateway, ALB and function URL events, each only when
+  # the event carries it. A handler error or panic is also emitted as an ERROR
+  # log record with the exception.* attributes, not as a span event. The
+  # registered detectors/aws/lambda resource detector adds cloud.* and faas.*
+  # resource attributes. Every attribute is referenced with `ref:`.
+  # ---------------------------------------------------------------------------
+
+  - id: span.otelc.aws.lambda.server
+    type: span
+    span_kind: server
+    stability: development
+    brief: AWS Lambda invocation span, one per invocation.
+    attributes:
+      # faas.trigger and faas.coldstart always; the rest from the Lambda context
+      # when present; error.type only on failure.
+      - ref: faas.trigger
+      - ref: faas.coldstart
+      - ref: faas.invocation_id
+      - ref: aws.lambda.invoked_arn
+      - ref: cloud.resource_id
+      - ref: cloud.account.id
+      - ref: error.type
+      # Set for API Gateway, Application Load Balancer and function URL events.
+      - ref: http.request.method
+      - ref: http.request.method_original
+      - ref: http.route
+      - ref: http.response.status_code
+      - ref: url.path
+      - ref: url.query
+      - ref: url.scheme
+      - ref: server.address
+      - ref: server.port
+      - ref: client.address
+      - ref: user_agent.original
+      - ref: network.protocol.version
