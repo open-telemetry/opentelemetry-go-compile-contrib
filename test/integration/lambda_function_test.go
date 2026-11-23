@@ -1,0 +1,380 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build integration
+
+package test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/ptrace"
+
+	"go.opentelemetry.io/otelc-contrib/test/testutil"
+)
+
+const (
+	lambdaFunctionName    = "test-function"
+	lambdaFunctionVersion = "7"
+	// lambdaInvokedARN is qualified with an alias, which cloud.resource_id
+	// replaces with the version.
+	lambdaInvokedARN  = "arn:aws:lambda:us-east-1:123456789012:function:test-function:live"
+	lambdaResourceID  = "arn:aws:lambda:us-east-1:123456789012:function:test-function:7"
+	lambdaAccountID   = "123456789012"
+	lambdaXRayTraceID = "Root=1-5759e988-bd862e3fe1be46a994272793;Parent=53995c3f42cd8ad8;Sampled=1"
+
+	lambdaRemoteTraceID  = "4bf92f3577b34da6a3ce929d0e0e4736"
+	lambdaRemoteSpanID   = "00f067aa0ba902b7"
+	lambdaRemoteParent   = "00-" + lambdaRemoteTraceID + "-" + lambdaRemoteSpanID + "-01"
+	lambdaResultTimeout  = 15 * time.Second
+	lambdaRuntimeAPIPath = "/2018-06-01/runtime/invocation/"
+)
+
+// lambdaInvoke is one event that lambdaRuntimeAPI hands to the function.
+type lambdaInvoke struct {
+	requestID string
+	payload   string
+	// traceID is the Lambda-Runtime-Trace-Id header, a full X-Ray trace header.
+	traceID string
+}
+
+// lambdaResult is what the function posted back for one invocation.
+type lambdaResult struct {
+	requestID string
+	// failed is set when the function posted to the error endpoint.
+	failed bool
+	body   string
+}
+
+// lambdaRuntimeAPI is an in-process fake of the Lambda Runtime API that
+// aws-lambda-go polls for events and posts results to.
+type lambdaRuntimeAPI struct {
+	t       *testing.T
+	addr    string
+	events  chan lambdaInvoke
+	results chan lambdaResult
+	done    chan struct{}
+}
+
+func startLambdaRuntimeAPI(t *testing.T) *lambdaRuntimeAPI {
+	t.Helper()
+
+	api := &lambdaRuntimeAPI{
+		t:       t,
+		events:  make(chan lambdaInvoke, 8),
+		results: make(chan lambdaResult, 8),
+		done:    make(chan struct{}),
+	}
+	server := httptest.NewServer(http.HandlerFunc(api.serve))
+	api.addr = server.Listener.Addr().String()
+	t.Cleanup(func() {
+		// Release the request for the next event, which stays open as long as
+		// the function is idle.
+		close(api.done)
+		server.CloseClientConnections()
+		server.Close()
+	})
+	return api
+}
+
+func (a *lambdaRuntimeAPI) serve(w http.ResponseWriter, r *http.Request) {
+	path, ok := strings.CutPrefix(r.URL.Path, lambdaRuntimeAPIPath)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	if path == "next" {
+		select {
+		case event := <-a.events:
+			deadline := time.Now().Add(time.Minute).UnixMilli()
+			w.Header().Set("Lambda-Runtime-Aws-Request-Id", event.requestID)
+			w.Header().Set("Lambda-Runtime-Deadline-Ms", strconv.FormatInt(deadline, 10))
+			w.Header().Set("Lambda-Runtime-Invoked-Function-Arn", lambdaInvokedARN)
+			if event.traceID != "" {
+				w.Header().Set("Lambda-Runtime-Trace-Id", event.traceID)
+			}
+			_, _ = io.WriteString(w, event.payload)
+		case <-a.done:
+		case <-r.Context().Done():
+		}
+		return
+	}
+
+	requestID, kind, _ := strings.Cut(path, "/")
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	a.results <- lambdaResult{requestID: requestID, failed: kind == "error", body: string(body)}
+}
+
+// invoke sends one event to the function and waits for its result.
+func (a *lambdaRuntimeAPI) invoke(event lambdaInvoke) lambdaResult {
+	a.t.Helper()
+	a.events <- event
+	select {
+	case result := <-a.results:
+		require.Equal(a.t, event.requestID, result.requestID)
+		return result
+	case <-time.After(lambdaResultTimeout):
+		a.t.Fatalf("function did not answer invocation %s", event.requestID)
+		return lambdaResult{}
+	}
+}
+
+// startLambdaFunction starts the function with the environment that Lambda
+// sets in an execution environment.
+func startLambdaFunction(f *testutil.TestFixture, api *lambdaRuntimeAPI) {
+	f.SetEnv("AWS_LAMBDA_RUNTIME_API", api.addr)
+	f.SetEnv("AWS_LAMBDA_FUNCTION_NAME", lambdaFunctionName)
+	f.SetEnv("AWS_LAMBDA_FUNCTION_VERSION", lambdaFunctionVersion)
+	f.SetEnv("AWS_LAMBDA_FUNCTION_MEMORY_SIZE", "128")
+	f.SetEnv("AWS_LAMBDA_LOG_STREAM_NAME", "2026/11/19/[7]0123456789abcdef")
+	f.SetEnv("AWS_REGION", "us-east-1")
+	f.Start("lambdafunction")
+}
+
+func lambdaServerSpan(t *testing.T, f *testutil.TestFixture, requestID string) ptrace.Span {
+	t.Helper()
+	return testutil.RequireSpan(t, f.Traces(),
+		testutil.IsServer,
+		testutil.HasAttribute("faas.invocation_id", requestID),
+	)
+}
+
+func requireLambdaInvocationAttrs(t *testing.T, span ptrace.Span, trigger string) {
+	t.Helper()
+	testutil.RequireAttribute(t, span, "faas.trigger", trigger)
+	testutil.RequireAttribute(t, span, "aws.lambda.invoked_arn", lambdaInvokedARN)
+	testutil.RequireAttribute(t, span, "cloud.resource_id", lambdaResourceID)
+	testutil.RequireAttribute(t, span, "cloud.account.id", lambdaAccountID)
+}
+
+func requireLambdaRemoteParent(t *testing.T, span ptrace.Span, traceID, spanID string) {
+	t.Helper()
+	require.Equal(t, traceID, span.TraceID().String())
+	require.Equal(t, spanID, span.ParentSpanID().String())
+}
+
+func TestLambdaFunction(t *testing.T) {
+	t.Parallel()
+	testutil.Build(t, "", "lambdafunction", "go", "build", "-a")
+
+	t.Run("invocation", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		// Use the batch processor with a delay that outlasts the test, so a
+		// span can only reach the collector through the flush that follows
+		// each invocation.
+		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
+		f.SetEnv("OTEL_BSP_SCHEDULE_DELAY", "600000")
+
+		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(downstream.Close)
+		f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		// The X-Ray trace header is not a parent unless xray-lambda is configured.
+		first := api.invoke(lambdaInvoke{requestID: "request-1", payload: `{}`, traceID: lambdaXRayTraceID})
+		require.False(t, first.failed, first.body)
+		require.JSONEq(t, `{"statusCode":200,"body":"ok"}`, first.body)
+		f.WaitForSpans(2)
+
+		server := lambdaServerSpan(t, f, "request-1")
+		require.Equal(t, lambdaFunctionName, server.Name())
+		require.True(t, server.ParentSpanID().IsEmpty(), "invocation span must be a root span")
+		require.Equal(t, ptrace.StatusCodeUnset, server.Status().Code())
+		requireLambdaInvocationAttrs(t, server, "other")
+		testutil.RequireAttribute(t, server, "faas.coldstart", true)
+
+		client := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		require.Equal(t, server.TraceID(), client.TraceID())
+		require.Equal(t, server.SpanID(), client.ParentSpanID())
+
+		second := api.invoke(lambdaInvoke{requestID: "request-2", payload: `{}`})
+		require.False(t, second.failed, second.body)
+		f.WaitForSpans(4)
+		testutil.RequireAttribute(t, lambdaServerSpan(t, f, "request-2"), "faas.coldstart", false)
+
+		// Two invocations with one outbound call each; a Runtime API span would be a fifth.
+		spans := testutil.AllSpans(f.Traces())
+		require.Len(t, spans, 4)
+		for _, span := range spans {
+			if testutil.IsClient(span) {
+				testutil.RequireAttribute(t, span, "http.response.status_code", int64(http.StatusNoContent))
+			}
+		}
+
+		resource := f.Traces().ResourceSpans().At(0).Resource().Attributes().AsRaw()
+		require.Equal(t, "aws", resource["cloud.provider"])
+		require.Equal(t, "us-east-1", resource["cloud.region"])
+		require.Equal(t, lambdaFunctionName, resource["faas.name"])
+		require.Equal(t, lambdaFunctionVersion, resource["faas.version"])
+		require.Equal(t, "test-service", resource["service.name"])
+	})
+
+	t.Run("API Gateway REST API event", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		result := api.invoke(lambdaInvoke{requestID: "request-rest", payload: `{
+			"resource": "/items/{id}",
+			"path": "/items/42",
+			"httpMethod": "GET",
+			"headers": {
+				"Host": "abc123.execute-api.us-east-1.amazonaws.com",
+				"User-Agent": "integration-test",
+				"X-Forwarded-Proto": "https",
+				"X-Forwarded-Port": "443",
+				"traceparent": "` + lambdaRemoteParent + `"
+			},
+			"queryStringParameters": {"verbose": "true"},
+			"requestContext": {
+				"resourcePath": "/items/{id}",
+				"httpMethod": "GET",
+				"protocol": "HTTP/1.1",
+				"domainName": "abc123.execute-api.us-east-1.amazonaws.com",
+				"identity": {"sourceIp": "203.0.113.7"}
+			}
+		}`})
+		require.False(t, result.failed, result.body)
+		f.WaitForSpans(1)
+
+		span := f.RequireSingleSpan()
+		require.Equal(t, "/items/{id}", span.Name())
+		require.Equal(t, ptrace.SpanKindServer, span.Kind())
+		requireLambdaRemoteParent(t, span, lambdaRemoteTraceID, lambdaRemoteSpanID)
+		requireLambdaInvocationAttrs(t, span, "http")
+		testutil.RequireAttribute(t, span, "http.route", "/items/{id}")
+		testutil.RequireAttribute(t, span, "http.request.method", "GET")
+		testutil.RequireAttribute(t, span, "http.response.status_code", int64(http.StatusOK))
+		testutil.RequireAttribute(t, span, "url.path", "/items/42")
+		testutil.RequireAttribute(t, span, "url.query", "verbose=true")
+		testutil.RequireAttribute(t, span, "url.scheme", "https")
+		testutil.RequireAttribute(t, span, "server.address", "abc123.execute-api.us-east-1.amazonaws.com")
+		testutil.RequireAttribute(t, span, "server.port", int64(443))
+		testutil.RequireAttribute(t, span, "client.address", "203.0.113.7")
+		testutil.RequireAttribute(t, span, "user_agent.original", "integration-test")
+		testutil.RequireAttribute(t, span, "network.protocol.version", "1.1")
+	})
+
+	t.Run("API Gateway HTTP API event with a failing response", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		result := api.invoke(lambdaInvoke{requestID: "request-http", payload: `{
+			"action": "server-error",
+			"version": "2.0",
+			"routeKey": "POST /orders/{id}",
+			"rawPath": "/orders/9",
+			"rawQueryString": "dry=1&sig=secret",
+			"headers": {"user-agent": "integration-test"},
+			"requestContext": {
+				"domainName": "abc123.execute-api.us-east-1.amazonaws.com",
+				"http": {"method": "POST", "path": "/orders/9", "protocol": "HTTP/1.1", "sourceIp": "203.0.113.7"}
+			}
+		}`})
+		require.False(t, result.failed, result.body)
+		f.WaitForSpans(1)
+
+		span := f.RequireSingleSpan()
+		require.Equal(t, "/orders/{id}", span.Name())
+		require.Equal(t, ptrace.StatusCodeError, span.Status().Code())
+		requireLambdaInvocationAttrs(t, span, "http")
+		testutil.RequireAttribute(t, span, "http.route", "/orders/{id}")
+		testutil.RequireAttribute(t, span, "http.request.method", "POST")
+		testutil.RequireAttribute(t, span, "http.response.status_code", int64(http.StatusBadGateway))
+		testutil.RequireAttribute(t, span, "error.type", "502")
+		testutil.RequireAttribute(t, span, "url.query", "dry=1&sig=REDACTED")
+	})
+
+	t.Run("handler error", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		result := api.invoke(lambdaInvoke{requestID: "request-error", payload: `{"action":"error"}`})
+		require.True(t, result.failed, result.body)
+		f.WaitForSpans(1)
+
+		span := f.RequireSingleSpan()
+		require.Equal(t, ptrace.StatusCodeError, span.Status().Code())
+		require.Equal(t, "handler failed", span.Status().Message())
+		testutil.RequireAttribute(t, span, "error.type", "errorString")
+		requireLambdaInvocationAttrs(t, span, "other")
+	})
+
+	t.Run("handler panic", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		// As in the invocation test, only a flush can deliver the span. The
+		// function exits after a panic, so this flush is the last chance.
+		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
+		f.SetEnv("OTEL_BSP_SCHEDULE_DELAY", "600000")
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		result := api.invoke(lambdaInvoke{requestID: "request-panic", payload: `{"action":"panic"}`})
+		require.True(t, result.failed, result.body)
+		f.WaitForSpans(1)
+
+		span := f.RequireSingleSpan()
+		require.Equal(t, ptrace.StatusCodeError, span.Status().Code())
+		require.Equal(t, "handler panicked", span.Status().Message())
+		testutil.RequireAttribute(t, span, "error.type", "string")
+	})
+
+	t.Run("X-Ray trace header with xray-lambda", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_PROPAGATORS", "tracecontext,baggage,xray-lambda")
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		result := api.invoke(lambdaInvoke{requestID: "request-xray", payload: `{}`, traceID: lambdaXRayTraceID})
+		require.False(t, result.failed, result.body)
+		f.WaitForSpans(1)
+
+		span := f.RequireSingleSpan()
+		requireLambdaRemoteParent(t, span, "5759e988bd862e3fe1be46a994272793", "53995c3f42cd8ad8")
+	})
+
+	t.Run("instrumentation disabled", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "aws_lambda")
+
+		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(downstream.Close)
+		f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		result := api.invoke(lambdaInvoke{requestID: "request-disabled", payload: `{}`})
+		require.False(t, result.failed, result.body)
+		f.WaitForSpans(1)
+
+		// Only the downstream call is traced; otelchttp skips Runtime API requests.
+		span := f.RequireSingleSpan()
+		require.Equal(t, ptrace.SpanKindClient, span.Kind())
+		require.True(t, span.ParentSpanID().IsEmpty())
+
+		resource := f.Traces().ResourceSpans().At(0).Resource().Attributes().AsRaw()
+		require.NotContains(t, resource, "faas.name")
+	})
+}
