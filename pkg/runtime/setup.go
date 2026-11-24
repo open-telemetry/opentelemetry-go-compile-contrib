@@ -19,7 +19,6 @@ import (
 
 	"go.opentelemetry.io/contrib/exporters/autoexport"
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
-	"go.opentelemetry.io/contrib/propagators/autoprop"
 	"go.opentelemetry.io/otel"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -185,9 +184,9 @@ func setupOpenTelemetry(cfg Config) {
 	}
 
 	// Use autoprop to select propagators from OTEL_PROPAGATORS (tracecontext,
-	// baggage, b3, b3multi, jaeger, xray, ottrace, none). Defaults to W3C
-	// Trace Context + Baggage when the variable is not set.
-	otel.SetTextMapPropagator(autoprop.NewTextMapPropagator())
+	// baggage, b3, b3multi, jaeger, xray, xray-lambda, ottrace, none).
+	// Defaults to W3C Trace Context + Baggage when the variable is not set.
+	otel.SetTextMapPropagator(newTextMapPropagator())
 
 	logger.Info("OpenTelemetry initialized",
 		"instrumentation_name", cfg.InstrumentationName,

@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/contrib/propagators/autoprop"
-	"go.opentelemetry.io/contrib/propagators/aws/xray"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
@@ -443,17 +442,11 @@ func TestAfterHandleInvoke(t *testing.T) {
 	})
 }
 
-func TestXRayLambdaPropagatorIsRegistered(t *testing.T) {
-	// init registered it; autoprop rejects unknown names.
-	p, err := autoprop.TextMapPropagator("tracecontext", xrayLambdaPropagator)
-	require.NoError(t, err)
-	assert.Contains(t, p.Fields(), xrayTraceHeader)
-
-	// A second registration panics inside autoprop and must be contained.
-	assert.NotPanics(t, registerXRayLambdaPropagator)
-
-	ctx := xray.Propagator{}.Extract(context.Background(), propagation.MapCarrier{xrayTraceHeader: testXRayHeader})
-	assert.Equal(t, testXRayTraceID, trace.SpanContextFromContext(ctx).TraceID().String())
+func TestXRayLambdaPropagatorNameIsFree(t *testing.T) {
+	// An application that registers xray-lambda itself must not panic, so
+	// the instrumentation must not take the name in autoprop's registry.
+	_, err := autoprop.TextMapPropagator(xrayLambdaPropagator)
+	require.Error(t, err)
 }
 
 func TestPropagatorConfigured(t *testing.T) {

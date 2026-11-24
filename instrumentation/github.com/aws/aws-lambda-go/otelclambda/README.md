@@ -76,12 +76,15 @@ aws-lambda-go but not in a release yet
 ([aws/aws-lambda-go#646](https://github.com/aws/aws-lambda-go/pull/646)). The hook detects
 the method at run time, so it starts working with the first release that has it.
 
-The instrumentation registers `xray-lambda` as a value of `OTEL_PROPAGATORS`. Lambda sets
-the X-Ray trace header for every invocation, and without active tracing it is not sampled,
-which is why this source is opt-in. The header is read from the handler context and not
-from `_X_AMZN_TRACE_ID`, so it also works when one execution environment serves concurrent
-invocations (`AWS_LAMBDA_MAX_CONCURRENCY` above 1). For other carriers, `xray-lambda`
-behaves like `xray`.
+Lambda sets the X-Ray trace header for every invocation, and without active tracing it is
+not sampled, which is why this source is opt-in. The header is read from the handler context
+and not from `_X_AMZN_TRACE_ID`, so it also works when one execution environment serves
+concurrent invocations (`AWS_LAMBDA_MAX_CONCURRENCY` above 1).
+
+autoprop does not know `xray-lambda`. The SDK setup in `pkg/runtime` resolves it to the
+`xray` propagator for every other carrier, without registering the name with autoprop. An
+application can still register its own `xray-lambda` propagator with
+`autoprop.RegisterTextMapPropagator`, and that one is used instead.
 
 ### Errors
 

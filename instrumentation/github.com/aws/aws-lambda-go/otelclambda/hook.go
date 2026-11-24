@@ -19,8 +19,6 @@ import (
 	"github.com/aws/aws-lambda-go/lambda/messages"
 	"github.com/aws/aws-lambda-go/lambdacontext"
 	lambdadetector "go.opentelemetry.io/contrib/detectors/aws/lambda"
-	"go.opentelemetry.io/contrib/propagators/autoprop"
-	"go.opentelemetry.io/contrib/propagators/aws/xray"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -69,22 +67,10 @@ func (lambdaEnabler) Enable() bool {
 var enabler = lambdaEnabler{} //nolint:gochecknoglobals // stateless enable gate
 
 func init() {
-	registerXRayLambdaPropagator()
 	if !enabler.Enable() {
 		return
 	}
 	runtime.RegisterResourceDetector(resourceDetectorName, lambdadetector.NewResourceDetector())
-}
-
-// registerXRayLambdaPropagator makes xray-lambda, defined by the AWS Lambda
-// semantic conventions but unknown to autoprop, a valid OTEL_PROPAGATORS value.
-// It maps to the plain X-Ray propagator; extractParent reads the invocation's
-// trace header. It runs even when the instrumentation is disabled, so that
-// disabling it does not invalidate the configuration.
-func registerXRayLambdaPropagator() {
-	// Panics when the name is taken, e.g. by the application.
-	defer func() { _ = recover() }()
-	autoprop.RegisterTextMapPropagator(xrayLambdaPropagator, xray.Propagator{})
 }
 
 func initInstrumentation() {

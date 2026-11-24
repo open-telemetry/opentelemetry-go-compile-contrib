@@ -338,19 +338,35 @@ func TestLambdaFunction(t *testing.T) {
 		testutil.RequireAttribute(t, span, "error.type", "string")
 	})
 
-	t.Run("X-Ray trace header with xray-lambda", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
-		f.SetEnv("OTEL_PROPAGATORS", "tracecontext,baggage,xray-lambda")
-		api := startLambdaRuntimeAPI(t)
-		startLambdaFunction(f, api)
+	for _, registered := range []bool{false, true} {
+		t.Run("X-Ray trace header with xray-lambda, application registration "+strconv.FormatBool(registered),
+			func(t *testing.T) {
+				f := testutil.NewTestFixture(t)
+				f.SetEnv("OTEL_PROPAGATORS", "tracecontext,baggage,xray-lambda")
+				f.SetEnv("REGISTER_XRAY_LAMBDA", strconv.FormatBool(registered))
 
-		result := api.invoke(lambdaInvoke{requestID: "request-xray", payload: `{}`, traceID: lambdaXRayTraceID})
-		require.False(t, result.failed, result.body)
-		f.WaitForSpans(1)
+				// xray-lambda must also select the X-Ray propagator for
+				// outbound requests.
+				xrayHeaders := make(chan string, 1)
+				downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					xrayHeaders <- r.Header.Get("X-Amzn-Trace-Id")
+					w.WriteHeader(http.StatusNoContent)
+				}))
+				t.Cleanup(downstream.Close)
+				f.SetEnv("DOWNSTREAM_URL", downstream.URL)
 
-		span := f.RequireSingleSpan()
-		requireLambdaRemoteParent(t, span, "5759e988bd862e3fe1be46a994272793", "53995c3f42cd8ad8")
-	})
+				api := startLambdaRuntimeAPI(t)
+				startLambdaFunction(f, api)
+
+				result := api.invoke(lambdaInvoke{requestID: "request-xray", payload: `{}`, traceID: lambdaXRayTraceID})
+				require.False(t, result.failed, result.body)
+				f.WaitForSpans(2)
+
+				span := lambdaServerSpan(t, f, "request-xray")
+				requireLambdaRemoteParent(t, span, "5759e988bd862e3fe1be46a994272793", "53995c3f42cd8ad8")
+				require.Contains(t, <-xrayHeaders, "Root=1-5759e988-bd862e3fe1be46a994272793;")
+			})
+	}
 
 	t.Run("instrumentation disabled", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
