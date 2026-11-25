@@ -252,6 +252,22 @@ func TestParseNonHTTPEvent(t *testing.T) {
 		"2.0 without http": `{"version":"2.0","routeKey":"GET /pets","requestContext":{"domainName":"a"}}`,
 		// A field of an unexpected type fails the decoding as a whole.
 		"wrong field type": `{"httpMethod":"GET","resource":"/pets","headers":["a"],"requestContext":{}}`,
+		// Lambda authorizers get the request they decide on, not the request
+		// itself, so they are not HTTP server invocations.
+		"REST API REQUEST authorizer": `{"type":"REQUEST",` +
+			`"methodArn":"arn:aws:execute-api:eu-west-1:123456789012:abc123/prod/GET/pets/7",` +
+			`"resource":"/pets/{id}","path":"/pets/7","httpMethod":"GET",` +
+			`"headers":{"traceparent":"` + testTraceparent + `"},` +
+			`"requestContext":{"resourcePath":"/pets/{id}","httpMethod":"GET","identity":{"sourceIp":"203.0.113.7"}}}`,
+		"HTTP API REQUEST authorizer, payload format 1.0": `{"version":"1.0","type":"REQUEST",` +
+			`"methodArn":"arn:aws:execute-api:eu-west-1:123456789012:abc123/$default/GET/pets",` +
+			`"resource":"/pets","path":"/pets","httpMethod":"GET","headers":{},"requestContext":{}}`,
+		"HTTP API REQUEST authorizer, payload format 2.0": `{"version":"2.0","type":"REQUEST",` +
+			`"routeArn":"arn:aws:execute-api:eu-west-1:123456789012:abc123/$default/POST/orders",` +
+			`"identitySource":["token"],"routeKey":"POST /orders","rawPath":"/orders","rawQueryString":"",` +
+			`"headers":{"traceparent":"` + testTraceparent + `"},` +
+			`"requestContext":{"domainName":"abc123.execute-api.eu-west-1.amazonaws.com",` +
+			`"http":{"method":"POST","path":"/orders","protocol":"HTTP/1.1","sourceIp":"203.0.113.7"}}}`,
 	}
 	for name, payload := range payloads {
 		t.Run(name, func(t *testing.T) {

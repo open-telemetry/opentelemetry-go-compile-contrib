@@ -8,8 +8,8 @@ groups:
   #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/event.go  (HTTP event attrs)
   #
   # Trace-only: one SERVER span per invocation, no metrics. The HTTP attributes
-  # are set only for API Gateway, ALB and function URL events, each only when
-  # the event carries it. A handler error or panic is also emitted as an ERROR
+  # are set only for API Gateway, ALB and function URL events, not for Lambda
+  # authorizer events, each only when the event carries it. A handler error or panic is also emitted as an ERROR
   # log record with the exception.* attributes, not as a span event. The
   # registered detectors/aws/lambda resource detector adds cloud.* and faas.*
   # resource attributes. Every attribute is referenced with `ref:`.
@@ -30,7 +30,8 @@ groups:
       - ref: cloud.resource_id
       - ref: cloud.account.id
       - ref: error.type
-      # Set for API Gateway, Application Load Balancer and function URL events.
+      # Set for API Gateway, Application Load Balancer and function URL events,
+      # not for Lambda authorizer events.
       - ref: http.request.method
       - ref: http.request.method_original
       - ref: http.route

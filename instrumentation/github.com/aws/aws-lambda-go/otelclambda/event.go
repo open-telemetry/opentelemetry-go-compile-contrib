@@ -85,7 +85,11 @@ type eventProbe struct {
 	MultiValueHeaders               map[string][]string `json:"multiValueHeaders"`
 	QueryStringParameters           map[string]string   `json:"queryStringParameters"`
 	MultiValueQueryStringParameters map[string][]string `json:"multiValueQueryStringParameters"`
-	RequestContext                  *struct {
+	// MethodARN and RouteARN are set only in the event of a Lambda
+	// authorizer, which otherwise has the shape of the request it decides on.
+	MethodARN      string `json:"methodArn"`
+	RouteARN       string `json:"routeArn"`
+	RequestContext *struct {
 		DomainName string `json:"domainName"`
 		Protocol   string `json:"protocol"`
 		Identity   struct {
@@ -110,7 +114,8 @@ func parseEvent(payload []byte) event {
 		return event{}
 	}
 	var probe eventProbe
-	if err := json.Unmarshal(payload, &probe); err != nil || probe.RequestContext == nil {
+	if err := json.Unmarshal(payload, &probe); err != nil || probe.RequestContext == nil ||
+		probe.MethodARN != "" || probe.RouteARN != "" {
 		return event{}
 	}
 

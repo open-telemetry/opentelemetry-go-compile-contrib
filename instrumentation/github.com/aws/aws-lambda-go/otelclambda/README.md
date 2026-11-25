@@ -20,7 +20,7 @@ with a route, the name is the route, for example `/pets/{id}`.
 
 | Attribute | Value |
 | --- | --- |
-| `faas.trigger` | `http` for API Gateway (REST and HTTP), Application Load Balancer and function URL events, `other` for every other event. |
+| `faas.trigger` | `http` for API Gateway (REST and HTTP), Application Load Balancer and function URL events, `other` for every other event, including the event of a Lambda authorizer. |
 | `faas.invocation_id` | The AWS request ID. |
 | `faas.coldstart` | `true` for the first invocation of an execution environment, unless it was initialized with provisioned concurrency. |
 | `aws.lambda.invoked_arn` | The ARN the function was invoked with. |
@@ -34,7 +34,9 @@ The trigger is read from the shape of the payload. Mapping the remaining trigger
 ### HTTP events
 
 A span for an HTTP event also carries HTTP server attributes. Each is set only when the
-event holds its value.
+event holds its value. The event of a Lambda authorizer (with `methodArn` or `routeArn`) has
+the shape of the request it decides on, but the authorizer does not serve that request, so
+it is not an HTTP event and the headers in it are not a parent.
 
 | Attribute | API Gateway REST API, HTTP API (1.0) | HTTP API (2.0), function URL | Application Load Balancer |
 | --- | --- | --- | --- |
