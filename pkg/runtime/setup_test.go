@@ -256,6 +256,12 @@ func TestRecordSignalNotifyUnknownSignalType(t *testing.T) {
 	})
 }
 
+// Markers that runReraiseProbe prints for the "ignored" mode.
+const (
+	signalStillIgnored = "otelc-signal-still-ignored"
+	sdkShutDown        = "otelc-sdk-shut-down"
+)
+
 // TestHandleShutdownSignalReraise delivers a real SIGTERM to a child process
 // and checks how the child ends.
 func TestHandleShutdownSignalReraise(t *testing.T) {
@@ -303,8 +309,10 @@ func TestHandleShutdownSignalReraise(t *testing.T) {
 	})
 
 	t.Run("signal ignored before setup", func(t *testing.T) {
-		_, err := run(t, "ignored")
+		stdout, err := run(t, "ignored")
 		require.NoError(t, err, "otelc must not re-raise a signal the application ignores")
+		assert.Contains(t, stdout, signalStillIgnored, "otelc must leave an ignored signal ignored")
+		assert.NotContains(t, stdout, sdkShutDown, "an ignored signal must not shut the SDK down")
 	})
 }
 
@@ -313,6 +321,7 @@ func TestHandleShutdownSignalReraise(t *testing.T) {
 func runReraiseProbe(mode, appReceived string) {
 	if mode == "ignored" {
 		signal.Ignore(syscall.SIGTERM)
+		tracerProvider = sdktrace.NewTracerProvider()
 		setupSignalHandler()
 		// Unit tests are not instrumented, so mark the hook as applied by hand.
 		signalOwners.Lock()
@@ -321,6 +330,15 @@ func runReraiseProbe(mode, appReceived string) {
 		sendSIGTERM()
 		// Give the handler time to flush and to re-raise if it wrongly does.
 		time.Sleep(time.Second)
+		if signal.Ignored(syscall.SIGTERM) {
+			fmt.Println(signalStillIgnored)
+		}
+		// A provider that has been shut down hands out non-recording spans.
+		_, span := tracerProvider.Tracer("probe").Start(context.Background(), "probe")
+		if !span.IsRecording() {
+			fmt.Println(sdkShutDown)
+		}
+		span.End()
 		return
 	}
 
@@ -634,7 +652,20 @@ func restoreProviders(t *testing.T) {
 	origTracer, origMeter, origLogger := tracerProvider, meterProvider, loggerProvider
 	origShutdown := finalShutdown
 	finalShutdown = new(sync.Once)
+	origGlobalTracer := otel.GetTracerProvider()
 	t.Cleanup(func() {
+		if tracerProvider != nil && tracerProvider != origTracer {
+			_ = tracerProvider.Shutdown(context.Background())
+		}
+		if meterProvider != nil && meterProvider != origMeter {
+			_ = meterProvider.Shutdown(context.Background())
+		}
+		if loggerProvider != nil && loggerProvider != origLogger {
+			_ = loggerProvider.Shutdown(context.Background())
+		}
+		if current := otel.GetTracerProvider(); current != origGlobalTracer {
+			otel.SetTracerProvider(origGlobalTracer)
+		}
 		tracerProvider, meterProvider, loggerProvider = origTracer, origMeter, origLogger
 		finalShutdown = origShutdown
 	})
@@ -691,13 +722,17 @@ func TestNewResourceIncludesService(t *testing.T) {
 }
 
 func TestNewResourceServiceNameFromEnv(t *testing.T) {
+	resetResourceDetectors(t)
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	t.Setenv("OTEL_SERVICE_NAME", "checkout")
 
+	require.True(t, RegisterResourceDetector("service", staticDetector(
+		attribute.String("service.name", "from-detector"),
+	)))
+
 	res := newResource(context.Background())
-	name, ok := res.Set().Value(attribute.Key("service.name"))
-	require.True(t, ok)
-	assert.Equal(t, "checkout", name.AsString())
+	assert.Equal(t, "checkout", resourceValue(t, res, "service.name"),
+		"OTEL_SERVICE_NAME overrides the built-in and registered detectors")
 }
 
 func TestNewResourceKeepsDetectedAttributesOnError(t *testing.T) {
