@@ -330,6 +330,11 @@ func TestEncodeQuery(t *testing.T) {
 	assert.Equal(t, "a=1&b=x y", encodeQuery(map[string]string{"b": "x y", "a": "1"}, nil, false))
 	assert.Equal(t, "a=1&a=2", encodeQuery(map[string]string{"a": "2"}, map[string][]string{"a": {"1", "2"}}, true))
 	assert.Equal(t, "AWSAccessKeyId=REDACTED", encodeQuery(map[string]string{"AWSAccessKeyId": "AKIA"}, nil, false))
+	// An ALB passes keys encoded, so an encoded sensitive key is matched decoded.
+	assert.Equal(t, "%73ig=REDACTED&X%2DAmz%2DSignature=REDACTED",
+		encodeQuery(map[string]string{"%73ig": "secret", "X%2DAmz%2DSignature": "secret"}, nil, false))
+	// API Gateway passes keys decoded, so they are not decoded again.
+	assert.Equal(t, "%2573ig=public", encodeQuery(map[string]string{"%73ig": "public"}, nil, true))
 }
 
 func TestRedactQuery(t *testing.T) {

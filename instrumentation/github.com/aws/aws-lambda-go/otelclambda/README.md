@@ -71,7 +71,9 @@ with a `Bytes` method) are complete when the handler returns and are not wrapped
 
 The values of the query parameters that the URL semantic conventions list as sensitive
 (`sig`, `Signature`, `AWSAccessKeyId`, `X-Amz-Signature`, `X-Amz-Credential`,
-`X-Amz-Security-Token`, `X-Goog-Signature`) are replaced by `REDACTED`.
+`X-Amz-Security-Token`, `X-Goog-Signature`) are replaced by `REDACTED`. A key that arrives
+percent-encoded, as in an Application Load Balancer or HTTP API event, is matched in its
+decoded form, so `%73ig` is redacted like `sig`.
 
 ### Parent
 

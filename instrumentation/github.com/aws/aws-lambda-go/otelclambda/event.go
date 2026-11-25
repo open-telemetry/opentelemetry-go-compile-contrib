@@ -310,7 +310,7 @@ func encodeQuery(single map[string]string, multi map[string][]string, escape boo
 
 	pairs := make([]string, 0, len(keys))
 	for _, key := range keys {
-		_, sensitive := sensitiveQueryParams[key]
+		sensitive := isSensitiveQueryKey(key, !escape)
 		name := key
 		if escape {
 			name = url.QueryEscape(key)
@@ -328,9 +328,21 @@ func encodeQuery(single map[string]string, multi map[string][]string, escape boo
 	return strings.Join(pairs, "&")
 }
 
+// isSensitiveQueryKey reports whether key names a sensitive query parameter.
+// An encoded key is matched in its decoded form, so that encoding it does not
+// slip its value past the filter.
+func isSensitiveQueryKey(key string, encoded bool) bool {
+	if encoded {
+		if decoded, err := url.QueryUnescape(key); err == nil {
+			key = decoded
+		}
+	}
+	_, ok := sensitiveQueryParams[key]
+	return ok
+}
+
 // redactQuery returns rawQuery with the values of sensitive query parameters
-// replaced. A key is matched in its decoded form, so that an encoded key does
-// not slip its value past the filter.
+// replaced.
 func redactQuery(rawQuery string) string {
 	if rawQuery == "" {
 		return rawQuery
@@ -342,11 +354,7 @@ func redactQuery(rawQuery string) string {
 		if !found {
 			continue
 		}
-		lookup := key
-		if decoded, err := url.QueryUnescape(key); err == nil {
-			lookup = decoded
-		}
-		if _, ok := sensitiveQueryParams[lookup]; ok {
+		if isSensitiveQueryKey(key, true) {
 			parts[i] = key + "=" + redactedQueryValue
 			redacted = true
 		}
