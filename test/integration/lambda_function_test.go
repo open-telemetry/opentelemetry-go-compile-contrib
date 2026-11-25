@@ -272,6 +272,45 @@ func TestLambdaFunction(t *testing.T) {
 		testutil.RequireAttribute(t, span, "network.protocol.version", "1.1")
 	})
 
+	t.Run("function URL with a streamed response", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("STREAM_RESPONSE", "true")
+		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(downstream.Close)
+		f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		result := api.invoke(lambdaInvoke{requestID: "request-stream", payload: `{
+			"version": "2.0",
+			"routeKey": "$default",
+			"rawPath": "/stream",
+			"rawQueryString": "",
+			"headers": {"user-agent": "integration-test"},
+			"requestContext": {
+				"domainName": "abc123.lambda-url.us-east-1.on.aws",
+				"http": {"method": "GET", "path": "/stream", "protocol": "HTTP/1.1", "sourceIp": "203.0.113.7"}
+			}
+		}`})
+		require.False(t, result.failed, result.body)
+		require.True(t, strings.HasSuffix(result.body, "streamed response"), result.body)
+		f.WaitForSpans(2)
+
+		server := lambdaServerSpan(t, f, "request-stream")
+		require.Equal(t, ptrace.StatusCodeError, server.Status().Code())
+		testutil.RequireAttribute(t, server, "http.response.status_code", int64(http.StatusBadGateway))
+		testutil.RequireAttribute(t, server, "error.type", "502")
+
+		// The downstream call happens while the response is streamed, after
+		// the handler returned the stream.
+		client := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		require.Equal(t, server.SpanID(), client.ParentSpanID())
+		require.LessOrEqual(t, client.EndTimestamp(), server.EndTimestamp(),
+			"the child must not outlive the invocation span")
+	})
+
 	t.Run("API Gateway HTTP API event with a failing response", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
 		api := startLambdaRuntimeAPI(t)

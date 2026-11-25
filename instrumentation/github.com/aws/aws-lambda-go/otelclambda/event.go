@@ -366,22 +366,26 @@ func recordHTTPResponse(span trace.Span, response io.Reader) {
 	}
 }
 
-// responseStatusCode reads statusCode from a buffered proxy response. Any
-// other io.Reader, such as a stream, is left unread: its bytes belong to the
+// responseStatusCode reads the status code of a buffered proxy response or of
+// a streamed HTTP response without consuming either: the bytes belong to the
 // Runtime API client.
 func responseStatusCode(response io.Reader) (int, bool) {
-	buffered, ok := response.(interface{ Bytes() []byte })
+	status, ok := streamedStatusCode(response)
 	if !ok {
+		buffered, isBuffered := response.(interface{ Bytes() []byte })
+		if !isBuffered {
+			return 0, false
+		}
+		var proxyResponse struct {
+			StatusCode int `json:"statusCode"`
+		}
+		if err := json.Unmarshal(buffered.Bytes(), &proxyResponse); err != nil {
+			return 0, false
+		}
+		status = proxyResponse.StatusCode
+	}
+	if status < minHTTPStatus || status > maxHTTPStatus {
 		return 0, false
 	}
-	var proxyResponse struct {
-		StatusCode int `json:"statusCode"`
-	}
-	if err := json.Unmarshal(buffered.Bytes(), &proxyResponse); err != nil {
-		return 0, false
-	}
-	if proxyResponse.StatusCode < minHTTPStatus || proxyResponse.StatusCode > maxHTTPStatus {
-		return 0, false
-	}
-	return proxyResponse.StatusCode, true
+	return status, true
 }

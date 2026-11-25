@@ -6,6 +6,8 @@ package otelclambda
 import (
 	"bytes"
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -308,7 +310,7 @@ func TestHTTPResponseStatus(t *testing.T) {
 		}
 	})
 
-	t.Run("streamed response is not read", func(t *testing.T) {
+	t.Run("in-memory reader is not read", func(t *testing.T) {
 		spans, _ := setup(t)
 
 		ctx := invocationContext("")
@@ -331,6 +333,117 @@ func TestHTTPResponseStatus(t *testing.T) {
 		assert.Equal(t, codes.Unset, span.Status().Code)
 		assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"))
 	})
+}
+
+// streamingResponse has the shape of events.LambdaFunctionURLStreamingResponse,
+// which aws-lambda-go v1.37.0 does not have.
+type streamingResponse struct {
+	StatusCode int
+	Body       io.Reader
+	closed     bool
+}
+
+func (r *streamingResponse) Read(p []byte) (int, error) {
+	if r.StatusCode == 0 {
+		r.StatusCode = http.StatusOK
+	}
+	return r.Body.Read(p)
+}
+
+func (r *streamingResponse) Close() error {
+	r.closed = true
+	return nil
+}
+
+func (*streamingResponse) ContentType() string {
+	return "application/vnd.awslambda.http-integration-response"
+}
+
+func TestStreamedResponse(t *testing.T) {
+	tests := []struct {
+		name            string
+		payload         string
+		response        io.Reader
+		wantContentType bool
+		wantStatus      int64
+		wantError       bool
+	}{
+		{
+			name:            "function URL stream with a server error",
+			payload:         functionURLEvent,
+			response:        &streamingResponse{StatusCode: http.StatusBadGateway, Body: strings.NewReader("body")},
+			wantContentType: true,
+			wantStatus:      http.StatusBadGateway,
+			wantError:       true,
+		},
+		{
+			name:            "status code set while the stream is read",
+			payload:         functionURLEvent,
+			response:        &streamingResponse{Body: strings.NewReader("body")},
+			wantContentType: true,
+			wantStatus:      http.StatusOK,
+		},
+		{
+			name:     "reader of a non-HTTP event",
+			payload:  `{}`,
+			response: struct{ io.Reader }{strings.NewReader("body")},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spans, _ := setup(t)
+
+			ctx := invocationContext("")
+			ictx := hooktest.NewMockHookContext(ctx, []byte(tt.payload), nil)
+			BeforeCallBytesHandlerFunc(ictx, ctx, []byte(tt.payload), nil)
+			AfterCallBytesHandlerFunc(ictx, tt.response, nil)
+			assert.Empty(t, spans.Ended(), "the span must stay open while the response is sent")
+
+			sent, ok := ictx.GetReturnVal(responseReturnIndex).(io.ReadCloser)
+			require.True(t, ok, "handleInvoke closes the response after posting it")
+			_, hasContentType := sent.(interface{ ContentType() string })
+			assert.Equal(t, tt.wantContentType, hasContentType)
+			body, err := io.ReadAll(sent)
+			require.NoError(t, err)
+			assert.Equal(t, "body", string(body))
+			require.NoError(t, sent.Close())
+			require.NoError(t, sent.Close())
+
+			if inner, isStreaming := tt.response.(*streamingResponse); isStreaming {
+				assert.True(t, inner.closed)
+			}
+			span := requireSingleSpan(t, spans)
+			attrs := attrMap(span.Attributes())
+			if tt.wantStatus == 0 {
+				assert.NotContains(t, attrs, attribute.Key("http.response.status_code"))
+			} else {
+				assert.Equal(t, tt.wantStatus, attrs["http.response.status_code"].AsInt64())
+			}
+			if tt.wantError {
+				assert.Equal(t, codes.Error, span.Status().Code)
+			} else {
+				assert.Equal(t, codes.Unset, span.Status().Code)
+			}
+		})
+	}
+}
+
+func TestInMemoryResponseIsNotReplaced(t *testing.T) {
+	for _, response := range []io.Reader{
+		bytes.NewBufferString(`{"statusCode":200}`),
+		bytes.NewReader([]byte(`{"statusCode":200}`)),
+		strings.NewReader(`{"statusCode":200}`),
+	} {
+		spans, _ := setup(t)
+
+		ctx := invocationContext("")
+		ictx := hooktest.NewMockHookContext(ctx, []byte(functionURLEvent), nil)
+		BeforeCallBytesHandlerFunc(ictx, ctx, []byte(functionURLEvent), nil)
+		AfterCallBytesHandlerFunc(ictx, response, nil)
+
+		assert.Nil(t, ictx.GetReturnVal(responseReturnIndex))
+		requireSingleSpan(t, spans)
+	}
 }
 
 func TestInvokeError(t *testing.T) {

@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-lambda-go/lambdaurl"
 	"go.opentelemetry.io/contrib/propagators/autoprop"
 	"go.opentelemetry.io/contrib/propagators/aws/xray"
 )
@@ -69,6 +71,23 @@ func handle(ctx context.Context, req request) (response, error) {
 	return response{StatusCode: http.StatusOK, Body: "ok"}, nil
 }
 
+// stream answers a function URL in response streaming mode. It calls the
+// downstream service after the status code is sent, so that the call happens
+// while the response is streamed.
+func stream(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusBadGateway)
+	_, _ = io.WriteString(w, "streamed ")
+	if err := callDownstream(r.Context()); err != nil {
+		_, _ = io.WriteString(w, err.Error())
+		return
+	}
+	_, _ = io.WriteString(w, "response")
+}
+
 func main() {
+	if os.Getenv("STREAM_RESPONSE") == "true" {
+		lambdaurl.Start(http.HandlerFunc(stream))
+		return
+	}
 	lambda.Start(handle)
 }

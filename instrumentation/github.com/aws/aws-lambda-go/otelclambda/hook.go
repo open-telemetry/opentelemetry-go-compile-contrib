@@ -35,7 +35,8 @@ const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-lambda-go/otelclambda"
 	instrumentationKey  = "AWS_LAMBDA"
 
-	contextParamIndex = 0
+	contextParamIndex   = 0
+	responseReturnIndex = 0
 
 	resourceDetectorName = "aws_lambda"
 	xrayLambdaPropagator = "xray-lambda"
@@ -150,11 +151,16 @@ func BeforeCallBytesHandlerFunc(ictx hook.HookContext, ctx context.Context, payl
 	ictx.SetData(&invocation{ctx: ctx, span: span, isHTTP: ev.isHTTP})
 }
 
-// AfterCallBytesHandlerFunc ends the invocation span. callBytesHandlerFunc
-// recovers a handler panic into invokeErr, so a panic arrives here as an error.
+// AfterCallBytesHandlerFunc ends the invocation span, or hands it to the
+// response when that is still being produced. callBytesHandlerFunc recovers a
+// handler panic into invokeErr, so a panic arrives here as an error.
 func AfterCallBytesHandlerFunc(ictx hook.HookContext, response io.Reader, invokeErr *messages.InvokeResponse_Error) {
 	inv, ok := ictx.GetData().(*invocation)
 	if !ok || inv == nil || inv.span == nil {
+		return
+	}
+	if invokeErr == nil && sentLater(response) {
+		ictx.SetReturnVal(responseReturnIndex, newSentResponse(inv, response))
 		return
 	}
 	defer inv.span.End()

@@ -8,7 +8,7 @@ does, and flushes telemetry before Lambda can freeze the execution environment.
 
 | Target | Hook | Notes |
 | --- | --- | --- |
-| `lambda.callBytesHandlerFunc` | before, after | Starts and ends the invocation span. Every `lambda.Start*` entry point reaches this function once per invocation. It recovers a panic of the handler itself and returns it as an error, so a panic ends the span the same way a returned error does. |
+| `lambda.callBytesHandlerFunc` | before, after | Starts and ends the invocation span. Every `lambda.Start*` entry point reaches this function once per invocation. It recovers a panic of the handler itself and returns it as an error, so a panic ends the span the same way a returned error does. A response that is still being produced, such as a stream, is wrapped so that the span ends when it has been sent, see [Streamed responses](#streamed-responses). |
 | `lambda.handleInvoke` | after | Flushes telemetry. The function returns after the response or the error is posted to the Runtime API and before the next event is requested, also when the handler panicked. |
 
 Both targets are unexported functions.
@@ -49,10 +49,23 @@ event holds its value.
 | `user_agent.original` | `User-Agent` | `User-Agent` | `User-Agent` |
 | `network.protocol.version` | `requestContext.protocol` | `requestContext.http.protocol` | not set |
 
-`http.response.status_code` is the `statusCode` of the response the handler returned. A
-status code of 500 or above sets the span status to `Error` and `error.type` to the status
-code. A streamed response (`events.LambdaFunctionURLStreamingResponse`, or any other
-`io.Reader`) is not read, so its span has no status code.
+`http.response.status_code` is the `statusCode` of the response the handler returned, or
+the `StatusCode` of a streamed `events.LambdaFunctionURLStreamingResponse`. A status code of
+500 or above sets the span status to `Error` and `error.type` to the status code. Any other
+`io.Reader` is not read, so its span has no status code.
+
+### Streamed responses
+
+When the handler returns an `io.Reader` that is still being produced, for example the
+response of [`lambdaurl`](https://pkg.go.dev/github.com/aws/aws-lambda-go/lambdaurl) in
+response streaming mode, the invocation is not over when the handler returns. The hook
+replaces the response with a wrapper that ends the span when aws-lambda-go closes it after
+posting it to the Runtime API, so the span covers the streaming and the spans the handler
+creates while it streams. The wrapper keeps the `ContentType` method of the response, and
+the response is still closed when it is an `io.Closer`.
+
+In-memory responses (`*bytes.Buffer`, `*bytes.Reader`, `*strings.Reader` and other readers
+with a `Bytes` method) are complete when the handler returns and are not wrapped.
 
 The values of the query parameters that the URL semantic conventions list as sensitive
 (`sig`, `Signature`, `AWSAccessKeyId`, `X-Amz-Signature`, `X-Amz-Credential`,
@@ -127,8 +140,6 @@ a result do not show up as client spans.
 - Only the Runtime API mode is covered, which is what the `provided.al2023` and
   `provided.al2` runtimes use. The RPC mode of the retired `go1.x` runtime does not reach
   the hooked functions.
-- The span ends when the handler returns. For a streamed response that is before the
-  response body is sent.
 - The instrumentation is trace-only. FaaS metrics are a follow-up.
 
 ### Enable / disable
