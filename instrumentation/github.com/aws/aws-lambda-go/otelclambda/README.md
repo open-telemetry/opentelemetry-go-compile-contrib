@@ -51,6 +51,12 @@ it is not an HTTP event and the headers in it are not a parent.
 | `user_agent.original` | `User-Agent` | `User-Agent` | `User-Agent` |
 | `network.protocol.version` | `requestContext.protocol` | `requestContext.http.protocol` | not set |
 
+`http.request.method` follows the known methods of the
+[net/http instrumentation](../../../../net/http/otelchttp/README.md#http-known-methods),
+including `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS`: a known method is set in upper case,
+any other method is set as `_OTHER`, and `http.request.method_original` holds the method as
+it was sent when that differs.
+
 `http.response.status_code` is the `statusCode` of the response the handler returned, or
 the `StatusCode` of a streamed `events.LambdaFunctionURLStreamingResponse`. A status code of
 500 or above sets the span status to `Error` and `error.type` to the status code. Any other
