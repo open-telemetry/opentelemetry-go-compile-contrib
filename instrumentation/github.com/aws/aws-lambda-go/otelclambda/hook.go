@@ -1,10 +1,10 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package otelclambda provides compile-time instrumentation for
+// Package awslambda provides compile-time instrumentation for
 // github.com/aws/aws-lambda-go. It creates one SERVER span per invocation and
 // flushes telemetry before the execution environment can be frozen.
-package otelclambda
+package awslambda
 
 import (
 	"context"
