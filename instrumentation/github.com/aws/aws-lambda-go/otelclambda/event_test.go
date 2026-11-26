@@ -313,6 +313,29 @@ func TestHTTPAttrsScheme(t *testing.T) {
 	}
 }
 
+func TestHTTPAttrsMethod(t *testing.T) {
+	tests := []struct {
+		method string
+		want   map[string]any
+	}{
+		{method: "DELETE", want: map[string]any{"http.request.method": "DELETE"}},
+		{
+			method: "delete",
+			want:   map[string]any{"http.request.method": "DELETE", "http.request.method_original": "delete"},
+		},
+		{
+			method: "PURGE",
+			want:   map[string]any{"http.request.method": "_OTHER", "http.request.method_original": "PURGE"},
+		},
+		{method: "", want: map[string]any{"http.request.method": "_OTHER"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method, func(t *testing.T) {
+			assert.Equal(t, tt.want, stringAttrs(httpAttrs(httpRequest{method: tt.method})))
+		})
+	}
+}
+
 func TestHTTPAttrsServerPort(t *testing.T) {
 	// A port without an address says nothing, and a port that is not a
 	// number is dropped.
@@ -335,23 +358,6 @@ func TestEncodeQuery(t *testing.T) {
 		encodeQuery(map[string]string{"%73ig": "secret", "X%2DAmz%2DSignature": "secret"}, nil, false))
 	// API Gateway passes keys decoded, so they are not decoded again.
 	assert.Equal(t, "%2573ig=public", encodeQuery(map[string]string{"%73ig": "public"}, nil, true))
-}
-
-func TestRedactQuery(t *testing.T) {
-	tests := []struct {
-		query string
-		want  string
-	}{
-		{query: "", want: ""},
-		{query: "a=1&b=2", want: "a=1&b=2"},
-		{query: "a=1&sig=secret&flag", want: "a=1&sig=REDACTED&flag"},
-		{query: "s%69g=secret", want: "s%69g=REDACTED"},
-		{query: "SIG=public", want: "SIG=public"},
-		{query: "%zz=1&Signature=secret", want: "%zz=1&Signature=REDACTED"},
-	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.want, redactQuery(tt.query), tt.query)
-	}
 }
 
 // FuzzParseEvent checks that no payload makes the hook panic. The payload

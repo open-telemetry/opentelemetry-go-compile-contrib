@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,9 +14,10 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 const (
@@ -29,32 +29,16 @@ const (
 	schemeHTTP  = "http"
 	schemeHTTPS = "https"
 
-	redactedQueryValue = "REDACTED"
-	methodOther        = "_OTHER"
+	protocolHTTP = "http"
 
 	minHTTPStatus         = 100
 	maxHTTPStatus         = 599
-	minServerErrorStatus  = 500
-	httpProtocolPrefix    = "HTTP/"
 	httpEventAttrCapacity = 10
 )
 
 // requestContextKey is a cheap pre-check: every HTTP event has it, so a
 // payload without it is not decoded.
 var requestContextKey = []byte(`"requestContext"`) //nolint:gochecknoglobals // constant byte pattern
-
-// sensitiveQueryParams lists the query parameters whose values the URL
-// semantic conventions redact by default. Matching is case-sensitive.
-// Mirrors net/http/otelchttp/semconv; keep the two in sync.
-var sensitiveQueryParams = map[string]struct{}{ //nolint:gochecknoglobals // fixed spec-defined lookup table
-	"X-Amz-Signature":      {},
-	"X-Amz-Credential":     {},
-	"X-Amz-Security-Token": {},
-	"sig":                  {},
-	"X-Goog-Signature":     {},
-	"AWSAccessKeyId":       {},
-	"Signature":            {},
-}
 
 // event is what the span needs from the payload of an invocation.
 type event struct {
@@ -176,7 +160,7 @@ func (p *eventProbe) apiGatewayV2Event() event {
 	attrs := httpAttrs(httpRequest{
 		method:        rc.HTTP.Method,
 		path:          p.RawPath,
-		query:         redactQuery(p.RawQueryString),
+		query:         httpsemconv.RedactQuery(p.RawQueryString),
 		route:         route,
 		defaultScheme: schemeHTTPS,
 		serverAddress: rc.DomainName,
@@ -189,7 +173,7 @@ func (p *eventProbe) apiGatewayV2Event() event {
 
 func (p *eventProbe) albEvent() event {
 	headers := p.requestHeaders()
-	clientAddress, _, _ := strings.Cut(headers.Get("X-Forwarded-For"), ",")
+	clientAddress := httpsemconv.ServerClientIP(headers.Get("X-Forwarded-For"))
 	attrs := httpAttrs(httpRequest{
 		method: p.HTTPMethod,
 		path:   p.Path,
@@ -221,12 +205,12 @@ type httpRequest struct {
 func httpAttrs(req httpRequest) []attribute.KeyValue {
 	attrs := make([]attribute.KeyValue, 0, httpEventAttrCapacity)
 
-	if method := standardMethod(req.method); method != "" {
-		attrs = append(attrs, semconv.HTTPRequestMethodKey.String(method))
-	} else {
-		attrs = append(attrs,
-			semconv.HTTPRequestMethodKey.String(methodOther),
-			semconv.HTTPRequestMethodOriginal(req.method))
+	// The known methods follow OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS. The
+	// original is kept only when it is not what http.request.method says.
+	method := httpsemconv.StandardizeHTTPMethod(req.method)
+	attrs = append(attrs, semconv.HTTPRequestMethodKey.String(method))
+	if req.method != "" && req.method != method {
+		attrs = append(attrs, semconv.HTTPRequestMethodOriginal(req.method))
 	}
 	if req.path != "" {
 		attrs = append(attrs, semconv.URLPath(req.path))
@@ -248,7 +232,7 @@ func httpAttrs(req httpRequest) []attribute.KeyValue {
 
 	address := req.serverAddress
 	if address == "" {
-		address = hostWithoutPort(req.headers.Get("Host"))
+		address, _ = httpsemconv.SplitHostPort(req.headers.Get("Host"))
 	}
 	if address != "" {
 		attrs = append(attrs, semconv.ServerAddress(address))
@@ -262,35 +246,16 @@ func httpAttrs(req httpRequest) []attribute.KeyValue {
 	if userAgent := req.headers.Get("User-Agent"); userAgent != "" {
 		attrs = append(attrs, semconv.UserAgentOriginal(userAgent))
 	}
-	if version, ok := strings.CutPrefix(req.protocol, httpProtocolPrefix); ok && version != "" {
+	if name, version := httpsemconv.NetProtocol(req.protocol); name == protocolHTTP && version != "" {
 		attrs = append(attrs, semconv.NetworkProtocolVersion(version))
 	}
 	return attrs
 }
 
-// standardMethod returns method when it is one of the methods the HTTP
-// semantic conventions know, and an empty string otherwise.
-func standardMethod(method string) string {
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
-		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
-		return method
-	default:
-		return ""
-	}
-}
-
-func hostWithoutPort(hostport string) string {
-	if host, _, err := net.SplitHostPort(hostport); err == nil {
-		return host
-	}
-	return hostport
-}
-
 // encodeQuery rebuilds a query string from an event's parameter maps, sorted
 // by key for a stable result. multi wins over single, which holds only the
-// last value per key. escape is false for ALB, which passes values encoded.
-// Sensitive values are redacted.
+// last value per key. escape is false for ALB, which passes keys and values
+// encoded. Sensitive values are redacted.
 func encodeQuery(single map[string]string, multi map[string][]string, escape bool) string {
 	if len(multi) == 0 {
 		if len(single) == 0 {
@@ -310,59 +275,20 @@ func encodeQuery(single map[string]string, multi map[string][]string, escape boo
 
 	pairs := make([]string, 0, len(keys))
 	for _, key := range keys {
-		sensitive := isSensitiveQueryKey(key, !escape)
 		name := key
 		if escape {
 			name = url.QueryEscape(key)
 		}
 		for _, value := range multi[key] {
-			switch {
-			case sensitive:
-				value = redactedQueryValue
-			case escape:
+			if escape {
 				value = url.QueryEscape(value)
 			}
 			pairs = append(pairs, name+"="+value)
 		}
 	}
-	return strings.Join(pairs, "&")
-}
-
-// isSensitiveQueryKey reports whether key names a sensitive query parameter.
-// An encoded key is matched in its decoded form, so that encoding it does not
-// slip its value past the filter.
-func isSensitiveQueryKey(key string, encoded bool) bool {
-	if encoded {
-		if decoded, err := url.QueryUnescape(key); err == nil {
-			key = decoded
-		}
-	}
-	_, ok := sensitiveQueryParams[key]
-	return ok
-}
-
-// redactQuery returns rawQuery with the values of sensitive query parameters
-// replaced.
-func redactQuery(rawQuery string) string {
-	if rawQuery == "" {
-		return rawQuery
-	}
-	parts := strings.Split(rawQuery, "&")
-	redacted := false
-	for i, part := range parts {
-		key, _, found := strings.Cut(part, "=")
-		if !found {
-			continue
-		}
-		if isSensitiveQueryKey(key, true) {
-			parts[i] = key + "=" + redactedQueryValue
-			redacted = true
-		}
-	}
-	if !redacted {
-		return rawQuery
-	}
-	return strings.Join(parts, "&")
+	// RedactQuery matches a key in its decoded form, which is the key itself
+	// when it was escaped here and the name of the parameter for an ALB.
+	return httpsemconv.RedactQuery(strings.Join(pairs, "&"))
 }
 
 // recordHTTPResponse records the status code of a proxy response. 5xx fails
@@ -372,11 +298,8 @@ func recordHTTPResponse(span trace.Span, response io.Reader) {
 	if !ok {
 		return
 	}
-	span.SetAttributes(semconv.HTTPResponseStatusCode(status))
-	if status >= minServerErrorStatus {
-		span.SetStatus(codes.Error, "")
-		span.SetAttributes(semconv.ErrorTypeKey.String(strconv.Itoa(status)))
-	}
+	span.SetAttributes(httpsemconv.HTTPServerResponseTraceAttrs(status, 0)...)
+	span.SetStatus(httpsemconv.HTTPServerStatus(status))
 }
 
 // responseStatusCode reads the status code of a buffered proxy response or of
