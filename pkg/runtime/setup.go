@@ -35,7 +35,7 @@ var (
 	registerSignalHandler sync.Once
 	// finalShutdown runs the SDK shutdown once, from whichever of the signal
 	// handler and ShutdownOnExit gets there first. Tests replace it.
-	finalShutdown = new(sync.Once) //nolint:gochecknoglobals // shared by the signal handler and ShutdownOnExit
+	finalShutdown = new(shutdownState) //nolint:gochecknoglobals // shared by the signal handler and ShutdownOnExit
 
 	// ready is set at the end of init. Hooks can run before that: the
 	// trampolines call them through //go:linkname, which does not order this
@@ -449,9 +449,9 @@ func handleShutdownSignal(sigCh chan os.Signal) {
 // os.Exit, so telemetry that the batch span processor still holds is exported
 // when main returns or the program calls os.Exit, including through
 // log.Fatal. If the signal handler is already flushing, it waits for that
-// flush to finish instead, so an application that handles SIGINT or SIGTERM
-// itself and exits right away does not cut the flush short. It is not meant to
-// be called by application code.
+// flush to finish or reach its deadline instead, so an application that handles
+// SIGINT or SIGTERM itself and exits right away does not cut the flush short.
+// It is not meant to be called by application code.
 //
 // os.Exit can run during the initialization of a package that is initialized
 // before this one, when this package's variables are not set yet and there is
@@ -463,19 +463,33 @@ func ShutdownOnExit() {
 	shutdownOnce()
 }
 
-// shutdownOnce shuts the SDK down at most once. A caller that arrives while
-// another one is shutting it down blocks until that finishes.
-func shutdownOnce() {
-	finalShutdown.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
+type shutdownState struct {
+	start sync.Once
+	done  <-chan struct{}
+}
 
-		if err := Shutdown(ctx); err != nil {
-			Logger().Error("error flushing telemetry during shutdown", "error", err)
-		} else {
-			Logger().Info("OpenTelemetry SDK shutdown completed successfully")
-		}
+func shutdownOnce() {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+
+	started := false
+	finalShutdown.start.Do(func() {
+		finalShutdown.done = ctx.Done()
+		started = true
 	})
+	// The shutdown can invoke an application callback that calls os.Exit.
+	// Only publish the deadline under sync.Once so a reentrant caller can
+	// return when that deadline is reached.
+	if !started {
+		<-finalShutdown.done
+		return
+	}
+
+	if err := Shutdown(ctx); err != nil {
+		Logger().Error("error flushing telemetry during shutdown", "error", err)
+	} else {
+		Logger().Info("OpenTelemetry SDK shutdown completed successfully")
+	}
 }
 
 // signalOwners records which signals the application registered for with

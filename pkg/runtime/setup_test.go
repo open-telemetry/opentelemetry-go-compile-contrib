@@ -651,7 +651,7 @@ func TestForceFlushCanceledContext(t *testing.T) {
 func restoreProviders(t *testing.T) {
 	origTracer, origMeter, origLogger := tracerProvider, meterProvider, loggerProvider
 	origShutdown := finalShutdown
-	finalShutdown = new(sync.Once)
+	finalShutdown = new(shutdownState)
 	origGlobalTracer := otel.GetTracerProvider()
 	t.Cleanup(func() {
 		if tracerProvider != nil && tracerProvider != origTracer {
