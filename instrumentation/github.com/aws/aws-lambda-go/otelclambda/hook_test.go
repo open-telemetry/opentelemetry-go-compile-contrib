@@ -16,7 +16,6 @@ import (
 	"github.com/aws/aws-lambda-go/lambdacontext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/contrib/propagators/autoprop"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
@@ -99,14 +98,12 @@ func setup(t *testing.T) (*tracetest.SpanRecorder, *logRecorder) {
 }
 
 // invocationContext returns a context like the one handleInvoke gives to
-// callBytesHandlerFunc.
-func invocationContext(xrayHeader string) context.Context {
-	ctx := lambdacontext.NewContext(context.Background(), &lambdacontext.LambdaContext{
+// callBytesHandlerFunc, without the X-Ray trace header.
+func invocationContext() context.Context {
+	return lambdacontext.NewContext(context.Background(), &lambdacontext.LambdaContext{
 		AwsRequestID:       testRequestID,
 		InvokedFunctionArn: testAliasARN,
 	})
-	//nolint:staticcheck // aws-lambda-go stores the header under this plain string key
-	return context.WithValue(ctx, xrayTraceContextKey, xrayHeader)
 }
 
 // invoke runs both hooks around a handler outcome and returns the context the
@@ -146,7 +143,7 @@ func requireSingleSpan(t *testing.T, spans *tracetest.SpanRecorder) sdktrace.Rea
 func TestInvocationSpan(t *testing.T) {
 	spans, logs := setup(t)
 
-	ctx := invocationContext("")
+	ctx := invocationContext()
 	handlerCtx := invoke(ctx, `{"Records":[]}`, bytes.NewBufferString(`"done"`), nil)
 
 	span := requireSingleSpan(t, spans)
@@ -179,8 +176,8 @@ func TestColdStart(t *testing.T) {
 	t.Run("only the first invocation is a cold start", func(t *testing.T) {
 		spans, _ := setup(t)
 
-		invoke(invocationContext(""), `{}`, nil, nil)
-		invoke(invocationContext(""), `{}`, nil, nil)
+		invoke(invocationContext(), `{}`, nil, nil)
+		invoke(invocationContext(), `{}`, nil, nil)
 
 		ended := spans.Ended()
 		require.Len(t, ended, 2)
@@ -192,7 +189,7 @@ func TestColdStart(t *testing.T) {
 		spans, _ := setup(t)
 		t.Setenv("AWS_LAMBDA_INITIALIZATION_TYPE", "provisioned-concurrency")
 
-		invoke(invocationContext(""), `{}`, nil, nil)
+		invoke(invocationContext(), `{}`, nil, nil)
 
 		span := requireSingleSpan(t, spans)
 		assert.False(t, attrMap(span.Attributes())["faas.coldstart"].AsBool())
@@ -235,7 +232,7 @@ func TestSpanName(t *testing.T) {
 			spans, _ := setup(t)
 			t.Setenv("AWS_LAMBDA_FUNCTION_NAME", tt.functionName)
 
-			invoke(invocationContext(""), tt.payload, nil, nil)
+			invoke(invocationContext(), tt.payload, nil, nil)
 
 			assert.Equal(t, tt.want, requireSingleSpan(t, spans).Name())
 		})
@@ -264,7 +261,7 @@ func TestHTTPEventSpan(t *testing.T) {
 		"headers": {"traceparent": "` + testTraceparent + `", "baggage": "tenant=acme"},
 		"requestContext": {"protocol": "HTTP/1.1"}
 	}`
-	handlerCtx := invoke(invocationContext(""), payload, bytes.NewBufferString(`{"statusCode":404,"body":""}`), nil)
+	handlerCtx := invoke(invocationContext(), payload, bytes.NewBufferString(`{"statusCode":404,"body":""}`), nil)
 
 	span := requireSingleSpan(t, spans)
 	assert.Equal(t, "/pets/{id}", span.Name())
@@ -289,7 +286,7 @@ func TestHTTPResponseStatus(t *testing.T) {
 	t.Run("server error fails the span", func(t *testing.T) {
 		spans, _ := setup(t)
 
-		invoke(invocationContext(""), payload, bytes.NewBufferString(`{"statusCode":503}`), nil)
+		invoke(invocationContext(), payload, bytes.NewBufferString(`{"statusCode":503}`), nil)
 
 		span := requireSingleSpan(t, spans)
 		assert.Equal(t, codes.Error, span.Status().Code)
@@ -302,7 +299,7 @@ func TestHTTPResponseStatus(t *testing.T) {
 		for _, response := range []string{`"plain"`, `{"statusCode":"200"}`, `{"statusCode":7}`, `not json`} {
 			spans, _ := setup(t)
 
-			invoke(invocationContext(""), payload, bytes.NewBufferString(response), nil)
+			invoke(invocationContext(), payload, bytes.NewBufferString(response), nil)
 
 			span := requireSingleSpan(t, spans)
 			assert.Equal(t, codes.Unset, span.Status().Code, response)
@@ -313,7 +310,7 @@ func TestHTTPResponseStatus(t *testing.T) {
 	t.Run("in-memory reader is not read", func(t *testing.T) {
 		spans, _ := setup(t)
 
-		ctx := invocationContext("")
+		ctx := invocationContext()
 		ictx := hooktest.NewMockHookContext(ctx, []byte(payload), nil)
 		BeforeCallBytesHandlerFunc(ictx, ctx, []byte(payload), nil)
 		stream := strings.NewReader(`{"statusCode":200}`)
@@ -327,7 +324,7 @@ func TestHTTPResponseStatus(t *testing.T) {
 	t.Run("status code of a non-HTTP event is ignored", func(t *testing.T) {
 		spans, _ := setup(t)
 
-		invoke(invocationContext(""), `{}`, bytes.NewBufferString(`{"statusCode":500}`), nil)
+		invoke(invocationContext(), `{}`, bytes.NewBufferString(`{"statusCode":500}`), nil)
 
 		span := requireSingleSpan(t, spans)
 		assert.Equal(t, codes.Unset, span.Status().Code)
@@ -393,7 +390,7 @@ func TestStreamedResponse(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			spans, _ := setup(t)
 
-			ctx := invocationContext("")
+			ctx := invocationContext()
 			ictx := hooktest.NewMockHookContext(ctx, []byte(tt.payload), nil)
 			BeforeCallBytesHandlerFunc(ictx, ctx, []byte(tt.payload), nil)
 			AfterCallBytesHandlerFunc(ictx, tt.response, nil)
@@ -436,7 +433,7 @@ func TestInMemoryResponseIsNotReplaced(t *testing.T) {
 	} {
 		spans, _ := setup(t)
 
-		ctx := invocationContext("")
+		ctx := invocationContext()
 		ictx := hooktest.NewMockHookContext(ctx, []byte(functionURLEvent), nil)
 		BeforeCallBytesHandlerFunc(ictx, ctx, []byte(functionURLEvent), nil)
 		AfterCallBytesHandlerFunc(ictx, response, nil)
@@ -484,7 +481,7 @@ func TestInvokeError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			spans, logs := setup(t)
 
-			invoke(invocationContext(""), `{}`, nil, tt.invokeErr)
+			invoke(invocationContext(), `{}`, nil, tt.invokeErr)
 
 			span := requireSingleSpan(t, spans)
 			assert.Equal(t, codes.Error, span.Status().Code)
@@ -521,7 +518,7 @@ func TestDisabled(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "")
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "aws_lambda")
 
-	ctx := invocationContext("")
+	ctx := invocationContext()
 	ictx := hooktest.NewMockHookContext(ctx, []byte(`{}`), nil)
 	BeforeCallBytesHandlerFunc(ictx, ctx, []byte(`{}`), nil)
 	AfterCallBytesHandlerFunc(ictx, nil, &messages.InvokeResponse_Error{Message: "boom"})
@@ -553,27 +550,4 @@ func TestAfterHandleInvoke(t *testing.T) {
 	assert.NotPanics(t, func() {
 		AfterHandleInvoke(hooktest.NewMockHookContext(), nil)
 	})
-}
-
-func TestXRayLambdaPropagatorNameIsFree(t *testing.T) {
-	// An application that registers xray-lambda itself must not panic, so
-	// the instrumentation must not take the name in autoprop's registry.
-	_, err := autoprop.TextMapPropagator(xrayLambdaPropagator)
-	require.Error(t, err)
-}
-
-func TestPropagatorConfigured(t *testing.T) {
-	tests := []struct {
-		value string
-		want  bool
-	}{
-		{value: "", want: false},
-		{value: "tracecontext,baggage", want: false},
-		{value: "xray", want: false},
-		{value: "xray-lambda", want: true},
-		{value: "tracecontext, xray-lambda ,baggage", want: true},
-	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.want, propagatorConfigured(tt.value, xrayLambdaPropagator), tt.value)
-	}
 }

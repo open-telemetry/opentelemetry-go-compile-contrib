@@ -17,14 +17,37 @@ import (
 	"github.com/aws/aws-lambda-go/lambdaurl"
 	"go.opentelemetry.io/contrib/propagators/autoprop"
 	"go.opentelemetry.io/contrib/propagators/aws/xray"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // The tests set REGISTER_XRAY_LAMBDA for an application that registers its own
 // xray-lambda propagator, as autoprop does not know the name.
 func init() {
 	if os.Getenv("REGISTER_XRAY_LAMBDA") == "true" {
-		autoprop.RegisterTextMapPropagator("xray-lambda", xray.Propagator{})
+		autoprop.RegisterTextMapPropagator("xray-lambda", lambdaXRay{})
 	}
+}
+
+// lambdaXRay is an xray-lambda propagator as an application can register it.
+// When the carrier holds no parent, it reads the X-Ray trace header of the
+// invocation from the handler context, where aws-lambda-go stores it under a
+// plain string key. _X_AMZN_TRACE_ID is not read: aws-lambda-go does not set
+// it when one execution environment serves concurrent invocations.
+type lambdaXRay struct {
+	xray.Propagator
+}
+
+func (p lambdaXRay) Extract(ctx context.Context, carrier propagation.TextMapCarrier) context.Context {
+	ctx = p.Propagator.Extract(ctx, carrier)
+	if trace.SpanContextFromContext(ctx).IsValid() {
+		return ctx
+	}
+	header, _ := ctx.Value("x-amzn-trace-id").(string)
+	if header == "" {
+		return ctx
+	}
+	return p.Propagator.Extract(ctx, propagation.MapCarrier{"X-Amzn-Trace-Id": header})
 }
 
 // request is the part of the event that selects what the handler does. The

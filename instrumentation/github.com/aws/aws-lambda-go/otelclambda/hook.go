@@ -39,7 +39,6 @@ const (
 	responseReturnIndex = 0
 
 	resourceDetectorName = "aws_lambda"
-	xrayLambdaPropagator = "xray-lambda"
 
 	flushTimeout = 5 * time.Second
 
@@ -51,7 +50,7 @@ var (
 	tracer          trace.Tracer
 	eventLogger     log.Logger
 	propagator      propagation.TextMapPropagator
-	useXRayTrace    bool
+	traceFields     []string
 	functionName    string
 	functionVersion string
 	initOnce        sync.Once
@@ -88,20 +87,11 @@ func initInstrumentation() {
 			log.WithSchemaURL(semconv.SchemaURL),
 		)
 		propagator = otel.GetTextMapPropagator()
-		useXRayTrace = propagatorConfigured(os.Getenv("OTEL_PROPAGATORS"), xrayLambdaPropagator)
+		traceFields = traceCarrierFields(propagator)
 		functionName = os.Getenv("AWS_LAMBDA_FUNCTION_NAME")
 		functionVersion = os.Getenv("AWS_LAMBDA_FUNCTION_VERSION")
 		runtime.Logger().Info("AWS Lambda instrumentation initialized")
 	})
-}
-
-func propagatorConfigured(value, name string) bool {
-	for item := range strings.SplitSeq(value, ",") {
-		if strings.TrimSpace(item) == name {
-			return true
-		}
-	}
-	return false
 }
 
 // invocation carries the span from BeforeCallBytesHandlerFunc to

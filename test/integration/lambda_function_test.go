@@ -187,7 +187,8 @@ func TestLambdaFunction(t *testing.T) {
 		api := startLambdaRuntimeAPI(t)
 		startLambdaFunction(f, api)
 
-		// The X-Ray trace header is not a parent unless xray-lambda is configured.
+		// The X-Ray trace header is not a parent unless a propagator that
+		// reads it is configured.
 		first := api.invoke(lambdaInvoke{requestID: "request-1", payload: `{}`, traceID: lambdaXRayTraceID})
 		require.False(t, first.failed, first.body)
 		require.JSONEq(t, `{"statusCode":200,"body":"ok"}`, first.body)
@@ -377,6 +378,8 @@ func TestLambdaFunction(t *testing.T) {
 		testutil.RequireAttribute(t, span, "error.type", "string")
 	})
 
+	// xray-lambda is not built in. An application can register its own
+	// under that name; without one, autoprop drops the name.
 	for _, registered := range []bool{false, true} {
 		t.Run("X-Ray trace header with xray-lambda, application registration "+strconv.FormatBool(registered),
 			func(t *testing.T) {
@@ -384,8 +387,6 @@ func TestLambdaFunction(t *testing.T) {
 				f.SetEnv("OTEL_PROPAGATORS", "tracecontext,baggage,xray-lambda")
 				f.SetEnv("REGISTER_XRAY_LAMBDA", strconv.FormatBool(registered))
 
-				// xray-lambda must also select the X-Ray propagator for
-				// outbound requests.
 				xrayHeaders := make(chan string, 1)
 				downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					xrayHeaders <- r.Header.Get("X-Amzn-Trace-Id")
@@ -397,12 +398,20 @@ func TestLambdaFunction(t *testing.T) {
 				api := startLambdaRuntimeAPI(t)
 				startLambdaFunction(f, api)
 
+				// The event is not an HTTP event, so only a propagator that
+				// reads the trace of the invocation itself can find a parent.
 				result := api.invoke(lambdaInvoke{requestID: "request-xray", payload: `{}`, traceID: lambdaXRayTraceID})
 				require.False(t, result.failed, result.body)
 				f.WaitForSpans(2)
 
 				span := lambdaServerSpan(t, f, "request-xray")
+				if !registered {
+					require.True(t, span.ParentSpanID().IsEmpty(), "invocation span must be a root span")
+					require.Empty(t, <-xrayHeaders)
+					return
+				}
 				requireLambdaRemoteParent(t, span, "5759e988bd862e3fe1be46a994272793", "53995c3f42cd8ad8")
+				// The registered propagator also injects into outbound requests.
 				require.Contains(t, <-xrayHeaders, "Root=1-5759e988-bd862e3fe1be46a994272793;")
 			})
 	}

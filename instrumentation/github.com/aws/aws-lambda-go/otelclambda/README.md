@@ -77,31 +77,41 @@ decoded form, so `%73ig` is redacted like `sig`.
 
 ### Parent
 
-The parent of the span is taken from the first of these sources that holds a span context:
+The parent of the span is extracted with the propagators selected by `OTEL_PROPAGATORS`,
+from one of these sources:
 
-1. W3C `traceparent`, `tracestate` and `baggage` in the Lambda client context.
-2. The headers in the payload of an HTTP event.
-3. The X-Ray trace header of the invocation, only when `OTEL_PROPAGATORS` includes
-   `xray-lambda`.
+1. The W3C fields (`traceparent`, `tracestate` and `baggage`) in the Lambda client context,
+   when they hold a field that the propagators read a span context from. Baggage alone does
+   not count.
+2. Otherwise, the headers in the payload of an HTTP event. For any other event, the
+   propagators are still called, with no headers.
 
-The semantic conventions do not define the first two sources. The order prefers the context
-of the direct caller over a context that travels inside the event. The first two sources
-are read with the propagators selected by `OTEL_PROPAGATORS`.
+The semantic conventions do not define these sources. The order prefers the context of the
+direct caller over a context that travels inside the event. Only one source is read, so the
+context of the caller and the context in the event are never mixed.
 
 The client context fields are read through `LambdaContext.W3C()`, which is in
 aws-lambda-go but not in a release yet
 ([aws/aws-lambda-go#646](https://github.com/aws/aws-lambda-go/pull/646)). The hook detects
 the method at run time, so it starts working with the first release that has it.
 
-Lambda sets the X-Ray trace header for every invocation, and without active tracing it is
-not sampled, which is why this source is opt-in. The header is read from the handler context
-and not from `_X_AMZN_TRACE_ID`, so it also works when one execution environment serves
-concurrent invocations (`AWS_LAMBDA_MAX_CONCURRENCY` above 1).
+#### X-Ray trace header of the invocation
 
-autoprop does not know `xray-lambda`. The SDK setup in `pkg/runtime` resolves it to the
-`xray` propagator for every other carrier, without registering the name with autoprop. An
-application can still register its own `xray-lambda` propagator with
-`autoprop.RegisterTextMapPropagator`, and that one is used instead.
+The `xray-lambda` propagator of the semantic conventions, which takes the parent from the
+X-Ray trace header that Lambda sets for the invocation, is not built in yet. autoprop does
+not know the name and drops it. With `OTEL_PROPAGATORS=xray-lambda` alone, the default
+`tracecontext,baggage` is used; in a list, the other propagators remain. The error is only
+logged when `OTEL_LOG_LEVEL` enables it.
+
+An application can register its own propagator under that name with
+`autoprop.RegisterTextMapPropagator`. Because the propagators are called for every
+invocation, such a propagator can supply the parent of events without headers, such as SQS.
+It should read the header from the context it is given, where aws-lambda-go stores it under
+the plain string key `x-amzn-trace-id`, and not from `_X_AMZN_TRACE_ID`: aws-lambda-go does
+not set that variable when one execution environment serves concurrent invocations
+(`AWS_LAMBDA_MAX_CONCURRENCY` above 1).
+
+The plain `xray` propagator still reads the `X-Amzn-Trace-Id` header of HTTP events.
 
 ### Errors
 
