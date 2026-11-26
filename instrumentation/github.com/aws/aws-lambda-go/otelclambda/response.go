@@ -5,10 +5,20 @@ package awslambda
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"reflect"
 	"strings"
 	"sync"
+
+	"go.opentelemetry.io/otel/trace"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
+)
+
+const (
+	minHTTPStatus = 100
+	maxHTTPStatus = 599
 )
 
 // httpIntegrationContentType marks a streamed HTTP response, such as
@@ -91,4 +101,39 @@ func streamedStatusCode(response io.Reader) (int, bool) {
 		return 0, false
 	}
 	return int(field.Int()), true
+}
+
+// recordHTTPResponse records the status code of a proxy response. 5xx fails
+// the span, as for any HTTP server span.
+func recordHTTPResponse(span trace.Span, response io.Reader) {
+	status, ok := responseStatusCode(response)
+	if !ok {
+		return
+	}
+	span.SetAttributes(httpsemconv.HTTPServerResponseTraceAttrs(status, 0)...)
+	span.SetStatus(httpsemconv.HTTPServerStatus(status))
+}
+
+// responseStatusCode reads the status code of a buffered proxy response or of
+// a streamed HTTP response without consuming either: the bytes belong to the
+// Runtime API client.
+func responseStatusCode(response io.Reader) (int, bool) {
+	status, ok := streamedStatusCode(response)
+	if !ok {
+		buffered, isBuffered := response.(interface{ Bytes() []byte })
+		if !isBuffered {
+			return 0, false
+		}
+		var proxyResponse struct {
+			StatusCode int `json:"statusCode"`
+		}
+		if err := json.Unmarshal(buffered.Bytes(), &proxyResponse); err != nil {
+			return 0, false
+		}
+		status = proxyResponse.StatusCode
+	}
+	if status < minHTTPStatus || status > maxHTTPStatus {
+		return 0, false
+	}
+	return status, true
 }

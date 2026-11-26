@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otelc/pkg/hook"
 
+	lambdasemconv "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-lambda-go/otelclambda/semconv"
 	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
@@ -119,26 +120,29 @@ func BeforeCallBytesHandlerFunc(ictx hook.HookContext, ctx context.Context, payl
 	lc, _ := lambdacontext.FromContext(ctx)
 	ev := parseEvent(payload)
 
-	attrs := make([]attribute.KeyValue, 0, len(ev.attrs)+invocationAttrCount)
-	attrs = append(attrs, ev.trigger(), semconv.FaaSColdstart(coldStart()))
-	attrs = appendInvocationAttrs(attrs, lc, functionVersion)
-	attrs = append(attrs, ev.attrs...)
-
+	req := lambdasemconv.Request{
+		FunctionName:    functionName,
+		FunctionVersion: functionVersion,
+		ColdStart:       coldStart(),
+		HTTP:            ev.request,
+	}
 	// A typed nil would pass the w3cClientContext assertion and panic in W3C().
 	var clientContext any
 	if lc != nil {
 		clientContext = lc
+		req.RequestID = lc.AwsRequestID
+		req.InvokedARN = lc.InvokedFunctionArn
 	}
 
 	ctx, span := tracer.Start(
 		extractParent(ctx, clientContext, ev.headers),
-		spanName(ev, lc),
+		lambdasemconv.SpanName(req),
 		trace.WithSpanKind(trace.SpanKindServer),
-		trace.WithAttributes(attrs...),
+		trace.WithAttributes(lambdasemconv.TraceAttrs(req)...),
 	)
 
 	ictx.SetParam(contextParamIndex, ctx)
-	ictx.SetData(&invocation{ctx: ctx, span: span, isHTTP: ev.isHTTP})
+	ictx.SetData(&invocation{ctx: ctx, span: span, isHTTP: ev.isHTTP()})
 }
 
 // AfterCallBytesHandlerFunc ends the invocation span, or hands it to the
@@ -186,21 +190,6 @@ func coldStart() bool {
 		return false
 	}
 	return os.Getenv("AWS_LAMBDA_INITIALIZATION_TYPE") != initTypeProvisioned
-}
-
-func spanName(ev event, lc *lambdacontext.LambdaContext) string {
-	if ev.route != "" {
-		return ev.route
-	}
-	if functionName != "" {
-		return functionName
-	}
-	if lc != nil {
-		if arn, ok := parseFunctionARN(lc.InvokedFunctionArn); ok {
-			return arn.function
-		}
-	}
-	return "lambda"
 }
 
 // recordInvokeError fails the span and emits the error as a log record with

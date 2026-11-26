@@ -6,17 +6,12 @@ package awslambda
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
-	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
-	"go.opentelemetry.io/otel/trace"
-
+	lambdasemconv "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-lambda-go/otelclambda/semconv"
 	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
@@ -26,14 +21,9 @@ const (
 	// it names no route.
 	defaultRouteKey = "$default"
 
-	schemeHTTP  = "http"
+	// schemeHTTPS is the scheme of every request that API Gateway and
+	// function URLs accept.
 	schemeHTTPS = "https"
-
-	protocolHTTP = "http"
-
-	minHTTPStatus         = 100
-	maxHTTPStatus         = 599
-	httpEventAttrCapacity = 10
 )
 
 // requestContextKey is a cheap pre-check: every HTTP event has it, so a
@@ -42,17 +32,18 @@ var requestContextKey = []byte(`"requestContext"`) //nolint:gochecknoglobals // 
 
 // event is what the span needs from the payload of an invocation.
 type event struct {
-	isHTTP  bool
-	route   string
+	// request is the request of an HTTP event. It is nil for any other event.
+	request *lambdasemconv.HTTPRequest
+	// headers carry the remote parent of an HTTP event.
 	headers http.Header
-	attrs   []attribute.KeyValue
 }
 
-func (e event) trigger() attribute.KeyValue {
-	if e.isHTTP {
-		return semconv.FaaSTriggerHTTP
-	}
-	return semconv.FaaSTriggerOther
+func (e event) isHTTP() bool {
+	return e.request != nil
+}
+
+func httpEvent(req lambdasemconv.HTTPRequest) event {
+	return event{request: &req, headers: req.Headers}
 }
 
 // eventProbe holds the fields of the three HTTP event shapes: API Gateway
@@ -133,129 +124,58 @@ func (p *eventProbe) requestHeaders() http.Header {
 }
 
 func (p *eventProbe) apiGatewayV1Event() event {
-	headers := p.requestHeaders()
 	rc := p.RequestContext
-	attrs := httpAttrs(httpRequest{
-		method:        p.HTTPMethod,
-		path:          p.Path,
-		query:         encodeQuery(p.QueryStringParameters, p.MultiValueQueryStringParameters, true),
-		route:         p.Resource,
-		defaultScheme: schemeHTTPS,
-		serverAddress: rc.DomainName,
-		clientAddress: rc.Identity.SourceIP,
-		protocol:      rc.Protocol,
-		headers:       headers,
+	return httpEvent(lambdasemconv.HTTPRequest{
+		Method:        p.HTTPMethod,
+		Path:          p.Path,
+		Query:         encodeQuery(p.QueryStringParameters, p.MultiValueQueryStringParameters, true),
+		Route:         p.Resource,
+		DefaultScheme: schemeHTTPS,
+		ServerAddress: rc.DomainName,
+		ClientAddress: rc.Identity.SourceIP,
+		Protocol:      rc.Protocol,
+		Headers:       p.requestHeaders(),
 	})
-	return event{isHTTP: true, route: p.Resource, headers: headers, attrs: attrs}
 }
 
 func (p *eventProbe) apiGatewayV2Event() event {
-	headers := p.requestHeaders()
 	rc := p.RequestContext
 	// A route key is "<method> <path>".
 	var route string
 	if p.RouteKey != defaultRouteKey {
 		_, route, _ = strings.Cut(p.RouteKey, " ")
 	}
-	attrs := httpAttrs(httpRequest{
-		method:        rc.HTTP.Method,
-		path:          p.RawPath,
-		query:         httpsemconv.RedactQuery(p.RawQueryString),
-		route:         route,
-		defaultScheme: schemeHTTPS,
-		serverAddress: rc.DomainName,
-		clientAddress: rc.HTTP.SourceIP,
-		protocol:      rc.HTTP.Protocol,
-		headers:       headers,
+	return httpEvent(lambdasemconv.HTTPRequest{
+		Method:        rc.HTTP.Method,
+		Path:          p.RawPath,
+		Query:         p.RawQueryString,
+		Route:         route,
+		DefaultScheme: schemeHTTPS,
+		ServerAddress: rc.DomainName,
+		ClientAddress: rc.HTTP.SourceIP,
+		Protocol:      rc.HTTP.Protocol,
+		Headers:       p.requestHeaders(),
 	})
-	return event{isHTTP: true, route: route, headers: headers, attrs: attrs}
 }
 
 func (p *eventProbe) albEvent() event {
 	headers := p.requestHeaders()
 	clientAddress := httpsemconv.ServerClientIP(headers.Get("X-Forwarded-For"))
-	attrs := httpAttrs(httpRequest{
-		method: p.HTTPMethod,
-		path:   p.Path,
+	return httpEvent(lambdasemconv.HTTPRequest{
+		Method: p.HTTPMethod,
+		Path:   p.Path,
 		// A load balancer does not decode the query parameters, so they are
 		// not encoded again.
-		query:         encodeQuery(p.QueryStringParameters, p.MultiValueQueryStringParameters, false),
-		clientAddress: strings.TrimSpace(clientAddress),
-		headers:       headers,
+		Query:         encodeQuery(p.QueryStringParameters, p.MultiValueQueryStringParameters, false),
+		ClientAddress: strings.TrimSpace(clientAddress),
+		Headers:       headers,
 	})
-	return event{isHTTP: true, headers: headers, attrs: attrs}
-}
-
-// httpRequest is the request of an HTTP event, normalized over the event
-// sources.
-type httpRequest struct {
-	method string
-	path   string
-	query  string
-	route  string
-	// defaultScheme is used when X-Forwarded-Proto is missing or not http(s).
-	defaultScheme string
-	serverAddress string
-	clientAddress string
-	// protocol is the protocol with its version, such as HTTP/1.1.
-	protocol string
-	headers  http.Header
-}
-
-func httpAttrs(req httpRequest) []attribute.KeyValue {
-	attrs := make([]attribute.KeyValue, 0, httpEventAttrCapacity)
-
-	// The known methods follow OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS. The
-	// original is kept only when it is not what http.request.method says.
-	method := httpsemconv.StandardizeHTTPMethod(req.method)
-	attrs = append(attrs, semconv.HTTPRequestMethodKey.String(method))
-	if req.method != "" && req.method != method {
-		attrs = append(attrs, semconv.HTTPRequestMethodOriginal(req.method))
-	}
-	if req.path != "" {
-		attrs = append(attrs, semconv.URLPath(req.path))
-	}
-	if req.query != "" {
-		attrs = append(attrs, semconv.URLQuery(req.query))
-	}
-	if req.route != "" {
-		attrs = append(attrs, semconv.HTTPRoute(req.route))
-	}
-
-	scheme := strings.ToLower(req.headers.Get("X-Forwarded-Proto"))
-	if scheme != schemeHTTP && scheme != schemeHTTPS {
-		scheme = req.defaultScheme
-	}
-	if scheme != "" {
-		attrs = append(attrs, semconv.URLScheme(scheme))
-	}
-
-	address := req.serverAddress
-	if address == "" {
-		address, _ = httpsemconv.SplitHostPort(req.headers.Get("Host"))
-	}
-	if address != "" {
-		attrs = append(attrs, semconv.ServerAddress(address))
-		if port, err := strconv.Atoi(req.headers.Get("X-Forwarded-Port")); err == nil && port > 0 {
-			attrs = append(attrs, semconv.ServerPort(port))
-		}
-	}
-	if req.clientAddress != "" {
-		attrs = append(attrs, semconv.ClientAddress(req.clientAddress))
-	}
-	if userAgent := req.headers.Get("User-Agent"); userAgent != "" {
-		attrs = append(attrs, semconv.UserAgentOriginal(userAgent))
-	}
-	if name, version := httpsemconv.NetProtocol(req.protocol); name == protocolHTTP && version != "" {
-		attrs = append(attrs, semconv.NetworkProtocolVersion(version))
-	}
-	return attrs
 }
 
 // encodeQuery rebuilds a query string from an event's parameter maps, sorted
 // by key for a stable result. multi wins over single, which holds only the
 // last value per key. escape is false for ALB, which passes keys and values
-// encoded. Sensitive values are redacted.
+// encoded. The result is a raw query string: the semconv package redacts it.
 func encodeQuery(single map[string]string, multi map[string][]string, escape bool) string {
 	if len(multi) == 0 {
 		if len(single) == 0 {
@@ -286,42 +206,5 @@ func encodeQuery(single map[string]string, multi map[string][]string, escape boo
 			pairs = append(pairs, name+"="+value)
 		}
 	}
-	// RedactQuery matches a key in its decoded form, which is the key itself
-	// when it was escaped here and the name of the parameter for an ALB.
-	return httpsemconv.RedactQuery(strings.Join(pairs, "&"))
-}
-
-// recordHTTPResponse records the status code of a proxy response. 5xx fails
-// the span, as for any HTTP server span.
-func recordHTTPResponse(span trace.Span, response io.Reader) {
-	status, ok := responseStatusCode(response)
-	if !ok {
-		return
-	}
-	span.SetAttributes(httpsemconv.HTTPServerResponseTraceAttrs(status, 0)...)
-	span.SetStatus(httpsemconv.HTTPServerStatus(status))
-}
-
-// responseStatusCode reads the status code of a buffered proxy response or of
-// a streamed HTTP response without consuming either: the bytes belong to the
-// Runtime API client.
-func responseStatusCode(response io.Reader) (int, bool) {
-	status, ok := streamedStatusCode(response)
-	if !ok {
-		buffered, isBuffered := response.(interface{ Bytes() []byte })
-		if !isBuffered {
-			return 0, false
-		}
-		var proxyResponse struct {
-			StatusCode int `json:"statusCode"`
-		}
-		if err := json.Unmarshal(buffered.Bytes(), &proxyResponse); err != nil {
-			return 0, false
-		}
-		status = proxyResponse.StatusCode
-	}
-	if status < minHTTPStatus || status > maxHTTPStatus {
-		return 0, false
-	}
-	return status, true
+	return strings.Join(pairs, "&")
 }

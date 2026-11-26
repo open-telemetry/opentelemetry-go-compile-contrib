@@ -3,9 +3,10 @@ groups:
   # aws/aws-lambda-go instrumentation emission contract.
   #
   # Source of truth for this file:
-  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/hook.go   (span, error)
-  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/faas.go   (invocation attrs)
-  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/event.go  (HTTP event attrs)
+  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/hook.go          (span, error)
+  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/response.go      (HTTP response attrs)
+  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/semconv/faas.go  (span name, invocation attrs)
+  #   instrumentation/github.com/aws/aws-lambda-go/otelclambda/semconv/http.go  (HTTP event attrs)
   #
   # Trace-only: one SERVER span per invocation, no metrics. The HTTP attributes
   # are set only for API Gateway, ALB and function URL events, not for Lambda

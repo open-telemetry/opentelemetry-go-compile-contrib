@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+
+	lambdasemconv "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-lambda-go/otelclambda/semconv"
 )
 
 const (
@@ -211,10 +213,10 @@ func TestParseHTTPEvent(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := parseEvent([]byte(tt.payload))
 
-			require.True(t, got.isHTTP)
-			assert.Equal(t, "http", got.trigger().Value.AsString())
-			assert.Equal(t, tt.wantRoute, got.route)
-			assert.Equal(t, tt.wantAttrs, stringAttrs(got.attrs))
+			require.True(t, got.isHTTP())
+			assert.Equal(t, tt.wantRoute, got.request.Route)
+			assert.Equal(t, got.headers, got.request.Headers)
+			assert.Equal(t, tt.wantAttrs, stringAttrs(lambdasemconv.HTTPTraceAttrs(*got.request)))
 		})
 	}
 }
@@ -273,78 +275,57 @@ func TestParseNonHTTPEvent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := parseEvent([]byte(payload))
 
-			assert.False(t, got.isHTTP)
-			assert.Equal(t, "other", got.trigger().Value.AsString())
-			assert.Empty(t, got.route)
+			assert.False(t, got.isHTTP())
+			assert.Nil(t, got.request)
 			assert.Empty(t, got.headers)
-			assert.Empty(t, got.attrs)
 		})
 	}
 }
 
-func TestHTTPAttrsScheme(t *testing.T) {
+func TestParseEventDefaultScheme(t *testing.T) {
 	tests := []struct {
 		name    string
 		payload string
-		want    any
+		want    string
 	}{
 		{
-			name:    "API Gateway defaults to https",
+			name:    "API Gateway REST API",
 			payload: `{"resource":"/","httpMethod":"GET","requestContext":{}}`,
 			want:    "https",
 		},
 		{
-			name: "unknown forwarded protocol is ignored",
-			payload: `{"resource":"/","httpMethod":"GET","headers":{"X-Forwarded-Proto":"ws"},
-				"requestContext":{}}`,
-			want: "https",
+			name:    "API Gateway HTTP API",
+			payload: `{"version":"2.0","routeKey":"$default","requestContext":{"http":{"method":"GET"}}}`,
+			want:    "https",
 		},
 		{
 			name:    "load balancer has no default",
 			payload: `{"httpMethod":"GET","path":"/","requestContext":{"elb":{}}}`,
-			want:    nil,
+			want:    "",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			attrs := stringAttrs(parseEvent([]byte(tt.payload)).attrs)
-			assert.Equal(t, tt.want, attrs["url.scheme"])
+			got := parseEvent([]byte(tt.payload))
+			require.True(t, got.isHTTP())
+			assert.Equal(t, tt.want, got.request.DefaultScheme)
 		})
 	}
 }
 
-func TestHTTPAttrsMethod(t *testing.T) {
-	tests := []struct {
-		method string
-		want   map[string]any
-	}{
-		{method: "DELETE", want: map[string]any{"http.request.method": "DELETE"}},
-		{
-			method: "delete",
-			want:   map[string]any{"http.request.method": "DELETE", "http.request.method_original": "delete"},
-		},
-		{
-			method: "PURGE",
-			want:   map[string]any{"http.request.method": "_OTHER", "http.request.method_original": "PURGE"},
-		},
-		{method: "", want: map[string]any{"http.request.method": "_OTHER"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.method, func(t *testing.T) {
-			assert.Equal(t, tt.want, stringAttrs(httpAttrs(httpRequest{method: tt.method})))
-		})
-	}
-}
+// TestParseEventRedactsEncodedKeys pins the redaction of an event whose keys
+// are still encoded: a load balancer passes them as they were sent.
+func TestParseEventRedactsEncodedKeys(t *testing.T) {
+	const payload = `{
+		"requestContext": {"elb": {}},
+		"httpMethod": "GET",
+		"queryStringParameters": {"%73ig": "secret", "X%2DAmz%2DSignature": "secret", "q": "a%20b"}
+	}`
+	got := parseEvent([]byte(payload))
 
-func TestHTTPAttrsServerPort(t *testing.T) {
-	// A port without an address says nothing, and a port that is not a
-	// number is dropped.
-	for _, payload := range []string{
-		`{"httpMethod":"GET","headers":{"x-forwarded-port":"443"},"requestContext":{"elb":{}}}`,
-		`{"httpMethod":"GET","headers":{"host":"example.com","x-forwarded-port":"https"},"requestContext":{"elb":{}}}`,
-	} {
-		assert.NotContains(t, stringAttrs(parseEvent([]byte(payload)).attrs), "server.port", payload)
-	}
+	require.True(t, got.isHTTP())
+	assert.Equal(t, "%73ig=REDACTED&X%2DAmz%2DSignature=REDACTED&q=a%20b",
+		stringAttrs(lambdasemconv.HTTPTraceAttrs(*got.request))["url.query"])
 }
 
 func TestEncodeQuery(t *testing.T) {
@@ -352,11 +333,10 @@ func TestEncodeQuery(t *testing.T) {
 	assert.Equal(t, "a=1&b=x+y", encodeQuery(map[string]string{"b": "x y", "a": "1"}, nil, true))
 	assert.Equal(t, "a=1&b=x y", encodeQuery(map[string]string{"b": "x y", "a": "1"}, nil, false))
 	assert.Equal(t, "a=1&a=2", encodeQuery(map[string]string{"a": "2"}, map[string][]string{"a": {"1", "2"}}, true))
-	assert.Equal(t, "AWSAccessKeyId=REDACTED", encodeQuery(map[string]string{"AWSAccessKeyId": "AKIA"}, nil, false))
-	// An ALB passes keys encoded, so an encoded sensitive key is matched decoded.
-	assert.Equal(t, "%73ig=REDACTED&X%2DAmz%2DSignature=REDACTED",
-		encodeQuery(map[string]string{"%73ig": "secret", "X%2DAmz%2DSignature": "secret"}, nil, false))
-	// API Gateway passes keys decoded, so they are not decoded again.
+	// An ALB passes keys encoded, so they are not encoded again.
+	assert.Equal(t, "%73ig=secret", encodeQuery(map[string]string{"%73ig": "secret"}, nil, false))
+	// API Gateway passes keys decoded, so a key that looks encoded is not the
+	// sensitive key it would decode to.
 	assert.Equal(t, "%2573ig=public", encodeQuery(map[string]string{"%73ig": "public"}, nil, true))
 }
 
@@ -376,11 +356,10 @@ func FuzzParseEvent(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		got := parseEvent(payload)
-		if !got.isHTTP {
-			assert.Empty(t, got.attrs)
-			assert.Empty(t, got.route)
+		if !got.isHTTP() {
+			assert.Empty(t, got.headers)
 			return
 		}
-		assert.Contains(t, stringAttrs(got.attrs), "http.request.method")
+		assert.Contains(t, stringAttrs(lambdasemconv.HTTPTraceAttrs(*got.request)), "http.request.method")
 	})
 }
