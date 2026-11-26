@@ -322,7 +322,7 @@ func TestRedactQuery(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, redactQuery(tt.rawQuery))
+			assert.Equal(t, tt.want, RedactQuery(tt.rawQuery))
 		})
 	}
 }

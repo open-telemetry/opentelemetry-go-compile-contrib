@@ -245,12 +245,12 @@ var sensitiveQueryParams = map[string]struct{}{ //nolint:gochecknoglobals // fix
 // parameter value.
 const redactedQueryValue = "REDACTED"
 
-// redactQuery returns rawQuery with the values of sensitive query parameters
+// RedactQuery returns rawQuery with the values of sensitive query parameters
 // replaced by REDACTED. Key order and every other parameter are preserved, and
 // key matching is case-sensitive, following the URL semantic conventions. Input
 // with no sensitive keys is returned unchanged so the common case allocates
 // nothing.
-func redactQuery(rawQuery string) string {
+func RedactQuery(rawQuery string) string {
 	if rawQuery == "" {
 		return rawQuery
 	}
