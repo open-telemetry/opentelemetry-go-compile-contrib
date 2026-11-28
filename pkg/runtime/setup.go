@@ -21,7 +21,6 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/contrib/propagators/autoprop"
 	"go.opentelemetry.io/otel"
-	logglobal "go.opentelemetry.io/otel/log/global"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -316,7 +315,7 @@ func setupLoggerProvider(ctx context.Context, res *resource.Resource) error {
 	providersMu.Unlock()
 
 	// Set global logger provider
-	logglobal.SetLoggerProvider(provider)
+	otel.SetLoggerProvider(provider)
 
 	logger.Info("logger provider initialized with auto-export")
 	return nil
@@ -499,22 +498,21 @@ func shutdownOnce() {
 		return
 	}
 
-	if err := runProviderOp(ctx, "shutdown", shutdownProviderOnExit); err != nil {
+	// Contain callback panics so one provider cannot stop the rest from
+	// shutting down or change the application's exit status.
+	shutdown := func(provider lifecycleProvider, providerCtx context.Context) (err error) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err = fmt.Errorf("panic during SDK shutdown: %v", recovered)
+			}
+		}()
+		return provider.Shutdown(providerCtx)
+	}
+	if err := runProviderOp(ctx, "shutdown", shutdown); err != nil {
 		Logger().Error("error flushing telemetry during shutdown", "error", err)
 	} else {
 		Logger().Info("OpenTelemetry SDK shutdown completed successfully")
 	}
-}
-
-// shutdownProviderOnExit keeps a callback panic from interrupting process exit
-// or preventing the next provider from shutting down.
-func shutdownProviderOnExit(provider lifecycleProvider, ctx context.Context) (err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("panic during SDK shutdown: %v", recovered)
-		}
-	}()
-	return provider.Shutdown(ctx)
 }
 
 // signalOwners records which signals the application registered for with
