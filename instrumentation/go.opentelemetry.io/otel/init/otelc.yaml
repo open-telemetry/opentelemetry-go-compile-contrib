@@ -33,6 +33,8 @@ os_exit_flush:
   target: os
   where:
     func: Exit
+    # Go's test runner can turn os.Exit(0) into a panic before this call.
+    pattern: '^runtime_beforeExit\('
   do:
     - inject_code:
         raw: |

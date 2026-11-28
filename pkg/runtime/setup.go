@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"os"
@@ -33,6 +34,7 @@ var (
 	tracerProvider        *sdktrace.TracerProvider
 	loggerProvider        *sdklog.LoggerProvider
 	registerSignalHandler sync.Once
+	providersMu           sync.Mutex //nolint:gochecknoglobals // protects provider publication and snapshots
 	// finalShutdown runs the SDK shutdown once, from whichever of the signal
 	// handler and ShutdownOnExit gets there first. Tests replace it.
 	finalShutdown = new(shutdownState) //nolint:gochecknoglobals // shared by the signal handler and ShutdownOnExit
@@ -225,10 +227,13 @@ func setupTraceProvider(ctx context.Context, res *resource.Resource) error {
 		opts = append(opts, sdktrace.WithSampler(sampler))
 	}
 
-	tracerProvider = sdktrace.NewTracerProvider(opts...)
+	provider := sdktrace.NewTracerProvider(opts...)
+	providersMu.Lock()
+	tracerProvider = provider
+	providersMu.Unlock()
 
 	// Set global tracer provider
-	otel.SetTracerProvider(tracerProvider)
+	otel.SetTracerProvider(provider)
 
 	logger.Info("trace provider initialized with auto-export")
 	return nil
@@ -267,13 +272,16 @@ func setupMeterProvider(ctx context.Context, res *resource.Resource) error {
 	}
 
 	// Create meter provider with the auto-configured reader
-	meterProvider = sdkmetric.NewMeterProvider(
+	provider := sdkmetric.NewMeterProvider(
 		sdkmetric.WithResource(res),
 		sdkmetric.WithReader(metricReader),
 	)
+	providersMu.Lock()
+	meterProvider = provider
+	providersMu.Unlock()
 
 	// Set global meter provider
-	otel.SetMeterProvider(meterProvider)
+	otel.SetMeterProvider(provider)
 
 	logger.Info("meter provider initialized with auto-export")
 	return nil
@@ -299,13 +307,16 @@ func setupLoggerProvider(ctx context.Context, res *resource.Resource) error {
 		return nil
 	}
 
-	loggerProvider = sdklog.NewLoggerProvider(
+	provider := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
 		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter)),
 	)
+	providersMu.Lock()
+	loggerProvider = provider
+	providersMu.Unlock()
 
 	// Set global logger provider
-	logglobal.SetLoggerProvider(loggerProvider)
+	logglobal.SetLoggerProvider(provider)
 
 	logger.Info("logger provider initialized with auto-export")
 	return nil
@@ -322,6 +333,9 @@ type namedProvider struct {
 }
 
 func configuredProviders() []namedProvider {
+	providersMu.Lock()
+	defer providersMu.Unlock()
+
 	const signalCount = 3
 	providers := make([]namedProvider, 0, signalCount)
 	if tracerProvider != nil {
@@ -445,9 +459,9 @@ func handleShutdownSignal(sigCh chan os.Signal) {
 }
 
 // ShutdownOnExit flushes and shuts down the SDK before the process exits.
-// otelc defers it at the start of main.main and calls it at the start of
-// os.Exit, so telemetry that the batch span processor still holds is exported
-// when main returns or the program calls os.Exit, including through
+// otelc defers it at the start of main.main and calls it in os.Exit after Go
+// checks whether the test runner requested a panic. This exports buffered
+// telemetry when main returns or the program calls os.Exit, including through
 // log.Fatal. If the signal handler is already flushing, it waits for that
 // flush to finish or reach its deadline instead, so an application that handles
 // SIGINT or SIGTERM itself and exits right away does not cut the flush short.
@@ -485,11 +499,22 @@ func shutdownOnce() {
 		return
 	}
 
-	if err := Shutdown(ctx); err != nil {
+	if err := runProviderOp(ctx, "shutdown", shutdownProviderOnExit); err != nil {
 		Logger().Error("error flushing telemetry during shutdown", "error", err)
 	} else {
 		Logger().Info("OpenTelemetry SDK shutdown completed successfully")
 	}
+}
+
+// shutdownProviderOnExit keeps a callback panic from interrupting process exit
+// or preventing the next provider from shutting down.
+func shutdownProviderOnExit(provider lifecycleProvider, ctx context.Context) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("panic during SDK shutdown: %v", recovered)
+		}
+	}()
+	return provider.Shutdown(ctx)
 }
 
 // signalOwners records which signals the application registered for with

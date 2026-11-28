@@ -115,6 +115,33 @@ func TestShutdownOnExitFlushesProviders(t *testing.T) {
 	assert.True(t, rp.shutdownCalled, "ShutdownOnExit should flush the tracer provider")
 }
 
+type panickingShutdownProcessor struct{ recordingProcessor }
+
+func (*panickingShutdownProcessor) Shutdown(context.Context) error {
+	panic("shutdown callback panicked")
+}
+
+func TestShutdownOnExitContainsCallbackPanic(t *testing.T) {
+	restoreProviders(t)
+	tracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(&panickingShutdownProcessor{}))
+	meterProvider, loggerProvider = nil, nil
+
+	assert.NotPanics(t, ShutdownOnExit)
+}
+
+func TestShutdownOnExitConcurrentWithProviderSetup(t *testing.T) {
+	restoreProviders(t)
+	tracerProvider, meterProvider, loggerProvider = nil, nil, nil
+	t.Setenv("OTEL_TRACES_EXPORTER", "console")
+
+	setupDone := make(chan error, 1)
+	go func() {
+		setupDone <- setupTraceProvider(context.Background(), resource.Default())
+	}()
+	ShutdownOnExit()
+	require.NoError(t, <-setupDone)
+}
+
 // TestShutdownOnExitBeforeInit covers os.Exit called from the init of a
 // package that is initialized before this one: finalShutdown is still nil
 // then, and ShutdownOnExit must return without touching it.
