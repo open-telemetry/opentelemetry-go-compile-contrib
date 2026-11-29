@@ -417,4 +417,3 @@ Check that your instrumentation package has the following elements:
 - Integration tests in `test/integration/` that execute an instrumented binary and validate spans/attributes.
 - An entry in the `Supported Instrumentations` table in [README.md](../README.md#supported-instrumentations).
 - A telemetry contract file under `schemas/otelc-contrib/groups/` and a row in [schemas/otelc-contrib/README.md](../schemas/otelc-contrib/README.md#instrumentation-coverage).
-- If applicable, a PR has been opened to add the instrumentation to the OpenTelemetry registry in the `opentelemetry.io` repository.
