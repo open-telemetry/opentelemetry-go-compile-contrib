@@ -78,6 +78,7 @@ excluded-modules:
   - go.opentelemetry.io/otelc-contrib/test/apps/grpcservergrpcclient
   - go.opentelemetry.io/otelc-contrib/test/apps/grpcserverkafkaclient
   - go.opentelemetry.io/otelc-contrib/test/apps/httpclient
+  - go.opentelemetry.io/otelc-contrib/test/apps/httpclientcontrib
   - go.opentelemetry.io/otelc-contrib/test/apps/httpinit
   - go.opentelemetry.io/otelc-contrib/test/apps/httpserver
   - go.opentelemetry.io/otelc-contrib/test/apps/httpserveranthropicclient
