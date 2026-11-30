@@ -77,7 +77,7 @@ func selectTests(root string, changed []string) (Selection, error) {
 			latestLibAll = true
 		default:
 			for _, s := range []*suite{integration, e2e} {
-				if path.Dir(file) == s.dir {
+				if strings.HasPrefix(file, s.dir+"/") {
 					if addErr := s.addChangedFile(root, file); addErr != nil {
 						return Selection{}, addErr
 					}
@@ -169,11 +169,17 @@ func localReplaces(appDir, goMod string) map[string]bool {
 	return deps
 }
 
-// addChangedFile selects the tests that a changed test file declares. A
-// changed file with no tests, such as a helper, selects the full suite.
+// addChangedFile selects the tests that a changed test file declares. Any
+// other change under the suite, such as a helper, a fixture, a testdata file or
+// a deleted file, selects the full suite.
 func (s *suite) addChangedFile(root, file string) error {
+	if path.Dir(file) != s.dir || !strings.HasSuffix(file, "_test.go") {
+		s.all = true
+		return nil
+	}
 	tf, err := parseTestFile(filepath.Join(root, file))
 	if errors.Is(err, os.ErrNotExist) {
+		s.all = true
 		return nil
 	}
 	if err != nil {

@@ -44,6 +44,8 @@ replace (
 		"test/apps/redisclient/go.mod":            "module x\nreplace a => ../../../instrumentation/github.com/redis/otelcredis\n",
 		"test/apps/notanapp/README.md":            "",
 		"test/integration/helpers_test.go":        "package test\nfunc helper() {}\n",
+		"test/integration/fixture.json":           "{}\n",
+		"test/e2e/testdata/config.yaml":           "a: b\n",
 		"test/integration/http_server_test.go":    "package test\nfunc TestHTTPServer() { build(\"httpserver\") }\n",
 		"test/integration/db_client_test.go":      "package test\nfunc TestDBClient() { build(\"dbclient\") }\nfunc TestDBClientTx() { build(\"dbclient\") }\n",
 		"test/integration/redis_client_test.go":   "package test\nfunc TestRedis() { build(\"redisclient\") }\n",
@@ -106,9 +108,19 @@ func TestSelectTests(t *testing.T) {
 			want:    Selection{LatestLibBuild: "."},
 		},
 		{
-			name:    "deleted test file selects nothing",
+			name:    "deleted file selects the full suite",
 			changed: []string{"test/integration/gone_test.go"},
-			want:    Selection{},
+			want:    Selection{Integration: "."},
+		},
+		{
+			name:    "fixture selects the full suite",
+			changed: []string{"test/integration/fixture.json"},
+			want:    Selection{Integration: "."},
+		},
+		{
+			name:    "nested testdata selects the full suite",
+			changed: []string{"test/e2e/testdata/config.yaml"},
+			want:    Selection{E2E: "."},
 		},
 		{
 			name:    "unrelated change selects nothing",
