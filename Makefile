@@ -21,6 +21,7 @@ TOOLS_DIR = .tools
 GO_VERSION = 1.26
 INTEGRATION_TEST_RUN ?= .
 E2E_TEST_RUN ?= .
+OTELC_VERSION ?=
 PKG_COVERAGE_THRESHOLD ?= 70
 RACE ?= 0
 RACE_FLAG := $(if $(filter 1 true,$(RACE)),-race,)
@@ -60,8 +61,22 @@ $(TOOLS)/%: $(TOOLS_DIR)/go.mod | $(TOOLS)
 	cd $(TOOLS_DIR) && \
 	GOWORK=off go build -o $@ $(PACKAGE)
 
+OTELC_PKG = go.opentelemetry.io/otelc/tool/cmd/otelc
+ifeq ($(strip $(OTELC_VERSION)),)
 OTELC = $(TOOLS)/otelc$(EXT)
-$(OTELC): PACKAGE=go.opentelemetry.io/otelc/tool/cmd/otelc
+$(OTELC): PACKAGE=$(OTELC_PKG)
+else
+# Sanitize path-like versions (e.g. branches) so OTELC stays a flat binary under $(TOOLS).
+OTELC = $(TOOLS)/otelc-$(subst /,_,$(OTELC_VERSION))$(EXT)
+export OTELC_PATH := $(OTELC)
+$(OTELC): | $(TOOLS)
+	@echo "Installing $(OTELC_PKG)@$(OTELC_VERSION) to $@..."
+	@set -euo pipefail; \
+	tmpbin=$$(mktemp -d); \
+	trap 'rm -rf "$$tmpbin"' EXIT; \
+	GOWORK=off GOBIN="$$tmpbin" go install $(OTELC_PKG)@$(OTELC_VERSION); \
+	mv "$$tmpbin/otelc$(EXT)" "$@"
+endif
 
 CROSSLINK = $(TOOLS)/crosslink$(EXT)
 $(CROSSLINK): PACKAGE=go.opentelemetry.io/build-tools/crosslink
@@ -540,8 +555,7 @@ test-integration/coverage: go-protobuf-plugins ## Run integration tests with cov
 test-integration/coverage: build $(OTELC)
 	@echo "Running integration tests with coverage report..."
 	set -euo pipefail
-	# See test-integration: linodego builds need >20m when the suite is unsharded.
-	go -C "test" test -json -v -shuffle=on -timeout=40m -count=1 -tags integration ./integration/... -coverprofile=../coverage-integration.txt -covermode=atomic 2>&1 | tee ./gotest-integration.log
+	go -C "test" test -json -v -shuffle=on -timeout=40m -count=1 -tags integration -run '$(value INTEGRATION_TEST_RUN)' ./integration/... -coverprofile=../coverage-integration.txt -covermode=atomic 2>&1 | tee ./gotest-integration.log
 
 .ONESHELL:
 test-e2e: ## Run e2e tests
