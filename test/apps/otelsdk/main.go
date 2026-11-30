@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	_ "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 
@@ -222,7 +223,26 @@ func requestedPaths() []string {
 	return []string{"otel", "nogls", "worker", "compact"}
 }
 
+func exitDuringMetricCollection() {
+	meter := otel.Meter("shutdown-test")
+	gauge, err := meter.Int64ObservableGauge("shutdown.test.gauge")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, err = meter.RegisterCallback(func(context.Context, metric.Observer) error {
+		os.Exit(7)
+		return nil
+	}, gauge)
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
 func main() {
+	if os.Getenv("OTELSDK_EXIT_IN_METRIC_CALLBACK") == "1" {
+		exitDuringMetricCollection()
+		return
+	}
 	flag.Parse()
 	addr := fmt.Sprintf(":%s", *port)
 
