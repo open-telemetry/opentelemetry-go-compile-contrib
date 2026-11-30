@@ -7,44 +7,24 @@ on:
       - main
       - "release/v*.*.x"  # for hotfix releases
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   release:
     name: Tag and Release
     runs-on: ubuntu-latest
     if: >
-      github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/v') && !endsWith(github.event.pull_request.head.ref,
-      '.x')
+      github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref,
+      'release/v') && !endsWith(github.event.pull_request.head.ref, '.x')
     concurrency:
       group: ${{ github.workflow }}
       cancel-in-progress: false
     permissions:
       contents: write
     steps:
-      - name: Generate GitHub App token
-        id: app-token
-        # The client-id var gates App mode. When it is unset, the step is
-        # skipped by design and the workflow falls back to github.token.
-        if: vars.OTELBOT_GO_COMPILE_INSTRUMENTATION_CLIENT_ID != ''
-        continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
-        with:
-          # This workflow only pushes tags and creates releases, so it needs
-          # contents: write only.
-          client-id: ${{ vars.OTELBOT_GO_COMPILE_INSTRUMENTATION_CLIENT_ID }}
-          private-key: ${{ secrets.OTELBOT_GO_COMPILE_INSTRUMENTATION_PRIVATE_KEY }}
-          permission-contents: write
-
-      - name: Warn on App token failure
-        if: steps.app-token.outcome == 'failure'
-        run: echo "::warning::GitHub App token generation failed, falling back to github.token. Check the OTELBOT secrets."
-
       - name: Checkout merge commit
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
         with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
           # Do not persist the checkout credential in the runner git config.
           # Remote tag checks and pushes authenticate with an explicit token URL.
           persist-credentials: false
@@ -59,12 +39,10 @@ jobs:
       - name: Plan tags from versions.yaml
         id: plan
         env:
-          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          push_token="${APP_TOKEN:-${GITHUB_TOKEN}}"
           server_host="${GITHUB_SERVER_URL#https://}"
-          remote_url="https://x-access-token:${push_token}@${server_host}/${GITHUB_REPOSITORY}.git"
+          remote_url="https://x-access-token:${GITHUB_TOKEN}@${server_host}/${GITHUB_REPOSITORY}.git"
           # Authenticate ls-remote explicitly because persist-credentials is false.
           git ls-remote --tags "${remote_url}" > "${RUNNER_TEMP}/remote-tags.txt"
 
@@ -99,21 +77,14 @@ jobs:
 
       - name: Create and push tags
         env:
-          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          push_token="${APP_TOKEN:-${GITHUB_TOKEN}}"
           server_host="${GITHUB_SERVER_URL#https://}"
-          remote_url="https://x-access-token:${push_token}@${server_host}/${GITHUB_REPOSITORY}.git"
+          remote_url="https://x-access-token:${GITHUB_TOKEN}@${server_host}/${GITHUB_REPOSITORY}.git"
 
           # The bot identity must match the credential that pushes the tags.
-          if [ -n "${APP_TOKEN}" ]; then
-            git config user.name "otelbot-go-compile-instrumentation[bot]"
-            git config user.email "350478713+otelbot-go-compile-instrumentation[bot]@users.noreply.github.com"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           head_commit=$(git rev-parse HEAD)
           remote_tags_file="${RUNNER_TEMP}/remote-tags.txt"
@@ -148,7 +119,7 @@ jobs:
 
       - name: Create GitHub release
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.plan.outputs.release_tag }}
           RELEASE_TITLE: ${{ steps.plan.outputs.release_title }}
           IS_PRERELEASE: ${{ steps.plan.outputs.is_prerelease }}
