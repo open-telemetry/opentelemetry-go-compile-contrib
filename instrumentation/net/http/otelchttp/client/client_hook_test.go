@@ -779,3 +779,19 @@ func TestBeforeRoundTrip_EndedOtelhttpClientSpanStillTraces(t *testing.T) {
 	require.NotNil(t, child)
 	assert.Equal(t, parent.SpanContext().SpanID(), child.Parent().SpanID())
 }
+
+func TestHasOtelhttpClientSpan(t *testing.T) {
+	setupTestTracer(t)
+
+	type ctxKey struct{}
+	var nilCtx context.Context
+	assert.False(t, hasOtelhttpClientSpan(nilCtx))
+	assert.False(t, hasOtelhttpClientSpan(context.Background()))
+	assert.False(t, hasOtelhttpClientSpan(context.TODO()))
+	assert.False(t, hasOtelhttpClientSpan(context.WithValue(context.Background(), ctxKey{}, "v")))
+
+	ctx, span := otel.Tracer(otelhttpScope).Start(context.Background(), "HTTP GET",
+		trace.WithSpanKind(trace.SpanKindClient))
+	t.Cleanup(func() { span.End() })
+	assert.True(t, hasOtelhttpClientSpan(ctx))
+}
