@@ -6,9 +6,13 @@
 package test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -83,6 +87,8 @@ func TestOtelSDKSpanFromContext(t *testing.T) {
 		"SpanFromContext(context.Background()) should return a valid span from GLS")
 	require.Contains(t, output, "traceID=")
 	require.Contains(t, output, "spanID=")
+	require.Contains(t, output, "OTEL_SDK_NOGLS: gls=true background=false valueCtx=false explicit=true",
+		"SpanFromContextWithoutGLS must ignore the active GLS span and read only explicit context spans")
 	require.Contains(t, output, "OTEL_SDK_WORKER: stale span=false")
 	require.Contains(t, output, "OTEL_SDK_COMPACT: admitted=true",
 		"ended spans below the active span should not consume the GLS limit")
@@ -138,4 +144,22 @@ func TestOtelSDKSpanFromContext(t *testing.T) {
 		"span-b is younger than span-a and must never be evicted while span-a is still the oldest entry")
 	require.Contains(t, output, "GLS span state tracker at capacity, evicting oldest entry",
 		"eviction must be logged at debug level")
+
+	t.Run("ExitFromMetricCallbackDuringShutdown", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, filepath.Join("..", "apps", "otelsdk", "app"))
+		cmd.Env = append(cmd.Environ(),
+			"OTELSDK_EXIT_IN_METRIC_CALLBACK=1",
+			"OTEL_METRICS_EXPORTER=console",
+			"OTEL_METRIC_EXPORT_INTERVAL=60000",
+			"OTEL_TRACES_EXPORTER=none",
+			"OTEL_LOGS_EXPORTER=none",
+		)
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, ctx.Err(), "%s", output)
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr, "%s", output)
+		require.Equal(t, 7, exitErr.ExitCode(), "%s", output)
+	})
 }
