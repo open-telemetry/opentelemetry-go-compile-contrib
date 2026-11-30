@@ -13,7 +13,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/redis/go-redis/v9/otelcredis"
-	instrumentationKey  = "REDIS"
+	instrumentationKey  = "redis"
 )
 
 // redisClientEnabler controls whether client instrumentation is enabled

@@ -42,7 +42,7 @@ func TestAfterLoadDefaultConfigWithError(t *testing.T) {
 }
 
 func TestAfterLoadDefaultConfigDisabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "aws_sdk_v2")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "aws")
 
 	mockCtx := hooktest.NewMockHookContext()
 

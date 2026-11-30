@@ -224,5 +224,5 @@ func TestInstrumentationConstants(t *testing.T) {
 		"go.opentelemetry.io/otelc-contrib/instrumentation/github.com/redis/go-redis/v9/otelcredis",
 		instrumentationName,
 	)
-	assert.Equal(t, "REDIS", instrumentationKey)
+	assert.Equal(t, "redis", instrumentationKey)
 }

@@ -18,7 +18,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/openai/openai-go/otelcopenai"
-	instrumentationKey  = "OPENAI"
+	instrumentationKey  = "openai"
 )
 
 var (

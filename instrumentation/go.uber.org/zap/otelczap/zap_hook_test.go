@@ -28,23 +28,23 @@ func TestLogEnabler_Enable(t *testing.T) {
 		},
 		{
 			name:        "explicitly enabled",
-			enabledList: "logs/zap,logs/slog",
+			enabledList: "zap,slog",
 			expected:    true,
 		},
 		{
 			name:        "not in enabled list",
-			enabledList: "logs/slog",
+			enabledList: "slog",
 			expected:    false,
 		},
 		{
 			name:         "explicitly disabled",
-			disabledList: "logs/zap",
+			disabledList: "zap",
 			expected:     false,
 		},
 		{
 			name:         "enabled then disabled",
-			enabledList:  "logs/zap,logs/slog",
-			disabledList: "logs/zap",
+			enabledList:  "zap,slog",
+			disabledList: "zap",
 			expected:     false,
 		},
 	}
@@ -66,7 +66,7 @@ func TestLogEnabler_Enable(t *testing.T) {
 }
 
 func TestBeforeCheckedEntryWrite_Disabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logs/zap")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "zap")
 
 	ictx := hooktest.NewMockHookContext()
 	BeforeCheckedEntryWrite(ictx, &zapcore.CheckedEntry{})

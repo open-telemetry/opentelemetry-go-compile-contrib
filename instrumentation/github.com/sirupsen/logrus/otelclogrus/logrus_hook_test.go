@@ -53,16 +53,21 @@ func TestLogEnabler_Enable(t *testing.T) {
 		},
 		{
 			name:        "explicitly enabled",
-			enabledList: "logs/logrus,logs/slog",
+			enabledList: "logrus,slog",
 			expected:    true,
 		},
 		{
 			name:        "not in enabled list",
-			enabledList: "logs/slog",
+			enabledList: "slog",
 			expected:    false,
 		},
 		{
 			name:         "explicitly disabled",
+			disabledList: "logrus",
+			expected:     false,
+		},
+		{
+			name:         "disabled by the old namespaced spelling",
 			disabledList: "logs/logrus",
 			expected:     false,
 		},
@@ -91,7 +96,7 @@ func TestTraceHook_Levels(t *testing.T) {
 }
 
 func TestTraceHook_Fire_Disabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logs/logrus")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logrus")
 
 	h := &traceHook{}
 	entry := &logrus.Entry{Data: logrus.Fields{}}
@@ -312,7 +317,7 @@ func TestEnsureTraceHook_ForgetsCollectedLogger(t *testing.T) {
 }
 
 func TestAfterLogrusNew_Disabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logs/logrus")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logrus")
 	resetHookState()
 
 	ictx := hooktest.NewMockHookContext()
@@ -365,7 +370,7 @@ func TestAfterLogrusNew_Idempotent(t *testing.T) {
 }
 
 func TestAfterLogrusWithField_Disabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logs/logrus")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logrus")
 	resetHookState()
 
 	ictx := hooktest.NewMockHookContext()
@@ -409,7 +414,7 @@ func TestAfterLogrusWithField_NilLogger(t *testing.T) {
 }
 
 func TestAfterLogrusSetFormatter_Disabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logs/logrus")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logrus")
 	resetHookState()
 
 	ictx := hooktest.NewMockHookContext()

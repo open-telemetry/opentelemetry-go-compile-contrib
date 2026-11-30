@@ -26,7 +26,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/rabbitmq/amqp091-go/otelcamqp091"
-	instrumentationKey  = "AMQP"
+	instrumentationKey  = "amqp"
 
 	// publishMsgIndex is Publishing in PublishWithDeferredConfirm
 	// (receiver is 0). A signature change fails the instrumented build.
