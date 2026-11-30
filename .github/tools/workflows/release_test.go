@@ -18,14 +18,12 @@ type concurrencyConfig struct {
 }
 
 type workflowDoc struct {
-	On   yaml.Node            `yaml:"on"`
 	Jobs map[string]jobConfig `yaml:"jobs"`
 }
 
 type jobConfig struct {
 	If          string             `yaml:"if"`
 	Concurrency *concurrencyConfig `yaml:"concurrency"`
-	Permissions map[string]string  `yaml:"permissions"`
 	Steps       []stepConfig       `yaml:"steps"`
 }
 

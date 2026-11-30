@@ -616,7 +616,7 @@ prerelease: $(MULTIMOD) ## Update module versions and go.mod files for a release
 	$(MAKE) go-mod-tidy
 
 .PHONY: release-notes
-release-notes: ## Generate and curate .github/release-notes.md (requires authenticated gh CLI)
+release-notes: ## Generate and curate .github/release-notes.md (requires authenticated gh CLI; optional TAG, TARGET_COMMITISH)
 	@set -euo pipefail; \
 	if ! command -v gh >/dev/null 2>&1; then \
 		echo "Error: 'gh' CLI is required for release-notes."; \
@@ -624,12 +624,9 @@ release-notes: ## Generate and curate .github/release-notes.md (requires authent
 	fi; \
 	remote_tags=$$(mktemp); \
 	trap 'rm -f "$$remote_tags"' EXIT; \
-	git ls-remote --tags origin > "$$remote_tags" 2>/dev/null || true; \
+	git ls-remote --tags origin > "$$remote_tags"; \
 	target="$${TARGET_COMMITISH:-$$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)}"; \
-	tag="$${TAG:-$$(go -C .github/tools run ./releasetags -versions-file "$(CURDIR)/versions.yaml" -remote-tags-file "$$remote_tags" -print-tags | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$$' | head -n1 || true)}"; \
-	if [ -z "$$tag" ]; then \
-		tag="$$(go -C .github/tools run ./releasetags -versions-file "$(CURDIR)/versions.yaml" -remote-tags-file "$$remote_tags" -print-tags | head -n1)"; \
-	fi; \
+	tag="$${TAG:-$$(go -C .github/tools run ./releasetags -versions-file "$(CURDIR)/versions.yaml" -remote-tags-file "$$remote_tags" -print-release-tag)}"; \
 	prev="$$(git tag --list --merged "$$target" 'v[0-9]*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | head -n1 || true)"; \
 	api_args=(-f "tag_name=$$tag" -f "target_commitish=$$target"); \
 	if [ -n "$$prev" ]; then \

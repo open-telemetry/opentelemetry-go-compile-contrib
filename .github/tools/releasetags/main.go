@@ -28,9 +28,9 @@ func main() {
 
 func run(args []string, logger *slog.Logger) error {
 	var (
-		versionsFile, remoteTagsFile string
-		headCommit, githubOutput     string
-		allowAllAtHead, printTags    bool
+		versionsFile, remoteTagsFile              string
+		headCommit, githubOutput                  string
+		allowAllAtHead, printTags, printReleaseTag bool
 	)
 
 	flags := flag.NewFlagSet("releasetags", flag.ContinueOnError)
@@ -40,6 +40,7 @@ func run(args []string, logger *slog.Logger) error {
 	flags.StringVar(&githubOutput, "github-output", "", "Path to GITHUB_OUTPUT file")
 	flags.BoolVar(&allowAllAtHead, "allow-all-at-head", false, "Include sets whose tags already point to HEAD")
 	flags.BoolVar(&printTags, "print-tags", false, "Print git tag names for pending module sets")
+	flags.BoolVar(&printReleaseTag, "print-release-tag", false, "Print primary release tag")
 
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -59,6 +60,13 @@ func run(args []string, logger *slog.Logger) error {
 		if writeErr := writeGitHubOutput(githubOutput, plan); writeErr != nil {
 			return fmt.Errorf("writing github output: %w", writeErr)
 		}
+	}
+
+	if printReleaseTag {
+		if _, writeErr := fmt.Fprintln(os.Stdout, plan.ReleaseTag); writeErr != nil {
+			return fmt.Errorf("writing release tag output: %w", writeErr)
+		}
+		return nil
 	}
 
 	if !printTags {
