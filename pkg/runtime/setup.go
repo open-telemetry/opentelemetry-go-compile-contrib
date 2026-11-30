@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"os"
@@ -20,7 +21,6 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/contrib/propagators/autoprop"
 	"go.opentelemetry.io/otel"
-	logglobal "go.opentelemetry.io/otel/log/global"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -33,12 +33,19 @@ var (
 	tracerProvider        *sdktrace.TracerProvider
 	loggerProvider        *sdklog.LoggerProvider
 	registerSignalHandler sync.Once
+	providersMu           sync.Mutex //nolint:gochecknoglobals // protects provider publication and snapshots
+	// finalShutdown runs the SDK shutdown once, from whichever of the signal
+	// handler and ShutdownOnExit gets there first. Tests replace it.
+	finalShutdown = new(shutdownState) //nolint:gochecknoglobals // shared by the signal handler and ShutdownOnExit
 
 	// ready is set at the end of init. Hooks can run before that: the
 	// trampolines call them through //go:linkname, which does not order this
 	// package or its imports before the instrumented package.
 	ready atomic.Bool //nolint:gochecknoglobals // process-wide readiness flag
 )
+
+// shutdownTimeout bounds the final flush and shutdown of the SDK.
+const shutdownTimeout = 5 * time.Second
 
 func init() {
 	// Initialize logger early so hook packages can use it with the correct log level
@@ -89,6 +96,13 @@ func Logger() *slog.Logger {
 	return logger
 }
 
+// LogDebug logs msg at debug level with the package logger. Injected files
+// reach it by linkname when importing log/slog would add an import their
+// target package does not have.
+func LogDebug(msg string, args ...any) {
+	Logger().Debug(msg, args...)
+}
+
 // levelNone is above every slog level, so a handler set to it logs nothing.
 const levelNone = slog.Level(math.MaxInt)
 
@@ -114,8 +128,9 @@ func logLevel() slog.Level {
 // WithTelemetrySDK stamps telemetry.sdk.name/language/version, which
 // resource.Default() includes but resource.New() does not unless asked.
 // WithService stamps service.name (unknown_service:<executable>) and
-// service.instance.id. WithFromEnv stays last so OTEL_SERVICE_NAME and
-// OTEL_RESOURCE_ATTRIBUTES still win.
+// service.instance.id. Registered detectors run after the built-in ones.
+// WithFromEnv stays last so OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES
+// still win.
 func newResource(ctx context.Context) *resource.Resource {
 	res, err := resource.New(ctx,
 		resource.WithTelemetrySDK(),
@@ -124,6 +139,7 @@ func newResource(ctx context.Context) *resource.Resource {
 		resource.WithOS(),
 		resource.WithContainer(),
 		resource.WithHost(),
+		resource.WithDetectors(resourceDetectors.seal()...),
 		resource.WithFromEnv())
 	if err != nil {
 		// resource.New returns what the detectors that did succeed found along
@@ -202,13 +218,21 @@ func setupTraceProvider(ctx context.Context, res *resource.Resource) error {
 
 	spanProcessor := newSpanProcessor(traceExporter)
 
-	tracerProvider = sdktrace.NewTracerProvider(
+	opts := []sdktrace.TracerProviderOption{
 		sdktrace.WithResource(res),
 		sdktrace.WithSpanProcessor(spanProcessor),
-	)
+	}
+	if sampler := newFilteringSamplerFromEnv(); sampler != nil {
+		opts = append(opts, sdktrace.WithSampler(sampler))
+	}
+
+	provider := sdktrace.NewTracerProvider(opts...)
+	providersMu.Lock()
+	tracerProvider = provider
+	providersMu.Unlock()
 
 	// Set global tracer provider
-	otel.SetTracerProvider(tracerProvider)
+	otel.SetTracerProvider(provider)
 
 	logger.Info("trace provider initialized with auto-export")
 	return nil
@@ -247,13 +271,16 @@ func setupMeterProvider(ctx context.Context, res *resource.Resource) error {
 	}
 
 	// Create meter provider with the auto-configured reader
-	meterProvider = sdkmetric.NewMeterProvider(
+	provider := sdkmetric.NewMeterProvider(
 		sdkmetric.WithResource(res),
 		sdkmetric.WithReader(metricReader),
 	)
+	providersMu.Lock()
+	meterProvider = provider
+	providersMu.Unlock()
 
 	// Set global meter provider
-	otel.SetMeterProvider(meterProvider)
+	otel.SetMeterProvider(provider)
 
 	logger.Info("meter provider initialized with auto-export")
 	return nil
@@ -279,13 +306,16 @@ func setupLoggerProvider(ctx context.Context, res *resource.Resource) error {
 		return nil
 	}
 
-	loggerProvider = sdklog.NewLoggerProvider(
+	provider := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
 		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter)),
 	)
+	providersMu.Lock()
+	loggerProvider = provider
+	providersMu.Unlock()
 
 	// Set global logger provider
-	logglobal.SetLoggerProvider(loggerProvider)
+	otel.SetLoggerProvider(provider)
 
 	logger.Info("logger provider initialized with auto-export")
 	return nil
@@ -302,6 +332,9 @@ type namedProvider struct {
 }
 
 func configuredProviders() []namedProvider {
+	providersMu.Lock()
+	defer providersMu.Unlock()
+
 	const signalCount = 3
 	providers := make([]namedProvider, 0, signalCount)
 	if tracerProvider != nil {
@@ -380,20 +413,27 @@ func shutdownSignals() []os.Signal {
 // process terminates the way it would without otelc. An application that
 // handles the signal owns its exit path and exit code: re-raising there would
 // race its own graceful shutdown and could truncate it.
+//
+// A signal that is ignored when the handler is set up, for example SIGINT in a
+// job started in the background by a non-interactive shell, is left alone.
+// signal.Notify would turn it back on, and the flush would then shut the SDK
+// down in a process that keeps running, so all later telemetry would be lost.
 func setupSignalHandler() {
 	registerSignalHandler.Do(func() {
+		var sigs []os.Signal
+		for _, s := range shutdownSignals() {
+			if !signal.Ignored(s) {
+				sigs = append(sigs, s)
+			}
+		}
+		if len(sigs) == 0 {
+			return
+		}
 		sigCh := make(chan os.Signal, 1)
 		signalOwners.Lock()
 		signalOwners.otelcCh = sigCh
-		// otelc's signal.Notify below turns an ignored signal back on. Treat
-		// the application as owning such a signal so otelc never re-raises it.
-		for _, s := range shutdownSignals() {
-			if signal.Ignored(s) {
-				signalOwners.recordLocked(s)
-			}
-		}
 		signalOwners.Unlock()
-		signal.Notify(sigCh, shutdownSignals()...)
+		signal.Notify(sigCh, sigs...)
 		go handleShutdownSignal(sigCh)
 	})
 }
@@ -412,16 +452,67 @@ func handleShutdownSignal(sigCh chan os.Signal) {
 
 	logger.Info("received signal, flushing telemetry", "signal", sig.String())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := Shutdown(ctx); err != nil {
-		logger.Error("error flushing telemetry during shutdown", "error", err)
-	} else {
-		logger.Info("OpenTelemetry SDK shutdown completed successfully")
-	}
+	shutdownOnce()
 
 	reraiseIfUnhandled(sig)
+}
+
+// ShutdownOnExit flushes and shuts down the SDK before the process exits.
+// otelc defers it at the start of main.main and calls it in os.Exit after Go
+// checks whether the test runner requested a panic. This exports buffered
+// telemetry when main returns or the program calls os.Exit, including through
+// log.Fatal. If the signal handler is already flushing, it waits for that
+// flush to finish or reach its deadline instead, so an application that handles
+// SIGINT or SIGTERM itself and exits right away does not cut the flush short.
+// It is not meant to be called by application code.
+//
+// os.Exit can run during the initialization of a package that is initialized
+// before this one, when this package's variables are not set yet and there is
+// no SDK to flush. ShutdownOnExit does nothing then.
+func ShutdownOnExit() {
+	if !Ready() {
+		return
+	}
+	shutdownOnce()
+}
+
+type shutdownState struct {
+	start sync.Once
+	done  <-chan struct{}
+}
+
+func shutdownOnce() {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+
+	started := false
+	finalShutdown.start.Do(func() {
+		finalShutdown.done = ctx.Done()
+		started = true
+	})
+	// The shutdown can invoke an application callback that calls os.Exit.
+	// Only publish the deadline under sync.Once so a reentrant caller can
+	// return when that deadline is reached.
+	if !started {
+		<-finalShutdown.done
+		return
+	}
+
+	// Contain callback panics so one provider cannot stop the rest from
+	// shutting down or change the application's exit status.
+	shutdown := func(provider lifecycleProvider, providerCtx context.Context) (err error) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err = fmt.Errorf("panic during SDK shutdown: %v", recovered)
+			}
+		}()
+		return provider.Shutdown(providerCtx)
+	}
+	if err := runProviderOp(ctx, "shutdown", shutdown); err != nil {
+		Logger().Error("error flushing telemetry during shutdown", "error", err)
+	} else {
+		Logger().Info("OpenTelemetry SDK shutdown completed successfully")
+	}
 }
 
 // signalOwners records which signals the application registered for with
