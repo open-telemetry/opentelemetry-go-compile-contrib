@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -128,6 +129,41 @@ func TestSelectTests(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRun(t *testing.T) {
+	root := testRepo(t)
+	full := "run_all=true\nintegration_test_run=.\ne2e_test_run=.\nlatestlibbuild_test_run=.\n"
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"push runs everything", []string{"-event-name", "push"}, full},
+		{"release PR runs everything", []string{"-event-name", "pull_request", "-head-ref", "release/v0.2.0"}, full},
+		{
+			"release maintenance PR is selective",
+			[]string{"-event-name", "pull_request", "-head-ref", "release/v0.2.x"},
+			"run_all=false\nintegration_test_run=^(TestRedis)$\ne2e_test_run=\nlatestlibbuild_test_run=\n",
+		},
+		{
+			"feature PR is selective",
+			[]string{"-event-name", "pull_request", "-head-ref", "feat/x"},
+			"run_all=false\nintegration_test_run=^(TestRedis)$\ne2e_test_run=\nlatestlibbuild_test_run=\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			args := append([]string{"-root", root}, tt.args...)
+			if err := run(args, strings.NewReader("test/integration/redis_client_test.go\n"), &out); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != tt.want {
+				t.Errorf("got %q, want %q", out.String(), tt.want)
 			}
 		})
 	}

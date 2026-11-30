@@ -43,14 +43,13 @@ func newSuite(dir string) *suite {
 	return &suite{dir: dir, tests: map[string]bool{}}
 }
 
+func fullSelection() Selection {
+	return Selection{RunAll: true, Integration: runEverything, E2E: runEverything, LatestLibBuild: runEverything}
+}
+
 func selectTests(root string, changed []string) (Selection, error) {
 	if slices.ContainsFunc(changed, isShared) {
-		return Selection{
-			RunAll:         true,
-			Integration:    runEverything,
-			E2E:            runEverything,
-			LatestLibBuild: runEverything,
-		}, nil
+		return fullSelection(), nil
 	}
 
 	appDeps, err := loadAppDeps(root)
