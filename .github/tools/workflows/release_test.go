@@ -18,8 +18,8 @@ type concurrencyConfig struct {
 }
 
 type workflowDoc struct {
-	On   yaml.Node            `yaml:"on"`
-	Jobs map[string]jobConfig `yaml:"jobs"`
+	Permissions yaml.Node            `yaml:"permissions"`
+	Jobs        map[string]jobConfig `yaml:"jobs"`
 }
 
 type jobConfig struct {
@@ -30,12 +30,13 @@ type jobConfig struct {
 }
 
 type stepConfig struct {
-	ID   string         `yaml:"id"`
-	Name string         `yaml:"name"`
-	If   string         `yaml:"if"`
-	Uses string         `yaml:"uses"`
-	With map[string]any `yaml:"with"`
-	Run  string         `yaml:"run"`
+	ID   string            `yaml:"id"`
+	Name string            `yaml:"name"`
+	If   string            `yaml:"if"`
+	Uses string            `yaml:"uses"`
+	With map[string]any    `yaml:"with"`
+	Env  map[string]string `yaml:"env"`
+	Run  string            `yaml:"run"`
 }
 
 func loadWorkflow(t *testing.T, name string) workflowDoc {
@@ -70,12 +71,24 @@ func findReleaseStep(t *testing.T, nameOrID string) stepConfig {
 
 func TestReleaseWorkflowExists(t *testing.T) {
 	doc := loadWorkflow(t, "release.yml")
+	if doc.Permissions.Kind != yaml.MappingNode || len(doc.Permissions.Content) != 0 {
+		t.Fatal("release.yml: must declare empty top-level permissions: {}")
+	}
 	job, ok := doc.Jobs["release"]
 	if !ok {
 		t.Fatal("release.yml: missing job release")
 	}
+	if !strings.Contains(job.If, "github.event.pull_request.head.repo.full_name == github.repository") {
+		t.Errorf("release.yml: job release if=%q must guard against fork PRs with head.repo.full_name == github.repository", job.If)
+	}
 	if !strings.Contains(job.If, "startsWith(github.event.pull_request.head.ref, 'release/v')") {
 		t.Errorf("release.yml: job release if=%q must require release/v branch prefix", job.If)
+	}
+	if !strings.Contains(job.If, "!endsWith(github.event.pull_request.head.ref, '.x')") {
+		t.Errorf("release.yml: job release if=%q must exclude maintenance .x branches", job.If)
+	}
+	if len(job.Permissions) != 1 || job.Permissions["contents"] != "write" {
+		t.Errorf("release.yml: job release permissions = %v, want only contents: write", job.Permissions)
 	}
 	if job.Concurrency == nil || job.Concurrency.Group == "" {
 		t.Fatal("release.yml: job release must define concurrency group")
@@ -83,7 +96,11 @@ func TestReleaseWorkflowExists(t *testing.T) {
 	if job.Concurrency.CancelInProgress == nil || *job.Concurrency.CancelInProgress {
 		t.Fatalf("release.yml: concurrency cancel-in-progress = %v, want false", job.Concurrency.CancelInProgress)
 	}
-	_ = findReleaseStep(t, "app-token")
+	for _, step := range job.Steps {
+		if step.ID == "app-token" || strings.Contains(step.Uses, "create-github-app-token") {
+			t.Fatalf("release.yml: must use github.token instead of GitHub App token (found step %q)", step.Name)
+		}
+	}
 	_ = findReleaseStep(t, "plan")
 	verifyStep := findReleaseStep(t, "Verify release branch and notes")
 	if !strings.Contains(verifyStep.Run, `if [ "${RELEASE_TAG}" != "${branch_version}" ]`) {
@@ -91,13 +108,6 @@ func TestReleaseWorkflowExists(t *testing.T) {
 	}
 	if !strings.Contains(verifyStep.Run, ".github/release-notes.md") {
 		t.Error("Verify release branch and notes must check .github/release-notes.md before tagging")
-	}
-}
-
-func TestAppTokenFailureSurfacesWarning(t *testing.T) {
-	step := findReleaseStep(t, "Warn on App token failure")
-	if step.If != "steps.app-token.outcome == 'failure'" {
-		t.Fatalf("release.yml: warning step must gate on steps.app-token.outcome == 'failure', got %q", step.If)
 	}
 }
 
@@ -109,8 +119,8 @@ func TestReleaseCheckoutDoesNotPersistCredentials(t *testing.T) {
 	if got, ok := step.With["persist-credentials"].(bool); !ok || got {
 		t.Fatalf("Checkout persist-credentials = %v (present=%v), want false", step.With["persist-credentials"], ok)
 	}
-	if got, _ := step.With["token"].(string); got != "${{ steps.app-token.outputs.token || github.token }}" {
-		t.Fatalf("Checkout token = %q, want App token with github.token fallback", got)
+	if got, ok := step.With["token"]; ok && got != "" {
+		t.Fatalf("Checkout token = %q, want default github.token (unset)", got)
 	}
 }
 
@@ -118,6 +128,9 @@ func TestReleaseTagPushUsesExplicitTokenAndServerURL(t *testing.T) {
 	planStep := findReleaseStep(t, "Plan tags from versions.yaml")
 	if !strings.Contains(planStep.Run, `git ls-remote --tags "${remote_url}"`) {
 		t.Error("Plan tags must pass authenticated remote_url to git ls-remote")
+	}
+	if !strings.Contains(planStep.Run, "${GITHUB_TOKEN}") {
+		t.Error("Plan tags must authenticate with ${GITHUB_TOKEN}")
 	}
 
 	step := findReleaseStep(t, "Create and push tags")
@@ -127,8 +140,11 @@ func TestReleaseTagPushUsesExplicitTokenAndServerURL(t *testing.T) {
 	if !strings.Contains(step.Run, "${GITHUB_SERVER_URL#https://}") {
 		t.Error("Create and push tags must derive host from GITHUB_SERVER_URL")
 	}
-	if !strings.Contains(step.Run, "${APP_TOKEN:-${GITHUB_TOKEN}}") {
-		t.Error("Create and push tags must fall back from APP_TOKEN to GITHUB_TOKEN")
+	if !strings.Contains(step.Run, "${GITHUB_TOKEN}") {
+		t.Error("Create and push tags must authenticate with ${GITHUB_TOKEN}")
+	}
+	if strings.Contains(step.Run, "APP_TOKEN") {
+		t.Error("Create and push tags must not reference APP_TOKEN")
 	}
 	if !strings.Contains(step.Run, "git push --atomic") {
 		t.Error("Create and push tags must push tags atomically with --atomic")
@@ -140,6 +156,9 @@ func TestReleaseTagPushUsesExplicitTokenAndServerURL(t *testing.T) {
 
 func TestReleaseCreatesDraftRelease(t *testing.T) {
 	step := findReleaseStep(t, "Create GitHub release")
+	if got := step.Env["GH_TOKEN"]; got != "${{ github.token }}" {
+		t.Errorf("Create GitHub release GH_TOKEN = %q, want ${{ github.token }}", got)
+	}
 	if !strings.Contains(step.Run, `gh release view "${RELEASE_TAG}"`) {
 		t.Error("Create GitHub release must check gh release view before creating")
 	}

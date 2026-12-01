@@ -13,6 +13,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/rabbitmq"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	"golang.org/x/mod/semver"
 
 	"go.opentelemetry.io/otelc-contrib/test/testutil"
 )
@@ -81,6 +82,16 @@ func TestAmqpClient(t *testing.T) {
 	})
 
 	t.Run("PublishAfterCanceledPublishWithContext", func(t *testing.T) {
+		if ver := testutil.AppModuleVersion(
+			t,
+			"amqpclient",
+			"github.com/rabbitmq/amqp091-go",
+		); semver.Compare(
+			ver,
+			"v1.13.0",
+		) < 0 {
+			t.Skipf("amqp091-go %s < v1.13.0 does not honor canceled context in PublishWithContext", ver)
+		}
 		f := testutil.NewTestFixture(t)
 		out := f.Run("amqpclient", "-amqp-url="+amqpURL, "-queue=canceledfirst", "-canceled-publish-first")
 		require.Contains(t, out, "published message")

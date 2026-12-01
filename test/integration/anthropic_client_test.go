@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/mod/semver"
 
 	"go.opentelemetry.io/otelc-contrib/test/testutil"
 )
@@ -106,6 +107,16 @@ func TestAnthropicClient(t *testing.T) {
 	})
 
 	t.Run("sdk_native_opentelemetry", func(t *testing.T) {
+		if ver := testutil.AppModuleVersion(
+			t,
+			"anthropicclient",
+			"github.com/anthropics/anthropic-sdk-go",
+		); semver.Compare(
+			ver,
+			"v1.81.0",
+		) < 0 {
+			t.Skipf("anthropic-sdk-go %s < v1.81.0 does not support SDK-native OpenTelemetry", ver)
+		}
 		f := testutil.NewTestFixture(t)
 		f.SetEnv("ANTHROPIC_OPEN_TELEMETRY", "true")
 		server := startMockAnthropicServer(t, 0, 0)

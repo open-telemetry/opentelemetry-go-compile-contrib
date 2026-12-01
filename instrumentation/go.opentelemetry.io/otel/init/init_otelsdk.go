@@ -27,3 +27,10 @@ func init() {
 	// Start runtime metrics (respects OTEL_GO_ENABLED/DISABLED_INSTRUMENTATIONS)
 	otelcStartRuntimeMetrics()
 }
+
+// otelcShutdownOnExit is deferred at the start of main by the
+// shutdown_on_main_return rule, so buffered telemetry is exported when main
+// returns.
+//
+//go:linkname otelcShutdownOnExit go.opentelemetry.io/otelc-contrib/pkg/runtime.ShutdownOnExit
+func otelcShutdownOnExit()
