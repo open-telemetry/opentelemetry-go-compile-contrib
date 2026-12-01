@@ -24,10 +24,13 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      test_run: ${{ steps.select.outputs.latestlibbuild_test_run }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
         with:
           persist-credentials: false
+          # The PR merge commit and its base parent, to diff the PR changes.
+          fetch-depth: 2
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
         with:
@@ -43,10 +46,30 @@ jobs:
               - 'test/**'
               - '.github/workflows/test-latestlibbuild.yaml'
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+        if: steps.filter.outputs.code == 'true'
+        with:
+          go-version-file: .github/tools/go.mod
+          # testselect uses only the standard library, so it needs no cache.
+          cache: false
+      # Pick only the tests whose apps use the changed instrumentation.
+      # Pushes, release PRs and shared changes run everything.
+      - name: Select tests
+        id: select
+        if: steps.filter.outputs.code == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          git diff --name-only HEAD^1 HEAD \
+            | go -C .github/tools run ./testselect -root ../.. -event-name "$EVENT_NAME" -head-ref "$HEAD_REF" \
+            | tee -a "$GITHUB_OUTPUT"
+
   test-latestlibbuild:
     name: LatestLibBuild Tests (go ${{ matrix.platform.os }} ${{ matrix.platform.arch }} shard ${{ matrix.shard }})
     needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.test_run != ''
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +106,7 @@ jobs:
           GOARCH: ${{ matrix.platform.arch }}
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: "2"
+          LATESTLIBBUILD_TEST_RUN: ${{ needs.changes.outputs.test_run }}
         run: make test-latestlibbuild
 
   done:
@@ -96,9 +120,11 @@ jobs:
           changes_result="${{ needs.changes.result }}"
           code_changed="${NEEDS_CHANGES_OUTPUTS_CODE}"
           latestlibbuild_result="${{ needs.test-latestlibbuild.result }}"
+          test_run="${NEEDS_CHANGES_OUTPUTS_TEST_RUN}"
           echo "Changes result: $changes_result"
           echo "Code changed: $code_changed"
           echo "LatestLibBuild result: $latestlibbuild_result"
+          echo "Test filter: $test_run"
           if [[ "$changes_result" != "success" ]]; then
             echo "❌ Change detection failed"
             exit 1
@@ -111,7 +137,10 @@ jobs:
             echo "❌ Unexpected change detection output: $code_changed"
             exit 1
           fi
-          if [[ "$latestlibbuild_result" == "success" ]]; then
+          # A skipped job passes only when the selection skipped it on purpose.
+          want_latestlibbuild=skipped
+          [[ -n "$test_run" ]] && want_latestlibbuild=success
+          if [[ "$latestlibbuild_result" == "$want_latestlibbuild" ]]; then
             echo "✅ Tests passed"
             exit 0
           fi
@@ -119,3 +148,4 @@ jobs:
           exit 1
         env:
           NEEDS_CHANGES_OUTPUTS_CODE: ${{ needs.changes.outputs.code }}
+          NEEDS_CHANGES_OUTPUTS_TEST_RUN: ${{ needs.changes.outputs.test_run }}
