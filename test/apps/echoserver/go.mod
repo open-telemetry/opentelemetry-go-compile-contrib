@@ -3,7 +3,7 @@ module go.opentelemetry.io/otelc-contrib/test/apps/echoserver
 go 1.26.0
 
 require (
-	github.com/labstack/echo/v4 v4.16.3
+	github.com/labstack/echo/v4 v4.16.6
 	go.opentelemetry.io/otelc-contrib/instrumentation/github.com/labstack/echo/v4/otelcecho v0.1.0
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init v0.1.0
 	go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server v0.1.0

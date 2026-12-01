@@ -40,7 +40,7 @@ GOVULNCHECK_TEST_APPS := $(shell [ -d test/apps ] && find test/apps -mindepth 1 
 # schemas/otelc-contrib/. Weaver runs from an OCI image (no host install required);
 # override OCI_BIN=podman or WEAVER_IMAGE=... to use a different runtime/version.
 OCI_BIN ?= docker
-WEAVER_IMAGE ?= otel/weaver:v0.19.0
+WEAVER_IMAGE ?= otel/weaver:v0.28.0
 OTELC_REGISTRY_DIR = $(CURDIR)/schemas/otelc-contrib
 
 ##@ Tooling

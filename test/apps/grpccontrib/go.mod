@@ -9,7 +9,7 @@ require (
 	go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc/server v0.1.0
 	go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/client v0.1.0
 	go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server v0.1.0
-	google.golang.org/grpc v1.85.0-dev.0.20260825072537-93e31b48545e
+	google.golang.org/grpc v1.85.0
 )
 
 require (
