@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	instrumentationKey = "logs/zap"
+	instrumentationKey = "zap"
 	traceIDKey         = "trace_id"
 	spanIDKey          = "span_id"
 	fieldsParamIndex   = 1

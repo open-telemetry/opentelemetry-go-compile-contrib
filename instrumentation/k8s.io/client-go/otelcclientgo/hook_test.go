@@ -101,7 +101,7 @@ func TestInstrumentationConstants(t *testing.T) {
 		"go.opentelemetry.io/otelc-contrib/instrumentation/k8s.io/client-go/otelcclientgo",
 		instrumentationName,
 	)
-	assert.Equal(t, "K8S_CLIENT_GO", instrumentationKey)
+	assert.Equal(t, "k8s_client_go", instrumentationKey)
 }
 
 func TestBeforeProcessDeltas(t *testing.T) {

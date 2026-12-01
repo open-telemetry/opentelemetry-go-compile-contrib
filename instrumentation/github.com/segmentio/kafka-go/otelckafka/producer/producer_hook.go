@@ -24,7 +24,7 @@ import (
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/" +
 		"instrumentation/github.com/segmentio/kafka-go/otelckafka"
-	instrumentationKey   = "KAFKA"
+	instrumentationKey   = "kafka"
 	messagesParamIndex   = 2
 	propagatedHeadersCap = 2 // traceparent + baggage
 )

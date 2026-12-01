@@ -18,7 +18,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/genai/otelcgenai"
-	instrumentationKey  = "GEMINI"
+	instrumentationKey  = "gemini"
 )
 
 // tracer is created on first use, after the application has had a chance to

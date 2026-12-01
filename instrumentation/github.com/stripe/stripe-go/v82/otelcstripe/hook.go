@@ -64,7 +64,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/stripe/stripe-go/v82/otelcstripe"
-	instrumentationKey  = "STRIPE"
+	instrumentationKey  = "stripe"
 
 	// reqParamIndex is the *http.Request parameter of
 	// requestWithRetriesAndTelemetry; the receiver occupies index 0.

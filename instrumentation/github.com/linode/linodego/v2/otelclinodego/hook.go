@@ -44,7 +44,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/linode/linodego/v2/otelclinodego"
-	instrumentationKey  = "LINODEGO"
+	instrumentationKey  = "linodego"
 
 	// doRequest param indices (receiver is 0).
 	ctxParamIndex = 1
