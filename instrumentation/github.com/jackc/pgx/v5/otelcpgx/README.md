@@ -20,12 +20,12 @@ Traces conform to OpenTelemetry Database Semantic Conventions (`semconv/v1.37.0`
 
 | Scope | Span Name | Key Attributes |
 | --- | --- | --- |
-| Query | `{operation} {db.namespace}` | `db.system: "postgresql"`, `db.query.text`, `db.operation.name`, `db.namespace`, `server.address`, `server.port` |
-| Batch | `BATCH {db.namespace}` | `db.system: "postgresql"`, `db.operation.name: "BATCH"`, `db.namespace`, `server.address`, `server.port` |
-| CopyFrom | `COPY {table}` | `db.system: "postgresql"`, `db.operation.name: "COPY"`, `db.collection.name` (table), `db.namespace`, `server.address`, `server.port` |
-| Prepare | `PREPARE {db.namespace}` | `db.system: "postgresql"`, `db.operation.name: "PREPARE"`, `db.query.text` (sanitized SQL statement), `db.namespace`, `server.address`, `server.port` |
+| Query | `{operation} {db.namespace}` (or `{db.namespace}` / `postgresql` if operation is empty) | `db.system.name: "postgresql"`, `db.query.text`, `db.operation.name`, `db.namespace`, `network.transport`, `server.address`, `server.port` |
+| Batch | `BATCH {db.namespace}` | `db.system.name: "postgresql"`, `db.operation.name: "BATCH"`, `db.namespace`, `network.transport`, `server.address`, `server.port` |
+| CopyFrom | `COPY {table}` (or `COPY {db.namespace}` if table is empty) | `db.system.name: "postgresql"`, `db.operation.name: "COPY"`, `db.collection.name` (table), `db.namespace`, `network.transport`, `server.address`, `server.port` |
+| Prepare | `PREPARE {db.namespace}` | `db.system.name: "postgresql"`, `db.operation.name: "PREPARE"`, `db.query.text` (sanitized SQL statement), `db.namespace`, `network.transport`, `server.address`, `server.port` |
 
-On errors, the span records the error event and sets span status to `Error` with the error description.
+On errors, the span records the error event, sets `error.type` and `db.response.status_code` (PostgreSQL `SQLSTATE` when a `*pgconn.PgError` is returned, or `error.type: "_OTHER"` otherwise), and sets span status to `Error` with the error description.
 
 ### Query Sanitization
 

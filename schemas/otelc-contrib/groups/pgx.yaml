@@ -10,7 +10,9 @@ groups:
   # Every attribute is standard upstream OpenTelemetry database telemetry,
   # referenced with `ref:`. `db.system.name` is always `postgresql`.
   # `db.namespace` is emitted when configured, `server.address` and `server.port`
-  # when known, and `db.collection.name` during COPY operations.
+  # when known (`server.port` is omitted for Unix domain sockets),
+  # `db.collection.name` during COPY operations, and `error.type` /
+  # `db.response.status_code` when an operation fails.
   # ---------------------------------------------------------------------------
 
   - id: span.otelc.db.pgx.client
@@ -24,6 +26,8 @@ groups:
       - ref: db.namespace
       - ref: db.query.text
       - ref: db.collection.name
+      - ref: db.response.status_code
+      - ref: error.type
       - ref: network.transport
       - ref: server.address
       - ref: server.port

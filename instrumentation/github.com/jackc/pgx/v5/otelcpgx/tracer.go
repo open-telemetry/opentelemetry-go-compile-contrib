@@ -6,13 +6,13 @@ package pgx
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -97,6 +97,50 @@ func operationName(query string) string {
 	return strings.ToUpper(trimmed)
 }
 
+type (
+	querySpanKey   struct{}
+	batchSpanKey   struct{}
+	copySpanKey    struct{}
+	prepareSpanKey struct{}
+)
+
+func formatSpanName(op, target string) string {
+	switch {
+	case op != "" && target != "":
+		return op + " " + target
+	case op != "":
+		return op
+	case target != "":
+		return target
+	default:
+		return semconv.DBSystemNamePostgreSQL.Value.AsString()
+	}
+}
+
+func connDatabase(conn *pgx.Conn) string {
+	if conn != nil && conn.Config() != nil {
+		return conn.Config().Database
+	}
+	return ""
+}
+
+func errorAttributes(err error) []attribute.KeyValue {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code != "" {
+		return []attribute.KeyValue{
+			semconv.ErrorTypeKey.String(pgErr.Code),
+			semconv.DBResponseStatusCode(pgErr.Code),
+		}
+	}
+	return []attribute.KeyValue{semconv.ErrorTypeOther}
+}
+
+func recordSpanError(span trace.Span, err error) {
+	span.SetAttributes(errorAttributes(err)...)
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
+}
+
 func configAttributes(cfg *pgx.ConnConfig) []attribute.KeyValue {
 	if cfg == nil {
 		return []attribute.KeyValue{semconv.DBSystemNamePostgreSQL}
@@ -108,15 +152,23 @@ func configAttributes(cfg *pgx.ConnConfig) []attribute.KeyValue {
 	if cfg.Database != "" {
 		attrs = append(attrs, semconv.DBNamespace(cfg.Database))
 	}
+
+	isUnixSocket := false
 	if cfg.Host != "" {
 		host := cfg.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
+		network, _ := pgconn.NetworkAddress(host, cfg.Port)
 		attrs = append(attrs, semconv.ServerAddress(host))
-		attrs = append(attrs, semconv.NetworkTransportTCP)
+		if network == "unix" {
+			isUnixSocket = true
+			attrs = append(attrs, semconv.NetworkTransportUnix)
+		} else {
+			attrs = append(attrs, semconv.NetworkTransportTCP)
+		}
 	}
-	if cfg.Port > 0 {
+	if !isUnixSocket && cfg.Port > 0 {
 		attrs = append(attrs, semconv.ServerPort(int(cfg.Port)))
 	}
 
@@ -135,18 +187,12 @@ func (t *tracer) TraceQueryStart(
 	conn *pgx.Conn,
 	data pgx.TraceQueryStartData,
 ) context.Context {
-	if !isEnabled() {
+	if !isEnabled() || runtime.IsSQLDriverInstrumentationSuppressed(ctx) {
 		return ctx
 	}
 
 	op := operationName(data.SQL)
-	spanName := op
-	if spanName == "" {
-		spanName = "DB Query"
-	}
-	if conn != nil && conn.Config() != nil && conn.Config().Database != "" {
-		spanName = fmt.Sprintf("%s %s", spanName, conn.Config().Database)
-	}
+	spanName := formatSpanName(op, connDatabase(conn))
 
 	attrs := connAttributes(conn)
 	if data.SQL != "" {
@@ -157,13 +203,13 @@ func (t *tracer) TraceQueryStart(
 	}
 
 	//nolint:spancheck // span is ended in TraceQueryEnd
-	ctx, _ = t.tr.Start(
+	ctx, span := t.tr.Start(
 		ctx,
 		spanName,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return ctx
+	return context.WithValue(ctx, querySpanKey{}, span) //nolint:spancheck // span is ended in TraceQueryEnd
 }
 
 func (*tracer) TraceQueryEnd(
@@ -175,14 +221,13 @@ func (*tracer) TraceQueryEnd(
 		return
 	}
 
-	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
+	span, ok := ctx.Value(querySpanKey{}).(trace.Span)
+	if !ok || !span.IsRecording() {
 		return
 	}
 
 	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
-		span.RecordError(data.Err)
-		span.SetStatus(codes.Error, data.Err.Error())
+		recordSpanError(span, data.Err)
 	}
 
 	span.End()
@@ -193,26 +238,23 @@ func (t *tracer) TraceBatchStart(
 	conn *pgx.Conn,
 	_ pgx.TraceBatchStartData,
 ) context.Context {
-	if !isEnabled() {
+	if !isEnabled() || runtime.IsSQLDriverInstrumentationSuppressed(ctx) {
 		return ctx
 	}
 
-	spanName := "BATCH"
-	if conn != nil && conn.Config() != nil && conn.Config().Database != "" {
-		spanName = fmt.Sprintf("BATCH %s", conn.Config().Database)
-	}
+	spanName := formatSpanName("BATCH", connDatabase(conn))
 
 	attrs := connAttributes(conn)
 	attrs = append(attrs, semconv.DBOperationName("BATCH"))
 
 	//nolint:spancheck // span is ended in TraceBatchEnd
-	ctx, _ = t.tr.Start(
+	ctx, span := t.tr.Start(
 		ctx,
 		spanName,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return ctx
+	return context.WithValue(ctx, batchSpanKey{}, span) //nolint:spancheck // span is ended in TraceBatchEnd
 }
 
 func (*tracer) TraceBatchQuery(
@@ -220,13 +262,16 @@ func (*tracer) TraceBatchQuery(
 	_ *pgx.Conn,
 	data pgx.TraceBatchQueryData,
 ) {
-	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
+	if !isEnabled() {
+		return
+	}
+
+	span, ok := ctx.Value(batchSpanKey{}).(trace.Span)
+	if !ok || !span.IsRecording() {
 		return
 	}
 	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
-		span.RecordError(data.Err)
-		span.SetStatus(codes.Error, data.Err.Error())
+		recordSpanError(span, data.Err)
 	}
 }
 
@@ -239,14 +284,13 @@ func (*tracer) TraceBatchEnd(
 		return
 	}
 
-	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
+	span, ok := ctx.Value(batchSpanKey{}).(trace.Span)
+	if !ok || !span.IsRecording() {
 		return
 	}
 
 	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
-		span.RecordError(data.Err)
-		span.SetStatus(codes.Error, data.Err.Error())
+		recordSpanError(span, data.Err)
 	}
 
 	span.End()
@@ -257,14 +301,15 @@ func (t *tracer) TraceCopyFromStart(
 	conn *pgx.Conn,
 	data pgx.TraceCopyFromStartData,
 ) context.Context {
-	if !isEnabled() {
+	if !isEnabled() || runtime.IsSQLDriverInstrumentationSuppressed(ctx) {
 		return ctx
 	}
 
-	spanName := "COPY"
-	if conn != nil && conn.Config() != nil && conn.Config().Database != "" {
-		spanName = fmt.Sprintf("COPY %s", conn.Config().Database)
+	target := connDatabase(conn)
+	if len(data.TableName) > 0 {
+		target = data.TableName.Sanitize()
 	}
+	spanName := formatSpanName("COPY", target)
 
 	attrs := connAttributes(conn)
 	attrs = append(attrs, semconv.DBOperationName("COPY"))
@@ -273,13 +318,13 @@ func (t *tracer) TraceCopyFromStart(
 	}
 
 	//nolint:spancheck // span is ended in TraceCopyFromEnd
-	ctx, _ = t.tr.Start(
+	ctx, span := t.tr.Start(
 		ctx,
 		spanName,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return ctx
+	return context.WithValue(ctx, copySpanKey{}, span) //nolint:spancheck // span is ended in TraceCopyFromEnd
 }
 
 func (*tracer) TraceCopyFromEnd(
@@ -291,14 +336,13 @@ func (*tracer) TraceCopyFromEnd(
 		return
 	}
 
-	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
+	span, ok := ctx.Value(copySpanKey{}).(trace.Span)
+	if !ok || !span.IsRecording() {
 		return
 	}
 
 	if data.Err != nil {
-		span.RecordError(data.Err)
-		span.SetStatus(codes.Error, data.Err.Error())
+		recordSpanError(span, data.Err)
 	}
 
 	span.End()
@@ -309,14 +353,11 @@ func (t *tracer) TracePrepareStart(
 	conn *pgx.Conn,
 	data pgx.TracePrepareStartData,
 ) context.Context {
-	if !isEnabled() {
+	if !isEnabled() || runtime.IsSQLDriverInstrumentationSuppressed(ctx) {
 		return ctx
 	}
 
-	spanName := "PREPARE"
-	if conn != nil && conn.Config() != nil && conn.Config().Database != "" {
-		spanName = fmt.Sprintf("PREPARE %s", conn.Config().Database)
-	}
+	spanName := formatSpanName("PREPARE", connDatabase(conn))
 
 	attrs := connAttributes(conn)
 	attrs = append(attrs, semconv.DBOperationName("PREPARE"))
@@ -325,13 +366,13 @@ func (t *tracer) TracePrepareStart(
 	}
 
 	//nolint:spancheck // span is ended in TracePrepareEnd
-	ctx, _ = t.tr.Start(
+	ctx, span := t.tr.Start(
 		ctx,
 		spanName,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return ctx
+	return context.WithValue(ctx, prepareSpanKey{}, span) //nolint:spancheck // span is ended in TracePrepareEnd
 }
 
 func (*tracer) TracePrepareEnd(
@@ -343,14 +384,13 @@ func (*tracer) TracePrepareEnd(
 		return
 	}
 
-	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
+	span, ok := ctx.Value(prepareSpanKey{}).(trace.Span)
+	if !ok || !span.IsRecording() {
 		return
 	}
 
 	if data.Err != nil {
-		span.RecordError(data.Err)
-		span.SetStatus(codes.Error, data.Err.Error())
+		recordSpanError(span, data.Err)
 	}
 
 	span.End()

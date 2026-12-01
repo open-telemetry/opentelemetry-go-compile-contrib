@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -19,6 +20,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
 type customCtxKey struct{}
@@ -136,6 +139,11 @@ func TestSanitizeSQL(t *testing.T) {
 			want:  "SELECT col1, field_2 FROM table1",
 		},
 		{
+			name:  "preserves multi-digit identifiers",
+			input: "SELECT col123, t100 FROM table100 WHERE id23 = 42",
+			want:  "SELECT col123, t100 FROM table100 WHERE id23 = ?",
+		},
+		{
 			name:  "multiple mixed literals",
 			input: "INSERT INTO users (name, age, secret) VALUES ('Alice', 30, 's3cr3t')",
 			want:  "INSERT INTO users (name, age, secret) VALUES (?, ?, ?)",
@@ -156,6 +164,16 @@ func TestSanitizeSQL(t *testing.T) {
 			want:  "SELECT ? FROM test WHERE secret = ?",
 		},
 		{
+			name:  "dollar in expression is not a dollar-quote tag",
+			input: "SELECT col$a=col$b WHERE secret = 'hunter2'",
+			want:  "SELECT col$a=col$b WHERE secret = ?",
+		},
+		{
+			name:  "empty dollar-quoted string directly after keyword",
+			input: "SELECT$$hunter2$$",
+			want:  "SELECT?",
+		},
+		{
 			name:  "double-quoted identifier containing apostrophe",
 			input: `SELECT "o'brien" FROM t WHERE secret = 'hunter2'`,
 			want:  `SELECT "o'brien" FROM t WHERE secret = ?`,
@@ -169,6 +187,11 @@ func TestSanitizeSQL(t *testing.T) {
 			name:  "preserves line comments",
 			input: "-- get user\nSELECT * FROM users WHERE id = 1",
 			want:  "-- get user\nSELECT * FROM users WHERE id = ?",
+		},
+		{
+			name:  "line comment ended by carriage return",
+			input: "SELECT 1 -- note\r'sample'",
+			want:  "SELECT ? -- note\r?",
 		},
 		{
 			name:  "preserves block comments",
@@ -238,8 +261,26 @@ func TestConfigAttributes(t *testing.T) {
 	assert.Equal(t, "postgresql", attrMap[string(semconv.DBSystemNameKey)])
 	assert.Equal(t, "sampledb", attrMap[string(semconv.DBNamespaceKey)])
 	assert.Equal(t, "example.com", attrMap[string(semconv.ServerAddressKey)])
+	assert.Equal(t, "tcp", attrMap[string(semconv.NetworkTransportKey)])
 	assert.Equal(t, int64(5433), attrMap[string(semconv.ServerPortKey)])
 	assert.NotContains(t, attrMap, "db.user")
+}
+
+func TestConfigAttributes_UnixSocket(t *testing.T) {
+	cfg, err := pgx.ParseConfig("postgres://myuser:mypass@/sampledb?host=/var/run/postgresql")
+	require.NoError(t, err)
+
+	attrs := configAttributes(cfg)
+	attrMap := make(map[string]any, len(attrs))
+	for _, a := range attrs {
+		attrMap[string(a.Key)] = a.Value.AsInterface()
+	}
+
+	assert.Equal(t, "postgresql", attrMap[string(semconv.DBSystemNameKey)])
+	assert.Equal(t, "sampledb", attrMap[string(semconv.DBNamespaceKey)])
+	assert.Equal(t, "/var/run/postgresql", attrMap[string(semconv.ServerAddressKey)])
+	assert.Equal(t, "unix", attrMap[string(semconv.NetworkTransportKey)])
+	assert.NotContains(t, attrMap, string(semconv.ServerPortKey))
 }
 
 func TestTracer_TraceQuery_LiteralSanitization(t *testing.T) {
@@ -277,24 +318,76 @@ func TestTracer_TraceQuery_Error(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr, tr := setupTestTracer(t)
 
-	ctx := context.Background()
-	ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
-		SQL: "INVALID SQL STATEMENT",
+	t.Run("non-PgError sets _OTHER", func(t *testing.T) {
+		ctx := context.Background()
+		ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
+			SQL: "INVALID SQL STATEMENT",
+		})
+
+		testErr := errors.New("syntax error")
+		tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
+			Err: testErr,
+		})
+
+		spans := sr.Ended()
+		require.Len(t, spans, 1)
+
+		span := spans[0]
+		assert.Equal(t, codes.Error, span.Status().Code)
+		assert.Equal(t, "syntax error", span.Status().Description)
+		require.Len(t, span.Events(), 1)
+		assert.Equal(t, "exception", span.Events()[0].Name)
+
+		attrMap := make(map[string]any)
+		for _, a := range span.Attributes() {
+			attrMap[string(a.Key)] = a.Value.AsInterface()
+		}
+		assert.Equal(t, "_OTHER", attrMap[string(semconv.ErrorTypeKey)])
+		assert.NotContains(t, attrMap, string(semconv.DBResponseStatusCodeKey))
 	})
 
-	testErr := errors.New("syntax error")
-	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
-		Err: testErr,
+	t.Run("PgError sets SQLSTATE for error.type and db.response.status_code", func(t *testing.T) {
+		ctx := context.Background()
+		ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
+			SQL: "SELECT * FROM missing_table",
+		})
+
+		pgErr := &pgconn.PgError{
+			Severity: "ERROR",
+			Code:     "42P01",
+			Message:  `relation "missing_table" does not exist`,
+		}
+		tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
+			Err: pgErr,
+		})
+
+		spans := sr.Ended()
+		require.Len(t, spans, 2)
+
+		span := spans[1]
+		assert.Equal(t, codes.Error, span.Status().Code)
+		attrMap := make(map[string]any)
+		for _, a := range span.Attributes() {
+			attrMap[string(a.Key)] = a.Value.AsInterface()
+		}
+		assert.Equal(t, "42P01", attrMap[string(semconv.ErrorTypeKey)])
+		assert.Equal(t, "42P01", attrMap[string(semconv.DBResponseStatusCodeKey)])
 	})
+}
+
+func TestTracer_TraceQuery_EmptyOperationFallback(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
+	sr, tr := setupTestTracer(t)
+
+	ctx := context.Background()
+	ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
+		SQL: "/* comment only */",
+	})
+	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
 
 	spans := sr.Ended()
 	require.Len(t, spans, 1)
-
-	span := spans[0]
-	assert.Equal(t, codes.Error, span.Status().Code)
-	assert.Equal(t, "syntax error", span.Status().Description)
-	require.Len(t, span.Events(), 1)
-	assert.Equal(t, "exception", span.Events()[0].Name)
+	assert.Equal(t, "postgresql", spans[0].Name())
 }
 
 func TestTracer_TraceBatch(t *testing.T) {
@@ -325,7 +418,7 @@ func TestTracer_TraceCopyFrom(t *testing.T) {
 
 	spans := sr.Ended()
 	require.Len(t, spans, 1)
-	assert.Equal(t, "COPY", spans[0].Name())
+	assert.Equal(t, `COPY "public"."users"`, spans[0].Name())
 
 	attrMap := make(map[string]any)
 	for _, a := range spans[0].Attributes() {
@@ -452,4 +545,79 @@ func TestHooks_InjectTracer(t *testing.T) {
 		BeforeConnect(hctx, context.Background(), cfg)
 		assert.NotNil(t, cfg.Tracer)
 	})
+}
+
+func TestDisabledInstrumentation(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "pgx")
+
+	sr, tr := setupTestTracer(t)
+
+	cfg := &pgx.ConnConfig{}
+	hctx := hooktest.NewMockHookContext(context.Background(), cfg)
+	BeforeConnect(hctx, context.Background(), cfg)
+	assert.Nil(t, cfg.Tracer)
+
+	// Start an enclosing parent span to ensure disabled tracer methods never mutate or end it.
+	outerCtx, outerSpan := tr.tr.Start(context.Background(), "HTTP GET /items")
+	testErr := errors.New("db error")
+
+	qCtx := tr.TraceQueryStart(outerCtx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	assert.Equal(t, outerCtx, qCtx)
+	tr.TraceQueryEnd(qCtx, nil, pgx.TraceQueryEndData{Err: testErr})
+
+	bCtx := tr.TraceBatchStart(outerCtx, nil, pgx.TraceBatchStartData{})
+	assert.Equal(t, outerCtx, bCtx)
+	tr.TraceBatchQuery(bCtx, nil, pgx.TraceBatchQueryData{SQL: "SELECT 1", Err: testErr})
+	tr.TraceBatchEnd(bCtx, nil, pgx.TraceBatchEndData{Err: testErr})
+
+	cCtx := tr.TraceCopyFromStart(outerCtx, nil, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"items"}})
+	assert.Equal(t, outerCtx, cCtx)
+	tr.TraceCopyFromEnd(cCtx, nil, pgx.TraceCopyFromEndData{Err: testErr})
+
+	pCtx := tr.TracePrepareStart(outerCtx, nil, pgx.TracePrepareStartData{SQL: "SELECT 1"})
+	assert.Equal(t, outerCtx, pCtx)
+	tr.TracePrepareEnd(pCtx, nil, pgx.TracePrepareEndData{Err: testErr})
+
+	assert.Empty(t, sr.Ended())
+	assert.True(t, outerSpan.IsRecording())
+	outerSpan.End()
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "HTTP GET /items", ended[0].Name())
+	assert.Equal(t, codes.Unset, ended[0].Status().Code)
+	assert.Empty(t, ended[0].Events())
+}
+
+func TestSuppressedByDatabaseSQL(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "")
+
+	sr, tr := setupTestTracer(t)
+
+	outerCtx, outerSpan := tr.tr.Start(context.Background(), "SELECT testdb")
+	suppressedCtx := runtime.SuppressSQLDriverInstrumentation(outerCtx)
+
+	qCtx := tr.TraceQueryStart(suppressedCtx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	tr.TraceQueryEnd(qCtx, nil, pgx.TraceQueryEndData{Err: errors.New("query err")})
+
+	bCtx := tr.TraceBatchStart(suppressedCtx, nil, pgx.TraceBatchStartData{})
+	tr.TraceBatchQuery(bCtx, nil, pgx.TraceBatchQueryData{SQL: "SELECT 1", Err: errors.New("batch err")})
+	tr.TraceBatchEnd(bCtx, nil, pgx.TraceBatchEndData{})
+
+	cCtx := tr.TraceCopyFromStart(suppressedCtx, nil, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"items"}})
+	tr.TraceCopyFromEnd(cCtx, nil, pgx.TraceCopyFromEndData{})
+
+	pCtx := tr.TracePrepareStart(suppressedCtx, nil, pgx.TracePrepareStartData{SQL: "SELECT 1"})
+	tr.TracePrepareEnd(pCtx, nil, pgx.TracePrepareEndData{})
+
+	assert.Empty(t, sr.Ended())
+	assert.True(t, outerSpan.IsRecording())
+	outerSpan.End()
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "SELECT testdb", ended[0].Name())
+	assert.Equal(t, codes.Unset, ended[0].Status().Code)
 }

@@ -19,7 +19,7 @@ func captureRawQuery() bool {
 
 func skipLineComment(chars []rune, i int, b *strings.Builder) int {
 	n := len(chars)
-	for i < n && chars[i] != '\n' {
+	for i < n && chars[i] != '\n' && chars[i] != '\r' {
 		b.WriteRune(chars[i])
 		i++
 	}
@@ -96,6 +96,19 @@ func sanitizeSingleQuote(chars []rune, i int, b *strings.Builder, isEscape bool)
 	return i
 }
 
+const (
+	dollarTagStartOffset = 2
+	radixPrefixLen       = 2
+)
+
+func isDollarTagStart(r rune) bool {
+	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || r == '_'
+}
+
+func isDollarTagContinue(r rune) bool {
+	return isDollarTagStart(r) || (r >= '0' && r <= '9')
+}
+
 func sanitizeDollar(chars []rune, i int, b *strings.Builder) int {
 	n := len(chars)
 	if i+1 < n && unicode.IsDigit(chars[i+1]) {
@@ -109,13 +122,20 @@ func sanitizeDollar(chars []rune, i int, b *strings.Builder) int {
 	}
 
 	tagEnd := -1
-	for j := i + 1; j < n; j++ {
-		if chars[j] == '$' {
-			tagEnd = j
-			break
-		}
-		if unicode.IsSpace(chars[j]) || chars[j] == ';' || chars[j] == ',' || chars[j] == '(' {
-			break
+	if i+1 < n {
+		switch {
+		case chars[i+1] == '$':
+			tagEnd = i + 1
+		case isDollarTagStart(chars[i+1]):
+			for j := i + dollarTagStartOffset; j < n; j++ {
+				if chars[j] == '$' {
+					tagEnd = j
+					break
+				}
+				if !isDollarTagContinue(chars[j]) {
+					break
+				}
+			}
 		}
 	}
 	if tagEnd == -1 {
@@ -177,8 +197,6 @@ func skipOctalDigits(chars []rune, i int) int {
 	return i
 }
 
-const radixPrefixLen = 2
-
 func skipRadixNumber(chars []rune, i int) int {
 	n := len(chars)
 	if chars[i] != '0' || i+1 >= n {
@@ -229,9 +247,12 @@ func skipDecimalNumber(chars []rune, i int) int {
 	return i
 }
 
+func isIdentChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$'
+}
+
 func sanitizeNumber(chars []rune, i int, b *strings.Builder) int {
-	prevIsIdent := i > 0 && (unicode.IsLetter(chars[i-1]) || chars[i-1] == '_' || chars[i-1] == '$')
-	if prevIsIdent {
+	if i > 0 && isIdentChar(chars[i-1]) {
 		b.WriteRune(chars[i])
 		return i + 1
 	}

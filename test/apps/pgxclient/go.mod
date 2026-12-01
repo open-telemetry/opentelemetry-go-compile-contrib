@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2
+	go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql v0.0.0-20261119084005-f5630b90104d
 	go.opentelemetry.io/otelc-contrib/instrumentation/github.com/jackc/pgx/v5/otelcpgx v0.0.0
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init v0.0.0-20261119084005-f5630b90104d
 )
@@ -69,6 +70,7 @@ require (
 )
 
 replace (
+	go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql => ../../../instrumentation/database/sql/otelcsql
 	go.opentelemetry.io/otelc-contrib/instrumentation/github.com/jackc/pgx/v5/otelcpgx => ../../../instrumentation/github.com/jackc/pgx/v5/otelcpgx
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init => ../../../instrumentation/go.opentelemetry.io/otel/init
 	go.opentelemetry.io/otelc-contrib/pkg/runtime => ../../../pkg/runtime

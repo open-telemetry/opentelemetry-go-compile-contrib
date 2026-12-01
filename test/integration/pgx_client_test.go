@@ -19,7 +19,10 @@ import (
 	"go.opentelemetry.io/otelc-contrib/test/testutil"
 )
 
-const pgxScope = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/jackc/pgx/v5/otelcpgx"
+const (
+	pgxScope = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/jackc/pgx/v5/otelcpgx"
+	sqlScope = "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
+)
 
 func TestPGXClient(t *testing.T) {
 	t.Parallel()
@@ -70,6 +73,17 @@ func TestPGXClient(t *testing.T) {
 		testutil.RequireAttribute(t, querySpan, "server.address", host)
 		testutil.RequireAttribute(t, querySpan, "server.port", int64(port))
 	})
+
+	t.Run("StdlibNoDuplicateSpans", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		output := f.Run("pgxclient", "-mode=stdlib", "-conn="+connStr)
+		require.Contains(t, output, "database/sql pgx/v5/stdlib successful")
+
+		// Calls made through database/sql + pgx/v5/stdlib must produce otelcsql spans
+		// and suppress duplicate nested otelcpgx spans.
+		require.Empty(t, spansByScope(f.Traces(), pgxScope))
+		require.NotEmpty(t, spansByScope(f.Traces(), sqlScope))
+	})
 }
 
 func startPostgresContainer(t *testing.T) (string, int) {
@@ -97,12 +111,16 @@ func startPostgresContainer(t *testing.T) (string, int) {
 }
 
 func pgxSpans(td ptrace.Traces) []ptrace.Span {
+	return spansByScope(td, pgxScope)
+}
+
+func spansByScope(td ptrace.Traces, scopeName string) []ptrace.Span {
 	var spans []ptrace.Span
 	for i := range td.ResourceSpans().Len() {
 		rs := td.ResourceSpans().At(i)
 		for j := range rs.ScopeSpans().Len() {
 			ss := rs.ScopeSpans().At(j)
-			if ss.Scope().Name() != pgxScope {
+			if ss.Scope().Name() != scopeName {
 				continue
 			}
 			for k := range ss.Spans().Len() {
