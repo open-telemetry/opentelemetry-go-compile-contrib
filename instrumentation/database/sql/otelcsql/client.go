@@ -24,6 +24,7 @@ import (
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
 	instrumentationKey  = "DATABASE"
+	ctxParamIndex       = 1
 )
 
 var (
@@ -216,6 +217,7 @@ func beforePingContextInstrumentation(ictx hook.HookContext, db *sql.DB, ctx con
 	if db == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, "ping", db.Endpoint, db.DriverName, db.DSN, db.DbName)
 }
 
@@ -230,6 +232,7 @@ func beforePrepareContextInstrumentation(ictx hook.HookContext, db *sql.DB, ctx 
 	if db == nil {
 		return
 	}
+	suppressSQLDriver(ictx, ctx)
 	ictx.SetData(&connInfo{
 		endpoint: db.Endpoint,
 		sql:      query,
@@ -261,6 +264,7 @@ func beforeExecContextInstrumentation(
 	if db == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, query, db.Endpoint, db.DriverName, db.DSN, db.DbName, args...)
 }
 
@@ -281,6 +285,7 @@ func beforeQueryContextInstrumentation(
 	if db == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, query, db.Endpoint, db.DriverName, db.DSN, db.DbName, args...)
 }
 
@@ -295,6 +300,7 @@ func beforeTxInstrumentation(ictx hook.HookContext, db *sql.DB, ctx context.Cont
 	if db == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentBeginTx(ictx, ctx, db.Endpoint, db.DriverName, db.DSN, db.DbName)
 }
 
@@ -389,6 +395,7 @@ func beforeConnPingContextInstrumentation(ictx hook.HookContext, conn *sql.Conn,
 	if conn == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, "ping", conn.Endpoint, conn.DriverName, conn.DSN, conn.DbName)
 }
 
@@ -403,6 +410,7 @@ func beforeConnPrepareContextInstrumentation(ictx hook.HookContext, conn *sql.Co
 	if conn == nil {
 		return
 	}
+	suppressSQLDriver(ictx, ctx)
 	ictx.SetData(&connInfo{
 		endpoint: conn.Endpoint,
 		sql:      query,
@@ -434,6 +442,7 @@ func beforeConnExecContextInstrumentation(
 	if conn == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, query, conn.Endpoint, conn.DriverName, conn.DSN, conn.DbName, args...)
 }
 
@@ -454,6 +463,7 @@ func beforeConnQueryContextInstrumentation(
 	if conn == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, query, conn.Endpoint, conn.DriverName, conn.DSN, conn.DbName, args...)
 }
 
@@ -468,6 +478,7 @@ func beforeConnTxInstrumentation(ictx hook.HookContext, conn *sql.Conn, ctx cont
 	if conn == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentBeginTx(ictx, ctx, conn.Endpoint, conn.DriverName, conn.DSN, conn.DbName)
 }
 
@@ -486,6 +497,7 @@ func beforeTxPrepareContextInstrumentation(ictx hook.HookContext, tx *sql.Tx, ct
 	if tx == nil {
 		return
 	}
+	suppressSQLDriver(ictx, ctx)
 	ictx.SetData(&connInfo{
 		endpoint: tx.Endpoint,
 		sql:      query,
@@ -542,6 +554,7 @@ func beforeTxExecContextInstrumentation(
 	if tx == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, query, tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName, args...)
 }
 
@@ -562,6 +575,7 @@ func beforeTxQueryContextInstrumentation(
 	if tx == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	instrumentStart(ictx, ctx, query, tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName, args...)
 }
 
@@ -620,6 +634,7 @@ func beforeStmtExecContextInstrumentation(
 	if stmt == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	sql1, endpoint, driverName, dsn, dbName := "", "", "", "", ""
 	if stmt.Data != nil {
 		sql1, endpoint, driverName, dsn, dbName = stmt.Data["sql"], stmt.Data["endpoint"], stmt.Data["driver"], stmt.DSN, stmt.Data["dbName"]
@@ -643,6 +658,7 @@ func beforeStmtQueryContextInstrumentation(
 	if stmt == nil {
 		return
 	}
+	ctx = suppressSQLDriver(ictx, ctx)
 	sql1, endpoint, driverName, dsn, dbName := "", "", "", "", ""
 	if stmt.Data != nil {
 		sql1, endpoint, driverName, dsn, dbName = stmt.Data["sql"], stmt.Data["endpoint"], stmt.Data["driver"], stmt.DSN, stmt.Data["dbName"]
@@ -652,6 +668,15 @@ func beforeStmtQueryContextInstrumentation(
 
 func afterStmtQueryContextInstrumentation(ictx hook.HookContext, rows *sql.Rows, err error) {
 	instrumentEnd(ictx, err)
+}
+
+func suppressSQLDriver(ictx hook.HookContext, ctx context.Context) context.Context {
+	if ctx == nil || !runtime.Ready() || !clientEnabler.Enable() {
+		return ctx
+	}
+	suppressed := runtime.SuppressSQLDriverInstrumentation(ctx)
+	ictx.SetParam(ctxParamIndex, suppressed)
+	return suppressed
 }
 
 func instrumentStart(
