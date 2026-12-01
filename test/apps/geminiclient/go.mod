@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init v0.1.0
 	go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/genai/otelcgenai v0.1.0
-	google.golang.org/genai v1.66.0
+	google.golang.org/genai v1.79.1
 )
 
 require (

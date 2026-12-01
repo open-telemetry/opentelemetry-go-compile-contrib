@@ -3,7 +3,7 @@ module go.opentelemetry.io/otelc-contrib/instrumentation/github.com/rabbitmq/amq
 go 1.26.0
 
 require (
-	github.com/rabbitmq/amqp091-go v1.16.0
+	github.com/rabbitmq/amqp091-go v1.17.0
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0

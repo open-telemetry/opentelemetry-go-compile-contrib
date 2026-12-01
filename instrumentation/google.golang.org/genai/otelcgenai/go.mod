@@ -10,7 +10,7 @@ require (
 	go.opentelemetry.io/otelc-contrib/pkg/netutil v0.1.0
 	go.opentelemetry.io/otelc-contrib/pkg/runtime v0.1.0
 	go.opentelemetry.io/otelc/pkg v0.1.0
-	google.golang.org/genai v1.66.0
+	google.golang.org/genai v1.79.1
 )
 
 require (
