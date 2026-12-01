@@ -10,9 +10,55 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 
 	"go.opentelemetry.io/otelc-contrib/test/testutil"
 )
+
+// TestDBClientTxFinished checks the spans of Commit and Rollback calls on a
+// transaction that is already finished. Rollback is then a no-op, so it must
+// not report an error. A second Commit is a mistake in the application and
+// keeps its error.
+//
+// It does not run in parallel, so that it never builds dbclienttx at the same
+// time as TestDBClientTxParent.
+func TestDBClientTxFinished(t *testing.T) {
+	testutil.Build(t, "", "dbclienttx", "go", "build", "-a", "-trimpath")
+
+	testCases := []struct {
+		end        string
+		wantSpans  []string
+		wantErrors []string
+	}{
+		{end: "commit-deferred-rollback", wantSpans: []string{"START", "COMMIT", "ROLLBACK"}},
+		{end: "rollback-twice", wantSpans: []string{"START", "ROLLBACK", "ROLLBACK"}},
+		{end: "commit-twice", wantSpans: []string{"START", "COMMIT", "COMMIT"}, wantErrors: []string{"COMMIT"}},
+		{end: "cancel-rollback", wantSpans: []string{"START", "ROLLBACK"}},
+	}
+
+	for _, tc := range testCases {
+		for _, begin := range []string{"db", "conn"} {
+			t.Run(tc.end+"/"+begin, func(t *testing.T) {
+				f := testutil.NewTestFixture(t)
+				f.Run("dbclienttx", "-begin="+begin, "-end="+tc.end)
+
+				f.RequireTraceCount(1)
+				exported := testutil.AllSpans(f.Traces())
+				spans := make([]string, 0, len(exported))
+				var failed []string
+				for _, span := range exported {
+					op, _ := testutil.Attrs(span)["db.operation.name"].(string)
+					spans = append(spans, op)
+					if span.Status().Code() == ptrace.StatusCodeError {
+						failed = append(failed, op)
+					}
+				}
+				require.ElementsMatch(t, tc.wantSpans, spans)
+				require.ElementsMatch(t, tc.wantErrors, failed)
+			})
+		}
+	}
+}
 
 // TestDBClientTxParent checks where commit and rollback spans land when the
 // SDK trace instrumentation propagates spans through goroutine-local storage.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -605,6 +606,12 @@ func txContext(tx *sql.Tx) context.Context {
 }
 
 func afterTxRollbackInstrumentation(ictx hook.HookContext, err error) {
+	// Rollback returns ErrTxDone when the transaction is already finished. It
+	// then does nothing, which is expected after "defer tx.Rollback()", so it
+	// is not a failure of the span.
+	if errors.Is(err, sql.ErrTxDone) {
+		err = nil
+	}
 	instrumentEnd(ictx, err)
 }
 
