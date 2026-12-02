@@ -39,22 +39,29 @@ func RedisClientRequestTraceAttrs(req RedisRequest) []attribute.KeyValue {
 		attrs = append(attrs, semconv.ServerAddress(req.Endpoint))
 		transport = semconv.NetworkTransportUnix
 	} else {
-		host, portStr, err := net.SplitHostPort(req.Endpoint)
-		if err != nil {
-			host = req.Endpoint
-		}
-		host = strings.TrimPrefix(host, "[")
-		host = strings.TrimSuffix(host, "]")
-		if host != "" && host != failoverClientPlaceholder {
-			attrs = append(attrs, semconv.ServerAddress(host))
-			if err == nil {
-				if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
-					attrs = append(attrs, semconv.ServerPort(port))
-				}
-			}
-		}
+		attrs = append(attrs, tcpServerAttrs(req.Endpoint)...)
 	}
 	attrs = append(attrs, transport, semconv.DBQueryText(req.Statement))
+	return attrs
+}
+
+// tcpServerAttrs returns the server address and port of a TCP endpoint.
+func tcpServerAttrs(endpoint string) []attribute.KeyValue {
+	host, portStr, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		host = endpoint
+	}
+	host = strings.TrimPrefix(host, "[")
+	host = strings.TrimSuffix(host, "]")
+	if host == "" || host == failoverClientPlaceholder {
+		return nil
+	}
+	attrs := []attribute.KeyValue{semconv.ServerAddress(host)}
+	if err == nil {
+		if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
+			attrs = append(attrs, semconv.ServerPort(port))
+		}
+	}
 	return attrs
 }
 
