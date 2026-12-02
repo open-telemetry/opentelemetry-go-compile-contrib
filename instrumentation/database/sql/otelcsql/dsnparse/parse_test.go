@@ -685,6 +685,27 @@ func TestParseDSN_SQLServer(t *testing.T) {
 			wantDB:   "sales",
 		},
 		{
+			name:     "ado.net address key",
+			dsn:      "Address=db.example.com,14330;Database=mydb",
+			wantHost: "db.example.com",
+			wantPort: "14330",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "ado.net network address key",
+			dsn:      "Network Address=db.example.com;Database=mydb",
+			wantHost: "db.example.com",
+			wantPort: "1433",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "ado.net addr key with odbc prefix",
+			dsn:      "odbc:Addr=tcp:db.example.com\\PROD,14330;Database=mydb",
+			wantHost: "db.example.com",
+			wantPort: "14330",
+			wantDB:   "mydb",
+		},
+		{
 			name:     "ado.net server with bracketed ipv6 and port",
 			dsn:      "Server=[::1],1433;Database=mydb",
 			wantHost: "::1",
