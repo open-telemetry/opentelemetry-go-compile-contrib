@@ -240,3 +240,24 @@ func TestRedisClientRequestTraceAttrs_ContainsNetworkTransportTCP(t *testing.T) 
 	}
 	assert.True(t, found, "should contain network.transport=tcp attribute")
 }
+
+func TestRedisClientRequestTraceAttrs_UnixSocket(t *testing.T) {
+	for _, socket := range []string{"/var/run/redis/redis.sock", "/var/run/redis:6379/redis.sock"} {
+		t.Run(socket, func(t *testing.T) {
+			attrs := RedisClientRequestTraceAttrs(RedisRequest{
+				Endpoint:  socket,
+				FullName:  "get",
+				Statement: "get key",
+			})
+
+			attrMap := make(map[string]any, len(attrs))
+			for _, attr := range attrs {
+				attrMap[string(attr.Key)] = attr.Value.AsInterface()
+			}
+
+			assert.Equal(t, socket, attrMap["server.address"])
+			assert.NotContains(t, attrMap, "server.port")
+			assert.Equal(t, "unix", attrMap["network.transport"])
+		})
+	}
+}

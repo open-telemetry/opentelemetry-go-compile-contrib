@@ -31,20 +31,36 @@ func RedisClientRequestTraceAttrs(req RedisRequest) []attribute.KeyValue {
 		semconv.DBSystemNameRedis,
 		semconv.DBOperationName(req.FullName),
 	)
-	host, portStr, err := net.SplitHostPort(req.Endpoint)
-	if err != nil {
-		host = req.Endpoint
-	}
-	host = strings.TrimPrefix(host, "[")
-	host = strings.TrimSuffix(host, "]")
-	if host != "" && host != failoverClientPlaceholder {
-		attrs = append(attrs, semconv.ServerAddress(host))
-		if err == nil {
-			if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
-				attrs = append(attrs, semconv.ServerPort(port))
+	transport := semconv.NetworkTransportTCP
+	if isUnixSocketPath(req.Endpoint) {
+		// A client built with Network "unix" carries the socket path as its
+		// address. It has no port, and splitting it at a colon would cut the
+		// path short.
+		attrs = append(attrs, semconv.ServerAddress(req.Endpoint))
+		transport = semconv.NetworkTransportUnix
+	} else {
+		host, portStr, err := net.SplitHostPort(req.Endpoint)
+		if err != nil {
+			host = req.Endpoint
+		}
+		host = strings.TrimPrefix(host, "[")
+		host = strings.TrimSuffix(host, "]")
+		if host != "" && host != failoverClientPlaceholder {
+			attrs = append(attrs, semconv.ServerAddress(host))
+			if err == nil {
+				if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
+					attrs = append(attrs, semconv.ServerPort(port))
+				}
 			}
 		}
 	}
-	attrs = append(attrs, semconv.NetworkTransportTCP, semconv.DBQueryText(req.Statement))
+	attrs = append(attrs, transport, semconv.DBQueryText(req.Statement))
 	return attrs
+}
+
+// isUnixSocketPath reports whether endpoint is the address of a Unix domain
+// socket. go-redis keeps the socket path in Options.Addr, and a TCP address
+// never starts with a slash.
+func isUnixSocketPath(endpoint string) bool {
+	return strings.HasPrefix(endpoint, "/")
 }
