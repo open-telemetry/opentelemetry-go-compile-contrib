@@ -16,9 +16,10 @@ import (
 )
 
 // TestDBClientTxFinished checks the spans of Commit and Rollback calls on a
-// transaction that is already finished. Rollback is then a no-op, so it must
-// not report an error. A second Commit is a mistake in the application and
-// keeps its error.
+// transaction that is already finished. Rollback is then a no-op: it creates no
+// span after a successful Commit or Rollback, and when database/sql finished
+// the transaction itself, its span does not report an error. A second Commit is
+// a mistake in the application and keeps its error.
 //
 // It does not run in parallel, so that it never builds dbclienttx at the same
 // time as TestDBClientTxParent.
@@ -30,8 +31,8 @@ func TestDBClientTxFinished(t *testing.T) {
 		wantSpans  []string
 		wantErrors []string
 	}{
-		{end: "commit-deferred-rollback", wantSpans: []string{"START", "COMMIT", "ROLLBACK"}},
-		{end: "rollback-twice", wantSpans: []string{"START", "ROLLBACK", "ROLLBACK"}},
+		{end: "commit-deferred-rollback", wantSpans: []string{"START", "COMMIT"}},
+		{end: "rollback-twice", wantSpans: []string{"START", "ROLLBACK"}},
 		{end: "commit-twice", wantSpans: []string{"START", "COMMIT", "COMMIT"}, wantErrors: []string{"COMMIT"}},
 		{end: "cancel-rollback", wantSpans: []string{"START", "ROLLBACK"}},
 	}
