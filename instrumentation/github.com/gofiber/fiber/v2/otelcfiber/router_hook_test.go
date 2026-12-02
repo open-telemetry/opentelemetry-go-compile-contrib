@@ -348,3 +348,53 @@ func TestMountedSubAppErrorHandlerIsNotObservable(t *testing.T) {
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
 	require.Len(t, spans[0].Events(), 1, "the error must still be recorded")
 }
+
+// server.address holds the host alone and server.port the port, so a Host
+// header that carries a port has to be split between the two.
+func TestServerAddressAndPortComeFromHostHeader(t *testing.T) {
+	tests := []struct {
+		name     string
+		host     string
+		wantAddr string
+		wantPort int64 // 0 means server.port is absent
+	}{
+		{name: "name without port", host: "example.com", wantAddr: "example.com"},
+		{name: "name with port", host: "localhost:3000", wantAddr: "localhost", wantPort: 3000},
+		{name: "IPv4 with port", host: "127.0.0.1:8080", wantAddr: "127.0.0.1", wantPort: 8080},
+		{name: "IPv6 with port", host: "[::1]:8443", wantAddr: "::1", wantPort: 8443},
+		{name: "IPv6 without port", host: "[::1]", wantAddr: "::1"},
+		{name: "empty port", host: "example.com:", wantAddr: "example.com"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := newRecordingTracer(t)
+
+			app := fiber.New()
+			app.Get("/", func(c *fiber.Ctx) error {
+				ictx := hooktest.NewMockHookContext(app, c)
+				BeforeNext(ictx, app, c)
+				err := c.SendString("ok")
+				AfterNext(ictx, true, nil)
+				return err
+			})
+
+			req := httptest.NewRequest(fiber.MethodGet, "/", nil)
+			req.Host = tt.host
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			spans := recorder.Ended()
+			require.Len(t, spans, 1)
+			attrs := attrsOf(t, spans[0])
+
+			assert.Equal(t, tt.wantAddr, attrs["server.address"].AsString())
+			if tt.wantPort == 0 {
+				assert.NotContains(t, attrs, attribute.Key("server.port"))
+			} else {
+				assert.Equal(t, tt.wantPort, attrs["server.port"].AsInt64())
+			}
+		})
+	}
+}

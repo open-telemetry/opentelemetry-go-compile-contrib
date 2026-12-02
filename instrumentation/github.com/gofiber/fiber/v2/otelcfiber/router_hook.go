@@ -5,7 +5,10 @@ package server
 
 import (
 	"errors"
+	"net"
 	"reflect"
+	"strconv"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -218,8 +221,11 @@ func requestAttrs(c *fiber.Ctx) []attribute.KeyValue {
 		semconv.URLPath(c.Path()),
 		semconv.URLScheme(c.Protocol()),
 	}
-	if host := c.Hostname(); host != "" {
+	if host, port := splitHostPort(c.Hostname()); host != "" {
 		attrs = append(attrs, semconv.ServerAddress(host))
+		if port > 0 {
+			attrs = append(attrs, semconv.ServerPort(port))
+		}
 	}
 	if ua := c.Get(fiber.HeaderUserAgent); ua != "" {
 		attrs = append(attrs, semconv.UserAgentOriginal(ua))
@@ -234,3 +240,20 @@ func requestAttrs(c *fiber.Ctx) []attribute.KeyValue {
 }
 
 var _ propagation.TextMapCarrier = headerCarrier{}
+
+// splitHostPort splits the value of a Host header into server.address and
+// server.port. Fiber v2's Hostname returns the header as sent, port included,
+// and server.address holds the host alone. A missing or invalid port is
+// returned as 0, and the brackets around an IPv6 literal are removed.
+func splitHostPort(hostport string) (string, int) {
+	host, portStr, err := net.SplitHostPort(hostport)
+	if err != nil {
+		// No port, or not a host:port pair at all: keep the value as the host.
+		return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]"), 0
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port <= 0 {
+		return host, 0
+	}
+	return host, port
+}
