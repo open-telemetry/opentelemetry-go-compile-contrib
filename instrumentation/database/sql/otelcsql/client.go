@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -580,6 +581,7 @@ func beforeTxCommitInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 }
 
 func afterTxCommitInstrumentation(ictx hook.HookContext, err error) {
+	markTxDone(ictx, err)
 	instrumentEnd(ictx, err)
 }
 
@@ -587,10 +589,25 @@ func beforeTxRollbackInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 	if !clientEnabler.Enable() {
 		return
 	}
-	if tx == nil {
+	// After a successful Commit or Rollback, such as with "defer tx.Rollback()",
+	// the call sends nothing to the database, so there is nothing to trace.
+	if tx == nil || tx.OtelDone.Load() {
 		return
 	}
 	instrumentStart(ictx, txContext(tx), "ROLLBACK", tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName)
+}
+
+// markTxDone records on the Tx that a Commit or Rollback finished it. It is
+// called by the after hooks of both, whose receiver is their first parameter.
+// A call that returned an error is not recorded: Commit can fail on a
+// cancelled context before the Tx is finished.
+func markTxDone(ictx hook.HookContext, err error) {
+	if err != nil {
+		return
+	}
+	if tx, ok := ictx.GetParam(0).(*sql.Tx); ok && tx != nil {
+		tx.OtelDone.Store(true)
+	}
 }
 
 // txContext returns the context BeginTx was originally called with, so that
@@ -605,6 +622,14 @@ func txContext(tx *sql.Tx) context.Context {
 }
 
 func afterTxRollbackInstrumentation(ictx hook.HookContext, err error) {
+	markTxDone(ictx, err)
+	// Rollback returns ErrTxDone when the transaction is already finished and
+	// markTxDone did not see it, for example after database/sql rolled back
+	// because the BeginTx context was cancelled. The call does nothing, so it
+	// is not a failure of the span.
+	if errors.Is(err, sql.ErrTxDone) {
+		err = nil
+	}
 	instrumentEnd(ictx, err)
 }
 
