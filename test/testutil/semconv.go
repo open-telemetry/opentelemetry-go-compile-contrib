@@ -87,7 +87,14 @@ func RequireDBClientSemconv(
 	RequireAttribute(t, span, string(semconv.DBOperationNameKey), dbOperationName)
 	// Recommended attributes
 	RequireAttribute(t, span, string(semconv.DBQueryTextKey), dbQueryText)
-	RequireAttribute(t, span, string(semconv.ServerAddressKey), serverAddress)
+	if serverAddress == "" {
+		// An in-process database such as SQLite has no server, so neither
+		// attribute is set.
+		RequireNoAttribute(t, span, string(semconv.ServerAddressKey))
+		RequireNoAttribute(t, span, string(semconv.NetworkTransportKey))
+	} else {
+		RequireAttribute(t, span, string(semconv.ServerAddressKey), serverAddress)
+	}
 	if serverPort > 0 {
 		RequireAttribute(t, span, string(semconv.ServerPortKey), serverPort)
 	}

@@ -534,7 +534,8 @@ func TestParseDSN_SQLite(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, driver := range []string{"sqlite3", "sqlite"} {
 				got := ParseDSN(driver, tt.dsn)
-				assert.Equal(t, "sqlite3", got.Host, "driver=%s Host should always be sqlite3", driver)
+				assert.Empty(t, got.Host, "driver=%s SQLite has no server", driver)
+				assert.Empty(t, got.Port, "driver=%s SQLite has no server", driver)
 				assert.Equal(t, tt.wantDB, got.DBName, "driver=%s DBName", driver)
 			}
 		})
@@ -857,7 +858,7 @@ func TestParseDSN_SQLitePreviouslyFailing(t *testing.T) {
 	// DBName="" because ParseDbName found no '/' in the string.
 	got := ParseDSN("sqlite3", "file:test.db?cache=shared")
 	assert.Equal(t, "test.db", got.DBName, "DBName must be the filename, not empty")
-	assert.Equal(t, "sqlite3", got.Host)
+	assert.Empty(t, got.Host)
 }
 
 func TestParseDSN_PostgresLibpqPreviouslyFailing(t *testing.T) {

@@ -72,27 +72,41 @@ func DbClientRequestTraceAttrs(req DatabaseSqlRequest) []attribute.KeyValue {
 		host = req.Endpoint
 	}
 
-	// Five attributes are always set, and at most two more are appended below
-	// (the port and the database system), so size the slice for all seven up
-	// front and skip the regrowth.
+	// Three attributes are always set, and at most four more are appended
+	// below (address, transport, port and the database system), so size the
+	// slice for all seven up front and skip the regrowth.
 	attrs := make([]attribute.KeyValue, 0, 7)
 	attrs = append(attrs,
 		semconv.DBOperationName(req.OpType),
 		semconv.DBNamespace(req.DbName),
-		semconv.ServerAddress(host),
-		semconv.NetworkTransportTCP,
 		semconv.DBQueryText(req.Sql),
 	)
 
-	if err == nil {
-		if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
-			attrs = append(attrs, semconv.ServerPort(port))
+	// An in-process database such as SQLite has no server, so it gets no
+	// address and no transport.
+	if host != "" {
+		attrs = append(attrs, semconv.ServerAddress(host), networkTransport(host))
+		if err == nil {
+			if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
+				attrs = append(attrs, semconv.ServerPort(port))
+			}
 		}
 	}
 
 	attrs = append(attrs, dbSystemName(req.DriverName))
 
 	return attrs
+}
+
+// networkTransport returns the transport for a connection to host. A host that
+// is an absolute path is a Unix domain socket: libpq reads a host starting
+// with "/" as a socket directory, and the MySQL parser reports the path of a
+// unix(...) address.
+func networkTransport(host string) attribute.KeyValue {
+	if strings.HasPrefix(host, "/") {
+		return semconv.NetworkTransportUnix
+	}
+	return semconv.NetworkTransportTCP
 }
 
 // SpanName returns the name the database semantic conventions give a client

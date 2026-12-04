@@ -559,7 +559,7 @@ func mysqlDBName(s string) string {
 // file-local, so Host and Port are not populated. DBName is set to the
 // filename (or ":memory:" for in-memory databases).
 func parseSQLiteDSN(dsn string) DSNInfo {
-	return DSNInfo{Host: "sqlite3", DBName: sqliteDBName(dsn)}
+	return DSNInfo{DBName: sqliteDBName(dsn)}
 }
 
 // sqliteDBName extracts the database name from a SQLite DSN. It handles

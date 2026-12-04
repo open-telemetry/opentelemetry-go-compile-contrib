@@ -152,6 +152,12 @@ func RequireAttributeExists(t *testing.T, s ptrace.Span, key string) {
 	require.True(t, ok, "Attribute %q not found in span %q", key, s.Name())
 }
 
+// RequireNoAttribute asserts a span does not have an attribute.
+func RequireNoAttribute(t *testing.T, s ptrace.Span, key string) {
+	v, ok := Attrs(s)[key]
+	require.False(t, ok, "Attribute %q should not be set in span %q, got %v", key, s.Name(), v)
+}
+
 // TraceStats holds trace statistics.
 type TraceStats struct {
 	TraceCount    int
