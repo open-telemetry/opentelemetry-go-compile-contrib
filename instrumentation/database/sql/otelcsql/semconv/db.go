@@ -67,11 +67,6 @@ func skipLeadingComments(query string) string {
 }
 
 func DbClientRequestTraceAttrs(req DatabaseSqlRequest) []attribute.KeyValue {
-	host, portStr, err := net.SplitHostPort(req.Endpoint)
-	if err != nil {
-		host = req.Endpoint
-	}
-
 	// Three attributes are always set, and at most four more are appended
 	// below (address, transport, port and the database system), so size the
 	// slice for all seven up front and skip the regrowth.
@@ -81,32 +76,54 @@ func DbClientRequestTraceAttrs(req DatabaseSqlRequest) []attribute.KeyValue {
 		semconv.DBNamespace(req.DbName),
 		semconv.DBQueryText(req.Sql),
 	)
-
-	// An in-process database such as SQLite has no server, so it gets no
-	// address and no transport.
-	if host != "" {
-		attrs = append(attrs, semconv.ServerAddress(host), networkTransport(host))
-		if err == nil {
-			if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
-				attrs = append(attrs, semconv.ServerPort(port))
-			}
-		}
-	}
-
+	attrs = appendServerAttrs(attrs, req.Endpoint)
 	attrs = append(attrs, dbSystemName(req.DriverName))
 
 	return attrs
 }
 
-// networkTransport returns the transport for a connection to host. A host that
-// is an absolute path is a Unix domain socket: libpq reads a host starting
-// with "/" as a socket directory, and the MySQL parser reports the path of a
-// unix(...) address.
-func networkTransport(host string) attribute.KeyValue {
-	if strings.HasPrefix(host, "/") {
-		return semconv.NetworkTransportUnix
+// UnknownServerAddress is the endpoint recorded for a database that has a
+// server when the DSN parser finds no address for it.
+const UnknownServerAddress = "unknown"
+
+// appendServerAttrs appends server.address, network.transport and server.port
+// for an endpoint in the form dsnparse.DSNInfo.Endpoint returns: "host:port"
+// or "host" for TCP, "udp://host:port" for UDP, and "unix://path" or
+// "pipe://path" for a Unix domain socket or a named pipe. A socket or pipe
+// gets no server.port, as the semantic conventions say only server.address
+// makes sense for them. An empty endpoint is an in-process database such as
+// SQLite, which has no server, so nothing is appended. UnknownServerAddress
+// gets no transport, since nothing is known about the connection.
+func appendServerAttrs(attrs []attribute.KeyValue, endpoint string) []attribute.KeyValue {
+	switch endpoint {
+	case "":
+		return attrs
+	case UnknownServerAddress:
+		return append(attrs, semconv.ServerAddress(endpoint))
 	}
-	return semconv.NetworkTransportTCP
+
+	transport := semconv.NetworkTransportTCP
+	if scheme, addr, ok := strings.Cut(endpoint, "://"); ok {
+		switch scheme {
+		case "unix":
+			return append(attrs, semconv.ServerAddress(addr), semconv.NetworkTransportUnix)
+		case "pipe":
+			return append(attrs, semconv.ServerAddress(addr), semconv.NetworkTransportPipe)
+		case "udp":
+			transport = semconv.NetworkTransportUDP
+			endpoint = addr
+		}
+	}
+
+	host, portStr, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		host, portStr = endpoint, ""
+	}
+	attrs = append(attrs, semconv.ServerAddress(host), transport)
+	if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
+		attrs = append(attrs, semconv.ServerPort(port))
+	}
+	return attrs
 }
 
 // SpanName returns the name the database semantic conventions give a client

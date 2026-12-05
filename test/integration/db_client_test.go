@@ -358,7 +358,7 @@ func TestDBClient(t *testing.T) {
 			driverName string
 			dsn        string
 			wantAddr   string
-			wantPort   int64
+			wantPort   int64 // 0: server.port must be absent
 			wantDb     string
 			// transport is the expected network.transport. Empty means
 			// the attribute must be absent.
@@ -416,13 +416,33 @@ func TestDBClient(t *testing.T) {
 				transport:  "unix",
 			},
 			{
+				// A socket gets no server.port: libpq only uses the port to
+				// name the socket file.
 				name:       "Postgres unix socket directory",
 				driverName: "postgres",
 				dsn:        "host=/var/run/postgresql dbname=reporting",
 				wantAddr:   "/var/run/postgresql",
-				wantPort:   5432,
+				wantPort:   0,
 				wantDb:     "reporting",
 				transport:  "unix",
+			},
+			{
+				name:       "MySQL named pipe",
+				driverName: "mysql",
+				dsn:        `user:pass@pipe(\\.\pipe\MySQL)/inventory`,
+				wantAddr:   `\\.\pipe\MySQL`,
+				wantPort:   0,
+				wantDb:     "inventory",
+				transport:  "pipe",
+			},
+			{
+				name:       "MySQL udp",
+				driverName: "mysql",
+				dsn:        "user:pass@udp(127.0.0.1:3306)/inventory",
+				wantAddr:   "127.0.0.1",
+				wantPort:   3306,
+				wantDb:     "inventory",
+				transport:  "udp",
 			},
 			{
 				// SQLite runs inside the application: there is no server,
@@ -452,7 +472,12 @@ func TestDBClient(t *testing.T) {
 					tt.wantAddr, tt.wantPort,
 					tt.wantDb,
 				)
-				if tt.transport != "" {
+				if tt.wantPort == 0 {
+					testutil.RequireNoAttribute(t, span, string(semconv.ServerPortKey))
+				}
+				if tt.transport == "" {
+					testutil.RequireNoAttribute(t, span, string(semconv.NetworkTransportKey))
+				} else {
 					testutil.RequireAttribute(t, span, string(semconv.NetworkTransportKey), tt.transport)
 				}
 			})

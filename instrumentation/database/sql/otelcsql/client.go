@@ -94,7 +94,7 @@ func inProcessDriver(driverName string) bool {
 
 func beforeOpenInstrumentation(ictx hook.HookContext, driverName, dataSourceName string) {
 	info := ParseDSN(driverName, dataSourceName)
-	addr := info.Addr()
+	addr := info.Endpoint()
 	if addr == "" && !inProcessDriver(driverName) {
 		// Surface the omission rather than silently emitting server.address:
 		// "unknown". The DSN is intentionally not logged as it may carry
@@ -104,7 +104,7 @@ func beforeOpenInstrumentation(ictx hook.HookContext, driverName, dataSourceName
 		if dataSourceName != "" && logger != nil {
 			logger.Warn("could not determine server.address from DSN", "driver", driverName)
 		}
-		addr = "unknown"
+		addr = semconv.UnknownServerAddress
 	}
 	dbName := info.DBName
 	// A registered parser already knows the DSN's credential boundaries; the
@@ -195,13 +195,13 @@ func beforeOpenDBInstrumentation(ictx hook.HookContext, c driver.Connector) {
 	}
 
 	info := ParseDSN(driverName, dsn)
-	addr := info.Addr()
+	addr := info.Endpoint()
 	if addr == "" && !inProcessDriver(driverName) {
 		// See beforeOpenInstrumentation.
 		if dsn != "" && logger != nil {
 			logger.Warn("could not determine server.address from DSN", "driver", driverName)
 		}
-		addr = "unknown"
+		addr = semconv.UnknownServerAddress
 	}
 	dbName := info.DBName
 	if dbName == "" && dsn != "" && !dsnparse.HasParser(driverName) {
