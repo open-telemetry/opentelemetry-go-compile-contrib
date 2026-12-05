@@ -842,6 +842,15 @@ func TestParseDSN_Transport(t *testing.T) {
 		{"postgres", "host=/var/run/postgresql dbname=app", "unix:///var/run/postgresql", "5432", "app"},
 		{"postgres", "postgres:///app?host=/var/run/postgresql", "unix:///var/run/postgresql", "5432", "app"},
 		{"postgres", "host=@/var/run/postgresql dbname=app", "unix://@/var/run/postgresql", "5432", "app"},
+		// libpq connects over TCP to hostaddr, and uses host only to name the
+		// server.
+		{"postgres", "hostaddr=127.0.0.1 host=/tmp dbname=app", "127.0.0.1:5432", "5432", "app"},
+		{"postgres", "hostaddr=127.0.0.1 port=5433 dbname=app", "127.0.0.1:5433", "5433", "app"},
+		{"postgres", "host=db.example.com hostaddr=10.0.0.5 dbname=app", "db.example.com:5432", "5432", "app"},
+		{"postgres", "postgres:///app?host=/tmp&hostaddr=127.0.0.1", "127.0.0.1:5432", "5432", "app"},
+		{"postgres", "postgres://db.example.com/app?hostaddr=10.0.0.5", "db.example.com:5432", "5432", "app"},
+		{"postgres", "host='' dbname=app", "", "5432", "app"},
+		{"postgres", "dbname=app", "localhost:5432", "5432", "app"},
 		{"postgres", "host=C:/temp dbname=app", "unix://C:/temp", "5432", "app"},
 		// libpq reads a backslash in a value as an escape.
 		{"postgres", `host=C:\\temp dbname=app`, `unix://C:\temp`, "5432", "app"},

@@ -266,12 +266,29 @@ func parsePostgresDSN(dsn string) DSNInfo {
 				port = "5432"
 			}
 			dbName := strings.TrimPrefix(u.Path, "/")
-			return DSNInfo{Host: host, Port: port, DBName: dbName, Transport: postgresTransport(host)}
+			info := DSNInfo{Port: port, DBName: dbName}
+			info.setPostgresHost(host, firstListItem(u.Query().Get("hostaddr")))
+			return info
 		}
 	}
-	info := parseLibpqKV(dsn)
-	info.Transport = postgresTransport(info.Host)
+	info, hostaddr := parseLibpqKV(dsn)
+	info.setPostgresHost(info.Host, hostaddr)
 	return info
+}
+
+// setPostgresHost sets Host and Transport the way libpq connects. When
+// hostaddr is set, libpq connects over TCP to that address and uses host only
+// to name the server for authentication, so a host that is a name is kept, and
+// an empty host or a socket path is replaced by hostaddr.
+func (d *DSNInfo) setPostgresHost(host, hostaddr string) {
+	d.Host, d.Transport = host, postgresTransport(host)
+	if hostaddr == "" {
+		return
+	}
+	if d.Transport != TransportTCP {
+		d.Host = hostaddr
+	}
+	d.Transport = TransportTCP
 }
 
 // postgresTransport returns the transport libpq uses for host. libpq reads a
@@ -358,9 +375,12 @@ func firstListItem(list string) string {
 // parseLibpqKV parses the PostgreSQL libpq keyword=value connection string.
 // Values may be unquoted (terminated by whitespace) or single-quoted. A
 // backslash escapes the next character in both forms, and whitespace around the
-// equals sign is allowed, as in libpq.
-func parseLibpqKV(dsn string) DSNInfo {
-	info := DSNInfo{Host: "localhost", Port: "5432"}
+// equals sign is allowed, as in libpq. It also returns the first hostaddr.
+// Without host and hostaddr, the host is localhost.
+func parseLibpqKV(dsn string) (DSNInfo, string) {
+	info := DSNInfo{Port: "5432"}
+	var hostaddr string
+	hostSet := false
 	rest := dsn
 	for len(rest) > 0 {
 		rest = strings.TrimLeft(rest, " \t\n\r")
@@ -404,7 +424,9 @@ func parseLibpqKV(dsn string) DSNInfo {
 		// the unix socket directory, so no address is reported. An empty first
 		// port selects the default port.
 		case "host":
-			info.Host = firstListItem(val)
+			info.Host, hostSet = firstListItem(val), true
+		case "hostaddr":
+			hostaddr = firstListItem(val)
 		case "port":
 			info.Port = firstListItem(val)
 			if info.Port == "" {
@@ -414,7 +436,10 @@ func parseLibpqKV(dsn string) DSNInfo {
 			info.DBName = val
 		}
 	}
-	return info
+	if !hostSet && hostaddr == "" {
+		info.Host = "localhost"
+	}
+	return info, hostaddr
 }
 
 // libpqUnquotedValue reads an unquoted libpq value, which ends at the first
