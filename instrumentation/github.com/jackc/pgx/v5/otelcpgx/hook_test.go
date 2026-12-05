@@ -169,9 +169,9 @@ func TestSanitizeSQL(t *testing.T) {
 			want:  "SELECT col$a=col$b WHERE secret = ?",
 		},
 		{
-			name:  "empty dollar-quoted string directly after keyword",
-			input: "SELECT$$hunter2$$",
-			want:  "SELECT?",
+			name:  "dollar-quoted string after operator",
+			input: "SELECT * FROM t WHERE secret=$$hunter2$$",
+			want:  "SELECT * FROM t WHERE secret=?",
 		},
 		{
 			name:  "double-quoted identifier containing apostrophe",
@@ -227,6 +227,21 @@ func TestSanitizeSQL(t *testing.T) {
 			name:  "float with digit separators and exponent",
 			input: "SELECT 1_000.500_001e+2",
 			want:  "SELECT ?",
+		},
+		{
+			name:  "identifier containing dollar tag is not treated as dollar quote",
+			input: "SELECT col$tag$ FROM t WHERE id = 1",
+			want:  "SELECT col$tag$ FROM t WHERE id = ?",
+		},
+		{
+			name:  "identifier containing double dollar is not treated as dollar quote",
+			input: "SELECT col$$ FROM t WHERE id = 1",
+			want:  "SELECT col$$ FROM t WHERE id = ?",
+		},
+		{
+			name:  "multiple identifiers with dollar tags do not pair across literals",
+			input: "SELECT a$x$, 'secret', b$x$ FROM t",
+			want:  "SELECT a$x$, ?, b$x$ FROM t",
 		},
 		{
 			name:  "empty query",

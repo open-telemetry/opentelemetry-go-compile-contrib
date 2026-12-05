@@ -110,6 +110,11 @@ func isDollarTagContinue(r rune) bool {
 }
 
 func sanitizeDollar(chars []rune, i int, b *strings.Builder) int {
+	if i > 0 && isIdentChar(chars[i-1]) {
+		b.WriteRune('$')
+		return i + 1
+	}
+
 	n := len(chars)
 	if i+1 < n && unicode.IsDigit(chars[i+1]) {
 		b.WriteRune('$')
