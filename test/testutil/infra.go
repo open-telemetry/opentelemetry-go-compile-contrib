@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -228,4 +229,26 @@ func Start(t *testing.T, appsDir, app string, env []string, args ...string) *Ser
 	})
 
 	return srv
+}
+
+// AppModuleVersion returns the resolved version of modulePath in test/apps/<appName>.
+func AppModuleVersion(t *testing.T, appName, modulePath string) string {
+	t.Helper()
+
+	appsDir, err := appsPath()
+	require.NoError(t, err)
+
+	cmd := exec.CommandContext(
+		t.Context(),
+		"go",
+		"list",
+		"-m",
+		"-f",
+		"{{with .Replace}}{{.Version}}{{else}}{{.Version}}{{end}}",
+		modulePath,
+	)
+	cmd.Dir = filepath.Join(appsDir, appName)
+	out, err := cmd.Output()
+	require.NoError(t, err, "go list -m %s failed in %s", modulePath, cmd.Dir)
+	return strings.TrimSpace(string(out))
 }

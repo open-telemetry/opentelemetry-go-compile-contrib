@@ -48,7 +48,7 @@ If you are interested in volunteering to shepherd an upcoming release, please cr
 ## Release Steps
 
 > [!NOTE]
-> CI workflows list the maintenance-branch glob `release/v*.*.x` under `on.push.branches` (and `on.pull_request.branches` in `codeql.yml`). GitHub Actions has no shared source for branch filters. If a release-branch naming pattern changes, update every occurrence alongside `release.yml`, or CI will silently stop running on maintenance branches.
+> CI workflows list the maintenance-branch glob `release/v*.*.x` under `on.push.branches` (and `on.pull_request.branches` in `codeql.yml`, `release.yml`, `test-latestlibrun.yaml`, and `test-versionmatrix.yaml`). GitHub Actions has no shared source for branch filters. If a release-branch naming pattern changes, update every occurrence alongside `release.yml`, or CI will silently stop running on maintenance branches.
 
 ### 1. Prepare the Release Branch Locally
 
@@ -66,7 +66,7 @@ If you are interested in volunteering to shepherd an upcoming release, please cr
    ```
 
    *(Skip this commit if `versions.yaml` already has the target version.)*
-3. Update all `go.mod` / `go.sum` files and `version.go` references across the repository:
+3. Update all `go.mod` and `go.sum` files across the repository:
 
    ```sh
    make prerelease

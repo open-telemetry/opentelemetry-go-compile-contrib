@@ -42,7 +42,6 @@ type plannedModuleSet struct {
 
 type releasePlan struct {
 	Sets         []plannedModuleSet
-	BranchSuffix string
 	ReleaseTag   string
 	ReleaseTitle string
 	IsPrerelease bool
@@ -211,9 +210,8 @@ func buildReleasePlan(pending []plannedModuleSet) releasePlan {
 	})
 
 	primary := pending[0]
-	branchSuffix, releaseTag := primary.Version, primary.Version
+	releaseTag := primary.Version
 	if !primary.HasRoot {
-		branchSuffix = primary.Name + "/" + primary.Version
 		releaseTag = primary.Tags[0]
 	}
 
@@ -234,7 +232,6 @@ func buildReleasePlan(pending []plannedModuleSet) releasePlan {
 
 	return releasePlan{
 		Sets:         pending,
-		BranchSuffix: branchSuffix,
 		ReleaseTag:   releaseTag,
 		ReleaseTitle: strings.Join(versions, "/"),
 		IsPrerelease: isPrerelease,
@@ -244,11 +241,9 @@ func buildReleasePlan(pending []plannedModuleSet) releasePlan {
 
 func writeGitHubOutput(path string, plan releasePlan) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "branch_suffix=%s\n", plan.BranchSuffix)
 	fmt.Fprintf(&b, "release_tag=%s\n", plan.ReleaseTag)
 	fmt.Fprintf(&b, "release_title=%s\n", plan.ReleaseTitle)
 	fmt.Fprintf(&b, "is_prerelease=%s\n", strconv.FormatBool(plan.IsPrerelease))
-	fmt.Fprintf(&b, "module_sets=%s\n", plan.ModuleSetsCSV())
 
 	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

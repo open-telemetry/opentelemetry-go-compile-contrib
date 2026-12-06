@@ -8,10 +8,12 @@ on:
     paths:
       - '.github/tools/**'
       - '.github/workflows/check-github-tools.yaml'
+      - 'versions.yaml'
   pull_request:
     paths:
       - '.github/tools/**'
       - '.github/workflows/check-github-tools.yaml'
+      - 'versions.yaml'
 
 permissions:
   contents: read
