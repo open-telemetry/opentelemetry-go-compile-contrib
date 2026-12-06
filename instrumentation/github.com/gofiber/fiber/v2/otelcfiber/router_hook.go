@@ -244,16 +244,20 @@ var _ propagation.TextMapCarrier = headerCarrier{}
 // splitHostPort splits the value of a Host header into server.address and
 // server.port. Fiber v2's Hostname returns the header as sent, port included,
 // and server.address holds the host alone. A missing or invalid port is
-// returned as 0, and the brackets around an IPv6 literal are removed.
+// returned as 0, as is one outside the 16-bit TCP range. The brackets around an
+// IPv6 literal are removed only when both are present.
 func splitHostPort(hostport string) (string, int) {
 	host, portStr, err := net.SplitHostPort(hostport)
 	if err != nil {
 		// No port, or not a host:port pair at all: keep the value as the host.
-		return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]"), 0
+		if len(hostport) >= 2 && strings.HasPrefix(hostport, "[") && strings.HasSuffix(hostport, "]") {
+			return hostport[1 : len(hostport)-1], 0
+		}
+		return hostport, 0
 	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port <= 0 {
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || port == 0 {
 		return host, 0
 	}
-	return host, port
+	return host, int(port)
 }

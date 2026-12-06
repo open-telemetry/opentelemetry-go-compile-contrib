@@ -364,6 +364,7 @@ func TestServerAddressAndPortComeFromHostHeader(t *testing.T) {
 		{name: "IPv6 with port", host: "[::1]:8443", wantAddr: "::1", wantPort: 8443},
 		{name: "IPv6 without port", host: "[::1]", wantAddr: "::1"},
 		{name: "empty port", host: "example.com:", wantAddr: "example.com"},
+		{name: "port out of range", host: "example.com:70000", wantAddr: "example.com"},
 	}
 
 	for _, tt := range tests {
@@ -395,6 +396,37 @@ func TestServerAddressAndPortComeFromHostHeader(t *testing.T) {
 			} else {
 				assert.Equal(t, tt.wantPort, attrs["server.port"].AsInt64())
 			}
+		})
+	}
+}
+
+func TestSplitHostPort(t *testing.T) {
+	tests := []struct {
+		hostport string
+		wantHost string
+		wantPort int
+	}{
+		{hostport: "example.com", wantHost: "example.com"},
+		{hostport: "example.com:8080", wantHost: "example.com", wantPort: 8080},
+		{hostport: "example.com:65535", wantHost: "example.com", wantPort: 65535},
+		{hostport: "example.com:65536", wantHost: "example.com"},
+		{hostport: "example.com:70000", wantHost: "example.com"},
+		{hostport: "example.com:0", wantHost: "example.com"},
+		{hostport: "example.com:-1", wantHost: "example.com"},
+		{hostport: "example.com:abc", wantHost: "example.com"},
+		{hostport: "[::1]:8443", wantHost: "::1", wantPort: 8443},
+		{hostport: "[::1]", wantHost: "::1"},
+		{hostport: "[bad", wantHost: "[bad"},
+		{hostport: "bad]", wantHost: "bad]"},
+		{hostport: "[", wantHost: "["},
+		{hostport: "", wantHost: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.hostport, func(t *testing.T) {
+			host, port := splitHostPort(tt.hostport)
+			assert.Equal(t, tt.wantHost, host)
+			assert.Equal(t, tt.wantPort, port)
 		})
 	}
 }
