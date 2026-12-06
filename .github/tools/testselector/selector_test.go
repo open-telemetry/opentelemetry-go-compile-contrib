@@ -139,8 +139,32 @@ func realRepoCases() []selectionExpectation {
 			wantE2EEmpty: true, wantLatestEmpty: true,
 		},
 		{
+			name:         "integration root non-Go fixture triggers integration run_all",
+			opts:         Options{ChangedFiles: []string{"test/integration/fixture.json"}},
+			wantIntAll:   true,
+			wantE2EEmpty: true, wantLatestEmpty: true,
+		},
+		{
+			name:         "integration nested testdata file triggers integration run_all",
+			opts:         Options{ChangedFiles: []string{"test/integration/testdata/sub/payload.json"}},
+			wantIntAll:   true,
+			wantE2EEmpty: true, wantLatestEmpty: true,
+		},
+		{
+			name:         "deleted integration helper triggers integration run_all",
+			opts:         Options{ChangedFiles: []string{"test/integration/deleted_helper_test.go"}},
+			wantIntAll:   true,
+			wantE2EEmpty: true, wantLatestEmpty: true,
+		},
+		{
 			name:         "e2e file only hits e2e",
 			opts:         Options{ChangedFiles: []string{"test/e2e/kafka_test.go"}},
+			wantE2EAll:   true,
+			wantIntEmpty: true, wantLatestEmpty: true,
+		},
+		{
+			name:         "e2e nested testdata triggers e2e run_all",
+			opts:         Options{ChangedFiles: []string{"test/e2e/testdata/fixture.json"}},
 			wantE2EAll:   true,
 			wantIntEmpty: true, wantLatestEmpty: true,
 		},
@@ -441,6 +465,51 @@ func assertGitCLISelection(t *testing.T, dir string) {
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("gh_output missing %q\ngot:\n%s", want, got)
+		}
+	}
+
+	assertGitSuiteFixtureAndDeleteSelection(t, dir, gitRun)
+}
+
+func assertGitSuiteFixtureAndDeleteSelection(
+	t *testing.T,
+	dir string,
+	gitRun func(args ...string) string,
+) {
+	t.Helper()
+	writeSyntheticFile(t, dir, "test/integration/temp_helper_test.go", "package test\nfunc helperMarker() {}\n")
+	gitRun("add", ".")
+	gitRun("commit", "-m", "add temporary integration helper")
+	suiteBase := gitRun("rev-parse", "HEAD")
+
+	gitRun("rm", "test/integration/temp_helper_test.go")
+	writeSyntheticFile(t, dir, "test/integration/fixture.json", `{"ok":true}`)
+	writeSyntheticFile(t, dir, "test/integration/testdata/nested/case.json", `{"case":1}`)
+	gitRun("add", ".")
+	gitRun("commit", "-m", "delete helper and touch suite fixtures")
+
+	ghOut := filepath.Join(dir, "gh_output_suite.txt")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-root", dir, "-base", suiteBase, "-head", "HEAD", "-github-output", ghOut}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("CLI exit = %d, stderr:\n%s", code, stderr.String())
+	}
+	data, err := os.ReadFile(ghOut)
+	if err != nil {
+		t.Fatalf("read gh_output_suite: %v", err)
+	}
+	got := string(data)
+	for _, want := range []string{
+		"run_all=false\n",
+		"integration_run_all=true\n",
+		"integration_run=.\n",
+		"e2e_run_all=false\n",
+		"e2e_run=\n",
+		"latestlibbuild_run_all=false\n",
+		"latestlibbuild_run=\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("suite gh_output missing %q\ngot:\n%s", want, got)
 		}
 	}
 }
