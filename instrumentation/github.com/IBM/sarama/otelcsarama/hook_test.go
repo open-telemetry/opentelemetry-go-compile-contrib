@@ -458,7 +458,7 @@ func TestProducerSpan_EndsOnceOnReturnError(t *testing.T) {
 			require.Len(t, ended, 1, "the span must end exactly once")
 			assert.Equal(t, codes.Error, ended[0].Status().Code)
 			assert.Equal(t, err.Error(), ended[0].Status().Description)
-			assert.Equal(t, "KError", spanAttrs(ended[0])["error.type"])
+			assert.Equal(t, "github.com/IBM/sarama.KError", spanAttrs(ended[0])["error.type"])
 			require.Len(t, ended[0].Events(), 1, "the send error must be recorded as an exception event")
 			if _, ok := producerSpans.Load(msg); ok {
 				t.Fatal("span state must be removed after completion")
@@ -481,7 +481,7 @@ func TestProducerInterceptor_SendErrorRecorded(t *testing.T) {
 	require.Len(t, ended, 1)
 	assert.Equal(t, codes.Error, ended[0].Status().Code)
 	assert.Equal(t, sarama.ErrBrokerNotAvailable.Error(), ended[0].Status().Description)
-	assert.Equal(t, "KError", spanAttrs(ended[0])["error.type"])
+	assert.Equal(t, "github.com/IBM/sarama.KError", spanAttrs(ended[0])["error.type"])
 	require.Len(t, ended[0].Events(), 1, "the send error must be recorded as an exception event")
 }
 
