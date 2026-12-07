@@ -8,6 +8,7 @@ module-sets:
       - go.opentelemetry.io/otelc-contrib
       - go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse
+      - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/apache/cassandra-gocql-driver/v2/otelcgocql
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelcaws
@@ -102,6 +103,7 @@ excluded-modules:
   - go.opentelemetry.io/otelc-contrib/test/apps/otelsdk
   - go.opentelemetry.io/otelc-contrib/test/apps/oteltrace
   - go.opentelemetry.io/otelc-contrib/test/apps/redisclient
+  - go.opentelemetry.io/otelc-contrib/test/apps/saramaclient
   - go.opentelemetry.io/otelc-contrib/test/apps/redisinit
   - go.opentelemetry.io/otelc-contrib/test/apps/stripeclient
   - go.opentelemetry.io/otelc-contrib/test/apps/stripeclientv81

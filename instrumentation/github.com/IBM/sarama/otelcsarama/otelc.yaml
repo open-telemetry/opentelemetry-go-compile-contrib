@@ -1,0 +1,101 @@
+version: "v1.2.0"
+
+# NewClient is the construction path shared by NewSyncProducer,
+# NewAsyncProducer and NewConsumer, so appending the interceptors to the
+# *Config here covers every producer and consumer built from it.
+sarama_new_client:
+  target: github.com/IBM/sarama
+  where:
+    func: NewClient
+  do:
+    - inject_hooks:
+        before: BeforeNewClient
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+# NewConsumerGroup calls NewClient; this hook runs first and hands it a
+# private, group-tagged copy of the config.
+sarama_new_consumer_group:
+  target: github.com/IBM/sarama
+  where:
+    func: NewConsumerGroup
+  do:
+    - inject_hooks:
+        before: BeforeNewConsumerGroup
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+# NewConsumerGroupFromClient reuses a client and does not call NewClient, so
+# the client is wrapped to serve a private, group-tagged config.
+sarama_new_consumer_group_from_client:
+  target: github.com/IBM/sarama
+  where:
+    func: NewConsumerGroupFromClient
+  do:
+    - inject_hooks:
+        before: BeforeNewConsumerGroupFromClient
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+# Reads the unexported ProducerMessage.retries and flags fields so a span
+# starts only on a message's first dispatch, not on retries or fin messages.
+sarama_first_dispatch:
+  target: github.com/IBM/sarama
+  do:
+    - add_file:
+        file: first_dispatch.go
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+# OnSend runs on the dispatcher goroutine. These hooks run on the caller's
+# goroutine and capture its span as the parent of the producer span.
+sarama_sync_send_message:
+  target: github.com/IBM/sarama
+  where:
+    func: SendMessage
+    recv: "*syncProducer"
+  do:
+    - inject_hooks:
+        before: BeforeSendMessage
+        after: AfterSendMessage
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+sarama_sync_send_messages:
+  target: github.com/IBM/sarama
+  where:
+    func: SendMessages
+    recv: "*syncProducer"
+  do:
+    - inject_hooks:
+        before: BeforeSendMessages
+        after: AfterSendMessages
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+# The terminal result paths of sync and async producers. A producer span ends
+# on whichever runs first; returnError and returnErrors call each other in
+# directions that differ across sarama releases.
+sarama_return_successes:
+  target: github.com/IBM/sarama
+  where:
+    func: returnSuccesses
+    recv: "*asyncProducer"
+  do:
+    - inject_hooks:
+        before: BeforeReturnSuccesses
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+sarama_return_errors:
+  target: github.com/IBM/sarama
+  where:
+    func: returnErrors
+    recv: "*asyncProducer"
+  do:
+    - inject_hooks:
+        before: BeforeReturnErrors
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
+
+sarama_return_error:
+  target: github.com/IBM/sarama
+  where:
+    func: returnError
+    recv: "*asyncProducer"
+  do:
+    - inject_hooks:
+        before: BeforeReturnError
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/IBM/sarama/otelcsarama"
