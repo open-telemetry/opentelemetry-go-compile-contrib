@@ -5,7 +5,6 @@ package semconv
 
 import (
 	"net"
-	"reflect"
 	"strconv"
 	"strings"
 
@@ -105,27 +104,4 @@ func KafkaRequestTraceAttrs(req KafkaRequest) []attribute.KeyValue {
 	}
 
 	return attrs
-}
-
-// MessagingErrorType returns the error.type attribute for a failed send.
-func MessagingErrorType(err error) attribute.KeyValue {
-	if err == nil {
-		return semconv.ErrorTypeKey.String("")
-	}
-	return semconv.ErrorTypeKey.String(errorTypeName(err))
-}
-
-func errorTypeName(err error) string {
-	t := reflect.TypeOf(err)
-	if t == nil {
-		return ""
-	}
-	if t.PkgPath() == "" {
-		return t.String()
-	}
-	name := t.Name()
-	if name == "" {
-		return t.String()
-	}
-	return name
 }
