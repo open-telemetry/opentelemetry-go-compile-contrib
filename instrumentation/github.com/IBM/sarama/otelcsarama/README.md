@@ -31,8 +31,14 @@ and, for consumer groups, `messaging.consumer.group.name`.
 
 - The span stays open until the broker result, so its duration is the broker
   round trip. A failed send records the error, sets the status to `Error` and
-  sets `error.type`; `SendMessage` errors and partial `SendMessages` failures
-  are visible.
+  sets `error.type` to the Go error type, for example
+  `github.com/IBM/sarama.KError`; `SendMessage` errors and partial
+  `SendMessages` failures are visible.
+- A successful send also carries the partition the record went to
+  (`messaging.destination.partition.id`) and its offset
+  (`messaging.kafka.offset`), so it can be matched to the record a consumer
+  reads. The offset is left out when `Producer.RequiredAcks` is `NoResponse` or
+  `Producer.Idempotent` is set, because sarama does not always report it then.
 - sarama runs the producer interceptors again on every retry and on its internal
   `fin` control messages. `first_dispatch.go`, added to package sarama at
   compile time, reports whether a dispatch is the first

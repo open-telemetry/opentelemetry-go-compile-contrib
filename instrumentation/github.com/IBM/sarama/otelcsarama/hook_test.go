@@ -385,6 +385,58 @@ func TestProducerInterceptor_SpanStaysOpenUntilSuccess(t *testing.T) {
 	}
 }
 
+// A successful send records the partition and offset the broker assigned, when
+// the producer configuration lets the broker report the offset.
+func TestProducerSpan_RecordsPartitionAndOffset(t *testing.T) {
+	noAcks := sarama.NewConfig()
+	noAcks.Producer.RequiredAcks = sarama.NoResponse
+	idempotent := sarama.NewConfig()
+	idempotent.Producer.Idempotent = true
+
+	tests := []struct {
+		name       string
+		conf       *sarama.Config
+		wantOffset bool
+	}{
+		{name: "default", conf: sarama.NewConfig(), wantOffset: true},
+		{name: "no acks", conf: noAcks},
+		{name: "idempotent", conf: idempotent},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sr := setupTest(t)
+			registerFirstDispatchFunc(func(*sarama.ProducerMessage) bool { return true })
+
+			msg := &sarama.ProducerMessage{Topic: "orders", Value: sarama.StringEncoder("hello")}
+			newProducerInterceptor("broker:9092", tt.conf).OnSend(msg)
+			msg.Partition, msg.Offset = 2, 1<<40
+			BeforeReturnSuccesses(hooktest.NewMockHookContext(), nil, []*sarama.ProducerMessage{msg})
+
+			attrs := spanAttrs(sr.Ended()[0])
+			assert.Equal(t, "2", attrs["messaging.destination.partition.id"])
+			offset, ok := attrs["messaging.kafka.offset"]
+			require.Equal(t, tt.wantOffset, ok)
+			if tt.wantOffset {
+				assert.Equal(t, int64(1<<40), offset)
+			}
+		})
+	}
+}
+
+// A failed send has no partition or offset: sarama may not have assigned one.
+func TestProducerSpan_FailedSendHasNoOffset(t *testing.T) {
+	sr := setupTest(t)
+	registerFirstDispatchFunc(func(*sarama.ProducerMessage) bool { return true })
+
+	msg := &sarama.ProducerMessage{Topic: "orders", Value: sarama.StringEncoder("hello")}
+	newProducerInterceptor("broker:9092", sarama.NewConfig()).OnSend(msg)
+	BeforeReturnError(hooktest.NewMockHookContext(), nil, msg, sarama.ErrMessageSizeTooLarge)
+
+	attrs := spanAttrs(sr.Ended()[0])
+	assert.NotContains(t, attrs, "messaging.destination.partition.id")
+	assert.NotContains(t, attrs, "messaging.kafka.offset")
+}
+
 // TestProducerSpan_OmitsAsyncAttribute covers both Return.Successes settings:
 // async producers (Return.Successes=false) get no messaging.kafka.async either,
 // because every span ends on the broker result.
@@ -751,7 +803,7 @@ func TestProducerInterceptor_NoParentIsRoot(t *testing.T) {
 	p.OnSend(first)
 	inFlight, ok := producerSpans.Load(first)
 	require.True(t, ok)
-	glsSpan(inFlight.(trace.Span))
+	glsSpan(inFlight.(openSend).span)
 
 	second := &sarama.ProducerMessage{Topic: "orders", Value: sarama.StringEncoder("2")}
 	p.OnSend(second)

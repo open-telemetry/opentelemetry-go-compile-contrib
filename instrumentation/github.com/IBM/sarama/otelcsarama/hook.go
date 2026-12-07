@@ -15,6 +15,7 @@ package sarama
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"weak"
 
@@ -138,7 +139,7 @@ func configForGroup(conf *sarama.Config, endpoint, groupID string) *sarama.Confi
 	producers := make([]sarama.ProducerInterceptor, 0, len(conf.Producer.Interceptors)+1)
 	producers = append(producers, conf.Producer.Interceptors...)
 	if !hasProducerInterceptor(producers) {
-		producers = append(producers, newProducerInterceptor(endpoint, conf.Version))
+		producers = append(producers, newProducerInterceptor(endpoint, conf))
 	}
 	clone.Producer.Interceptors = producers
 
@@ -159,7 +160,7 @@ func configForGroup(conf *sarama.Config, endpoint, groupID string) *sarama.Confi
 func installInterceptors(conf *sarama.Config, endpoint string) {
 	if !hasProducerInterceptor(conf.Producer.Interceptors) {
 		conf.Producer.Interceptors = append(conf.Producer.Interceptors,
-			newProducerInterceptor(endpoint, conf.Version))
+			newProducerInterceptor(endpoint, conf))
 	}
 	if !hasConsumerInterceptor(conf.Consumer.Interceptors) {
 		conf.Consumer.Interceptors = append(conf.Consumer.Interceptors,
@@ -185,10 +186,13 @@ func hasConsumerInterceptor(ins []sarama.ConsumerInterceptor) bool {
 	return false
 }
 
-func newProducerInterceptor(endpoint string, version sarama.KafkaVersion) *producerInterceptor {
+func newProducerInterceptor(endpoint string, conf *sarama.Config) *producerInterceptor {
 	return &producerInterceptor{
 		endpoint:         endpoint,
-		headersSupported: version.IsAtLeast(sarama.V0_11_0_0),
+		headersSupported: conf.Version.IsAtLeast(sarama.V0_11_0_0),
+		// Without acknowledgments the broker returns no offset, and an
+		// idempotent producer's duplicate batch is acknowledged without one.
+		offsetKnown: conf.Producer.RequiredAcks != sarama.NoResponse && !conf.Producer.Idempotent,
 	}
 }
 
@@ -302,6 +306,15 @@ type producerInterceptor struct {
 	// can carry record headers (Kafka >= 0.11). sarama rejects messages with
 	// non-nil headers on older versions.
 	headersSupported bool
+	// offsetKnown records whether a successful send reports the record's
+	// offset in ProducerMessage.Offset.
+	offsetKnown bool
+}
+
+// openSend is a producer span waiting for its broker result.
+type openSend struct {
+	span        trace.Span
+	offsetKnown bool
 }
 
 // firstDispatchFunc reports whether msg is leaving the dispatcher for the
@@ -322,7 +335,7 @@ func registerFirstDispatchFunc(f func(*sarama.ProducerMessage) bool) {
 // sees its own Metadata unchanged on the Successes/Errors channels.
 //
 //nolint:gochecknoglobals // shared by OnSend and the result hooks
-var producerSpans sync.Map // *sarama.ProducerMessage -> trace.Span
+var producerSpans sync.Map // *sarama.ProducerMessage -> openSend
 
 func (p *producerInterceptor) OnSend(msg *sarama.ProducerMessage) {
 	if msg == nil {
@@ -353,7 +366,7 @@ func (p *producerInterceptor) OnSend(msg *sarama.ProducerMessage) {
 		trace.WithAttributes(semconv.KafkaRequestTraceAttrs(req)...),
 	)
 	spanCtx, span := tracer().Start(parent, spanName(msg.Topic, semconv.KafkaOperationSend), opts...)
-	producerSpans.Store(msg, span)
+	producerSpans.Store(msg, openSend{span: span, offsetKnown: p.offsetKnown})
 
 	if p.headersSupported {
 		propagator().Inject(spanCtx, recordHeaderCarrier{headers: &msg.Headers})
@@ -362,7 +375,9 @@ func (p *producerInterceptor) OnSend(msg *sarama.ProducerMessage) {
 
 // endProducerSpan ends and removes the open span for msg. LoadAndDelete makes
 // it idempotent: returnError and returnErrors call each other in directions
-// that differ across sarama releases.
+// that differ across sarama releases. On success the partition and offset the
+// broker assigned are added, so the send can be matched to the record a
+// consumer reads.
 func endProducerSpan(msg *sarama.ProducerMessage, err error) {
 	if msg == nil {
 		return
@@ -371,14 +386,20 @@ func endProducerSpan(msg *sarama.ProducerMessage, err error) {
 	if !loaded {
 		return
 	}
-	span, ok := v.(trace.Span)
+	send, ok := v.(openSend)
 	if !ok {
 		return
 	}
+	span := send.span
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		span.SetAttributes(otelsemconv.ErrorType(err))
+	} else {
+		span.SetAttributes(otelsemconv.MessagingDestinationPartitionID(strconv.Itoa(int(msg.Partition))))
+		if send.offsetKnown {
+			span.SetAttributes(otelsemconv.MessagingKafkaOffsetKey.Int64(msg.Offset))
+		}
 	}
 	span.End()
 }
