@@ -261,3 +261,60 @@ func TestRedisClientRequestTraceAttrs_UnixSocket(t *testing.T) {
 		})
 	}
 }
+
+func TestRedisClientRequestTraceAttrs_Network(t *testing.T) {
+	tests := []struct {
+		name          string
+		req           RedisRequest
+		wantAddress   string
+		wantPort      int64
+		wantTransport string
+	}{
+		{"relative socket path", RedisRequest{Endpoint: "redis.sock", Network: "unix"}, "redis.sock", 0, "unix"},
+		{
+			"dot relative socket path",
+			RedisRequest{Endpoint: "./redis.sock", Network: "unix"},
+			"./redis.sock",
+			0,
+			"unix",
+		},
+		{"abstract socket", RedisRequest{Endpoint: "@redis", Network: "unix"}, "@redis", 0, "unix"},
+		{
+			"socket path with colon",
+			RedisRequest{Endpoint: "run/redis:1/redis.sock", Network: "unix"},
+			"run/redis:1/redis.sock",
+			0,
+			"unix",
+		},
+		{"absolute path without network", RedisRequest{Endpoint: "/tmp/redis.sock"}, "/tmp/redis.sock", 0, "unix"},
+		{"tcp network", RedisRequest{Endpoint: "localhost:6379", Network: "tcp"}, "localhost", 6379, "tcp"},
+		{"tcp4 network", RedisRequest{Endpoint: "127.0.0.1:6379", Network: "tcp4"}, "127.0.0.1", 6379, "tcp"},
+		{"tcp without network", RedisRequest{Endpoint: "localhost:6379"}, "localhost", 6379, "tcp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.req.FullName = "get"
+			tt.req.Statement = "get key"
+			attrMap := make(map[string]any)
+			for _, attr := range RedisClientRequestTraceAttrs(tt.req) {
+				attrMap[string(attr.Key)] = attr.Value.AsInterface()
+			}
+			assert.Equal(t, tt.wantAddress, attrMap["server.address"])
+			if tt.wantPort == 0 {
+				assert.NotContains(t, attrMap, "server.port")
+			} else {
+				assert.Equal(t, tt.wantPort, attrMap["server.port"])
+			}
+			assert.Equal(t, tt.wantTransport, attrMap["network.transport"])
+		})
+	}
+}
+
+func TestRedisClientRequestTraceAttrs_UnixWithoutAddress(t *testing.T) {
+	attrMap := make(map[string]any)
+	for _, attr := range RedisClientRequestTraceAttrs(RedisRequest{Network: "unix", FullName: "get"}) {
+		attrMap[string(attr.Key)] = attr.Value.AsInterface()
+	}
+	assert.NotContains(t, attrMap, "server.address")
+	assert.Equal(t, "unix", attrMap["network.transport"])
+}

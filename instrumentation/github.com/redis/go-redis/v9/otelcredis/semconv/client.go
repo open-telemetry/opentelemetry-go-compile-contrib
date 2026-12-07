@@ -13,7 +13,11 @@ import (
 )
 
 type RedisRequest struct {
-	Endpoint  string
+	Endpoint string
+	// Network is the client's Options.Network, such as "tcp" or "unix". When
+	// it is empty, an Endpoint that starts with a slash is treated as a Unix
+	// socket path, which is what go-redis infers for such an address.
+	Network   string
 	FullName  string
 	Statement string
 }
@@ -32,11 +36,13 @@ func RedisClientRequestTraceAttrs(req RedisRequest) []attribute.KeyValue {
 		semconv.DBOperationName(req.FullName),
 	)
 	transport := semconv.NetworkTransportTCP
-	if isUnixSocketPath(req.Endpoint) {
+	if isUnixSocket(req) {
 		// A client built with Network "unix" carries the socket path as its
 		// address. It has no port, and splitting it at a colon would cut the
 		// path short.
-		attrs = append(attrs, semconv.ServerAddress(req.Endpoint))
+		if req.Endpoint != "" {
+			attrs = append(attrs, semconv.ServerAddress(req.Endpoint))
+		}
 		transport = semconv.NetworkTransportUnix
 	} else {
 		attrs = append(attrs, tcpServerAttrs(req.Endpoint)...)
@@ -65,9 +71,13 @@ func tcpServerAttrs(endpoint string) []attribute.KeyValue {
 	return attrs
 }
 
-// isUnixSocketPath reports whether endpoint is the address of a Unix domain
-// socket. go-redis keeps the socket path in Options.Addr, and a TCP address
-// never starts with a slash.
-func isUnixSocketPath(endpoint string) bool {
-	return strings.HasPrefix(endpoint, "/")
+// isUnixSocket reports whether req targets a Unix domain socket. An explicit
+// Network wins, so a relative path such as "redis.sock" or an abstract socket
+// such as "@redis" is still recognized. Without one, go-redis picks "unix" for
+// an address that starts with a slash, and a TCP address never does.
+func isUnixSocket(req RedisRequest) bool {
+	if req.Network != "" {
+		return req.Network == "unix"
+	}
+	return strings.HasPrefix(req.Endpoint, "/")
 }
