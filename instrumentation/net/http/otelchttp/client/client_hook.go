@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +27,6 @@ import (
 )
 
 const (
-	otelExporterPrefix  = "OTel OTLP Exporter Go"
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp"
 	instrumentationKey  = "NETHTTP"
 	requestParamIndex   = 1
@@ -131,11 +129,14 @@ func BeforeRoundTrip(ictx hook.HookContext, transport *http.Transport, req *http
 	}
 
 	// Filter out OTel exporter requests to prevent infinite loops
-	ua := req.Header.Get("User-Agent")
-	if strings.HasPrefix(ua, otelExporterPrefix) || strings.HasPrefix(ua, "OTel Go OTLP") ||
-		strings.HasPrefix(ua, "OTel-Go-OTLP") {
+	if httpsemconv.IsOTELExporterRequest(req) {
 		if debugEnabled() {
-			logger.Debug("Skipping OTel exporter request", "user_agent", ua)
+			runtime.Logger().DebugContext(
+				req.Context(),
+				"Skipping OTel exporter request",
+				"user_agent",
+				req.Header.Get("User-Agent"),
+			)
 		}
 		return
 	}

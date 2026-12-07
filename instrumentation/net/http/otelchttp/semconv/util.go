@@ -280,3 +280,17 @@ func redactQuery(rawQuery string) string {
 	}
 	return strings.Join(parts, "&")
 }
+
+// IsOTELExporterUserAgent reports whether userAgent identifies an
+// OpenTelemetry OTLP/HTTP exporter.
+func IsOTELExporterUserAgent(userAgent string) bool {
+	return strings.HasPrefix(userAgent, "OTel OTLP Exporter Go") ||
+		strings.HasPrefix(userAgent, "OTel Go OTLP") ||
+		strings.HasPrefix(userAgent, "OTel-Go-OTLP")
+}
+
+// IsOTELExporterRequest reports whether req originates from an OpenTelemetry
+// OTLP/HTTP exporter.
+func IsOTELExporterRequest(req *http.Request) bool {
+	return req != nil && IsOTELExporterUserAgent(req.Header.Get("User-Agent"))
+}

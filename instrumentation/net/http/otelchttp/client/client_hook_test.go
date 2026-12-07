@@ -177,6 +177,18 @@ func TestBeforeRoundTrip(t *testing.T) {
 			expectSpan: false,
 		},
 		{
+			name: "OTel Go OTLP metrics exporter request filtered",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+			},
+			setupRequest: func() *http.Request {
+				req, _ := http.NewRequest(http.MethodPost, "http://localhost:4318/v1/metrics", nil)
+				req.Header.Set("User-Agent", "OTel Go OTLP over HTTP/protobuf metrics exporter/1.47.0")
+				return req
+			},
+			expectSpan: false,
+		},
+		{
 			name: "request under an otelhttp client span is skipped",
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
