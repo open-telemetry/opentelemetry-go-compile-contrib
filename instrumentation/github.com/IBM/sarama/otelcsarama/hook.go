@@ -45,9 +45,16 @@ const (
 
 func enabled() bool { return runtime.Instrumented(instrumentationKey) }
 
+// moduleVersion is read once: runtime.ModuleVersion parses the binary's build
+// info on every call, and OnSend runs for every message on sarama's single
+// dispatcher goroutine, where that cost caps producer throughput.
+//
+//nolint:gochecknoglobals // computed once, see comment above
+var moduleVersion = sync.OnceValue(runtime.ModuleVersion)
+
 func tracer() trace.Tracer {
 	return otel.GetTracerProvider().Tracer(instrumentationName,
-		trace.WithInstrumentationVersion(runtime.ModuleVersion()))
+		trace.WithInstrumentationVersion(moduleVersion()))
 }
 
 func propagator() propagation.TextMapPropagator { return otel.GetTextMapPropagator() }
