@@ -74,7 +74,7 @@ func TestDBClient(t *testing.T) {
 
 		f.Run("dbclient", "-op=query")
 
-		span := f.RequireSingleSpan()
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
 		require.Equal(t, "SELECT testdb", span.Name())
 		testutil.RequireDBClientSemconv(t, span,
 			"SELECT",
@@ -82,6 +82,39 @@ func TestDBClient(t *testing.T) {
 			"unknown", 0,
 			"testdb",
 		)
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+		require.Len(t, testutil.AllSpans(f.Traces()), 2, "the query span and its rows span")
+	})
+
+	t.Run("QueryRow", func(t *testing.T) {
+		// QueryRowContext runs QueryContext, and Row.Scan reads the row.
+		f := testutil.NewTestFixture(t)
+
+		f.Run("dbclient", "-op=query-row")
+
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		require.Equal(t, "SELECT testdb", span.Name())
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+	})
+
+	t.Run("QueryNotRead", func(t *testing.T) {
+		// Rows closed without a call to Next get no rows span.
+		f := testutil.NewTestFixture(t)
+
+		f.Run("dbclient", "-op=commented-query")
+
+		span := f.RequireSingleSpan()
+		require.Equal(t, "SELECT testdb", span.Name())
+	})
+
+	t.Run("QueryRowsDisabled", func(t *testing.T) {
+		// Disabling the database/sql instrumentation also stops rows spans.
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "database")
+
+		f.Run("dbclient", "-op=query")
+
+		require.Empty(t, testutil.AllSpans(f.Traces()))
 	})
 
 	t.Run("QueryWithBatchSpanProcessor", func(t *testing.T) {
@@ -92,8 +125,9 @@ func TestDBClient(t *testing.T) {
 
 		f.Run("dbclient", "-op=query")
 
-		span := f.RequireSingleSpan()
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
 		require.Equal(t, "SELECT testdb", span.Name())
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
 	})
 
 	t.Run("QueryWithBatchSpanProcessorAndOSExit", func(t *testing.T) {
@@ -104,8 +138,9 @@ func TestDBClient(t *testing.T) {
 
 		f.Run("dbclient", "-op=query", "-exit")
 
-		span := f.RequireSingleSpan()
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
 		require.Equal(t, "SELECT testdb", span.Name())
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
 	})
 
 	t.Run("QueryWithLeadingComment", func(t *testing.T) {
@@ -485,4 +520,19 @@ func TestDBClient(t *testing.T) {
 			})
 		}
 	})
+}
+
+// requireRowsSpan finds the rows span of query and checks that it is an
+// internal child of query that starts when query ends, named name, with
+// db.response.returned_rows set to rows.
+func requireRowsSpan(t *testing.T, td ptrace.Traces, query ptrace.Span, name string, rows int64) ptrace.Span {
+	t.Helper()
+	s := testutil.RequireSpan(t, td, testutil.HasName(name))
+	require.Equal(t, ptrace.SpanKindInternal, s.Kind())
+	require.Equal(t, query.TraceID(), s.TraceID())
+	require.Equal(t, query.SpanID(), s.ParentSpanID(), "the rows span is a child of the query span")
+	require.GreaterOrEqual(t, s.StartTimestamp(), query.EndTimestamp(), "the read starts when the query returns")
+	require.GreaterOrEqual(t, s.EndTimestamp(), s.StartTimestamp())
+	testutil.RequireAttribute(t, s, string(semconv.DBResponseReturnedRowsKey), rows)
+	return s
 }

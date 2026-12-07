@@ -12,7 +12,7 @@ schemas/otelc-contrib/
 │   ├── http.yaml            # net/http client & server metrics
 │   ├── aws.yaml             # aws-sdk-go-v2 client spans (trace-only)
 │   ├── grpc.yaml            # google.golang.org/grpc client & server metrics + spans
-│   ├── database-sql.yaml    # database/sql client spans
+│   ├── database-sql.yaml    # database/sql client and rows spans
 │   ├── redis.yaml           # redis/go-redis (v9) client spans
 │   ├── kafka.yaml           # segmentio/kafka-go producer & consumer spans
 │   ├── rabbitmq.yaml        # rabbitmq/amqp091-go producer & consumer spans
@@ -55,7 +55,7 @@ signals an undeclared instrumentation.
 | `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server metrics                                           |
 | `google.golang.org/grpc/{client,server}`                           | `grpc.yaml`          | RPC client + server metrics and spans                                  |
 | `github.com/aws/aws-sdk-go-v2`                                     | `aws.yaml`           | AWS SDK client spans (trace-only)                                      |
-| `database/sql`                                                     | `database-sql.yaml`  | DB client spans                                                        |
+| `database/sql`                                                     | `database-sql.yaml`  | DB client spans, rows spans                                            |
 | `github.com/redis/go-redis/v9`                                     | `redis.yaml`         | DB client spans                                                        |
 | `github.com/segmentio/kafka-go/{producer,consumer}`                | `kafka.yaml`         | Messaging producer + consumer spans                                    |
 | `github.com/rabbitmq/amqp091-go`                                   | `rabbitmq.yaml`      | Messaging producer + consumer spans                                    |

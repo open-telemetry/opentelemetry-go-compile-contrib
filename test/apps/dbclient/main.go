@@ -23,7 +23,7 @@ var (
 	op         = flag.String(
 		"op",
 		"all",
-		"The operation to perform: ping, exec, query, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
+		"The operation to perform: ping, exec, query, query-row, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
 	)
 	exit = flag.Bool("exit", false, "End with os.Exit(0) instead of returning from main")
 )
@@ -58,6 +58,8 @@ func main() {
 		doExec(ctx, db)
 	case "query":
 		doQuery(ctx, db)
+	case "query-row":
+		doQueryRow(ctx, db)
 	case "commented-query":
 		doCommentedQuery(ctx, db)
 	case "tx":
@@ -128,6 +130,16 @@ func doQuery(ctx context.Context, db *sql.DB) {
 		slog.Info("query result", "id", id, "name", name)
 	}
 	slog.Info("query succeeded")
+}
+
+func doQueryRow(ctx context.Context, db *sql.DB) {
+	var id int
+	var name string
+	if err := db.QueryRowContext(ctx, "SELECT id, name FROM users WHERE name = ?", "alice").
+		Scan(&id, &name); err != nil {
+		log.Fatalf("failed to query row: %v", err)
+	}
+	slog.Info("query row succeeded", "id", id, "name", name)
 }
 
 // commentedQuery starts with a comment line, the way sqlc writes every query it
