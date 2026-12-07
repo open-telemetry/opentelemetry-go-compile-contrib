@@ -143,6 +143,49 @@ func TestChiServer(t *testing.T) {
 				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(405))
 			},
 		},
+		{
+			name:       "mounted subrouter with WithContext middleware enriches matched route",
+			method:     http.MethodGet,
+			path:       "/v2/items/7",
+			wantStatus: http.StatusOK,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /v2/items/{id}", span.Name())
+				testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), "/v2/items/{id}")
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(200))
+				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/v2/items/7")
+			},
+		},
+		{
+			name:       "mounted subrouter with WithContext middleware keeps plain method on 404",
+			method:     http.MethodGet,
+			path:       "/v2/missing",
+			wantStatus: http.StatusNotFound,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET", span.Name())
+
+				_, hasRoute := testutil.Attrs(span)[string(semconv.HTTPRouteKey)]
+				assert.False(t, hasRoute,
+					"http.route must not be set on 404 inside subrouter with WithContext middleware")
+
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(404))
+				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/v2/missing")
+			},
+		},
+		{
+			name:       "mounted subrouter with WithContext middleware keeps plain method on 405",
+			method:     http.MethodDelete,
+			path:       "/v2/items/7",
+			wantStatus: http.StatusMethodNotAllowed,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "DELETE", span.Name())
+
+				_, hasRoute := testutil.Attrs(span)[string(semconv.HTTPRouteKey)]
+				assert.False(t, hasRoute,
+					"http.route must not be set on 405 inside subrouter with WithContext middleware")
+
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(405))
+			},
+		},
 	}
 
 	for _, tc := range testCases {

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"log/slog"
@@ -18,6 +19,8 @@ import (
 )
 
 const readHeaderTimeout = 5 * time.Second
+
+type subrouterCtxKey struct{}
 
 func main() {
 	port := flag.String("port", "8080", "port to listen on")
@@ -40,6 +43,19 @@ func main() {
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/users/{id}", func(w http.ResponseWriter, req *http.Request) {
+			_ = chi.URLParam(req, "id")
+			w.WriteHeader(http.StatusOK)
+		})
+	})
+
+	r.Route("/v2", func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				req = req.WithContext(context.WithValue(req.Context(), subrouterCtxKey{}, "v2"))
+				next.ServeHTTP(w, req)
+			})
+		})
+		r.Get("/items/{id}", func(w http.ResponseWriter, req *http.Request) {
 			_ = chi.URLParam(req, "id")
 			w.WriteHeader(http.StatusOK)
 		})

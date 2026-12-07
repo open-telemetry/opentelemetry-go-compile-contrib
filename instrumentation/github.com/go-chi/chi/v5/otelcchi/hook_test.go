@@ -142,6 +142,102 @@ func TestRouteHTTP_SubrouterUnmatchedRestoresPatternAndSkipsSpan(t *testing.T) {
 	assert.False(t, hasRoute, "http.route must not be set on unmatched subrouter")
 }
 
+func TestRouteHTTP_SubrouterWithContextUnmatchedRestoresRootPattern(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), http.MethodGet)
+
+	type ctxKey struct{}
+	rootMux := chi.NewRouter()
+	subMux := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rootReq, rctx := newChiRequestWithContext(http.MethodGet, "/api/v2/missing", span)
+
+	rootCtx := hooktest.NewMockHookContext(rootMux, rec, rootReq)
+	BeforeRouteHTTP(rootCtx, rootMux, rec, rootReq)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/api/v2/*")
+	rootReq.Pattern = "/api/v2/*"
+
+	// Simulate middleware inside subrouter calling r.WithContext(...) before subrouter routeHTTP.
+	subReq := rootReq.WithContext(context.WithValue(rootReq.Context(), ctxKey{}, "sub"))
+	subCtx := hooktest.NewMockHookContext(subMux, rec, subReq)
+	BeforeRouteHTTP(subCtx, subMux, rec, subReq)
+
+	AfterRouteHTTP(subCtx)
+	AfterRouteHTTP(rootCtx)
+
+	_, stillStored := activeRoutes.Load(rctx)
+	assert.False(t, stillStored)
+	assert.Empty(t, subReq.Pattern, "copied subrouter request must clear mount pattern")
+	assert.Empty(t, rootReq.Pattern, "root request must clear mount pattern even after WithContext")
+
+	span.End()
+	require.Len(t, sr.Ended(), 1)
+	ended := sr.Ended()[0]
+	assert.Equal(t, "GET", ended.Name())
+	_, hasRoute := spanAttrsMap(ended)["http.route"]
+	assert.False(t, hasRoute)
+}
+
+func TestRouteHTTP_SubrouterWithContextMatchedSyncsRootPattern(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), http.MethodPost)
+
+	type ctxKey struct{}
+	rootMux := chi.NewRouter()
+	subMux := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rootReq, rctx := newChiRequestWithContext(http.MethodPost, "/api/v2/items/99", span)
+
+	rootCtx := hooktest.NewMockHookContext(rootMux, rec, rootReq)
+	BeforeRouteHTTP(rootCtx, rootMux, rec, rootReq)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/api/v2/*")
+	rootReq.Pattern = "/api/v2/*"
+
+	subReq := rootReq.WithContext(context.WithValue(rootReq.Context(), ctxKey{}, "sub"))
+	subCtx := hooktest.NewMockHookContext(subMux, rec, subReq)
+	BeforeRouteHTTP(subCtx, subMux, rec, subReq)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/items/{id}")
+	subReq.Pattern = "/api/v2/items/{id}"
+
+	AfterRouteHTTP(subCtx)
+	AfterRouteHTTP(rootCtx)
+
+	_, stillStored := activeRoutes.Load(rctx)
+	assert.False(t, stillStored)
+	assert.Equal(t, "/api/v2/items/{id}", rootReq.Pattern,
+		"root request Pattern must reflect matched subrouter route after WithContext")
+
+	span.End()
+	require.Len(t, sr.Ended(), 1)
+	ended := sr.Ended()[0]
+	assert.Equal(t, "POST /api/v2/items/{id}", ended.Name())
+	assert.Equal(t, "/api/v2/items/{id}", spanAttrsMap(ended)["http.route"])
+}
+
+func TestRouteHTTP_EmptyRoutePatternRestoresPattern(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), http.MethodGet)
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	req, rctx := newChiRequestWithContext(http.MethodGet, "/empty", span)
+	req.Pattern = "/outer"
+
+	ictx := hooktest.NewMockHookContext(mx, rec, req)
+	BeforeRouteHTTP(ictx, mx, rec, req)
+	req.Pattern = "/temporary"
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "")
+	AfterRouteHTTP(ictx)
+
+	assert.Equal(t, "/outer", req.Pattern)
+
+	span.End()
+	require.Len(t, sr.Ended(), 1)
+	assert.Equal(t, "GET", sr.Ended()[0].Name())
+	_, hasRoute := spanAttrsMap(sr.Ended()[0])["http.route"]
+	assert.False(t, hasRoute)
+}
+
 func TestRouteHTTP_RootUnmatchedIsNoop(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 	_, span := tr.Start(context.Background(), http.MethodGet)
