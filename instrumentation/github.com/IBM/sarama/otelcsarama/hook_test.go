@@ -790,3 +790,24 @@ func TestConsumerInterceptor_RedeliveryIsNotDeduped(t *testing.T) {
 
 	assert.Len(t, sr.Ended(), 3)
 }
+
+// OnSend runs for every message on sarama's single dispatcher goroutine, so
+// its cost caps producer throughput. Parsing the build info per message made
+// it about 165 allocations; it is about 18 with the noop tracer provider.
+func TestProducerInterceptor_OnSendAllocations(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "sarama")
+	registerFirstDispatchFunc(func(*sarama.ProducerMessage) bool { return true })
+	t.Cleanup(func() { firstDispatchFunc = nil })
+
+	p := &producerInterceptor{endpoint: "broker:9092", headersSupported: true}
+	allocs := testing.AllocsPerRun(200, func() {
+		msg := &sarama.ProducerMessage{
+			Topic: "orders",
+			Key:   sarama.StringEncoder("k"),
+			Value: sarama.StringEncoder("v"),
+		}
+		p.OnSend(msg)
+		endProducerSpan(msg, nil)
+	})
+	assert.LessOrEqual(t, allocs, 40.0)
+}
