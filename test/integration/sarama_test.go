@@ -57,6 +57,8 @@ func TestSaramaClient(t *testing.T) {
 		require.Equal(t, server.SpanID(), send.ParentSpanID())
 		require.NotEqual(t, ptrace.StatusCodeError, send.Status().Code())
 		testutil.RequireSaramaProducerSemconv(t, send, "orders", broker.Addr())
+		testutil.RequireAttribute(t, send, "messaging.destination.partition.id", "0")
+		testutil.RequireAttribute(t, send, "messaging.kafka.offset", int64(0))
 
 		headers := make([]*sarama.RecordHeader, 0, len(produced.Headers))
 		traceparent := ""

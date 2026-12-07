@@ -34,6 +34,8 @@ groups:
       - ref: server.port
       - ref: messaging.kafka.message.key
       - ref: messaging.message.body.size
+      - ref: messaging.destination.partition.id
+      - ref: messaging.kafka.offset
       - ref: error.type
 
   - id: span.otelc.messaging.sarama.consumer
