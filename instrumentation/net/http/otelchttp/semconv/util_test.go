@@ -4,6 +4,8 @@
 package semconv
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -323,4 +325,36 @@ func TestRedactQuery(t *testing.T) {
 			assert.Equal(t, tt.want, redactQuery(tt.rawQuery))
 		})
 	}
+}
+
+func TestIsOTELExporterUserAgent(t *testing.T) {
+	tests := []struct {
+		name      string
+		userAgent string
+		want      bool
+	}{
+		{"trace exporter", "OTel OTLP Exporter Go/1.47.0", true},
+		{"metrics exporter", "OTel Go OTLP over HTTP/protobuf metrics exporter/1.47.0", true},
+		{"logs exporter", "OTel Go OTLP over HTTP/protobuf logs exporter/0.20.0", true},
+		{"hyphenated prefix", "OTel-Go-OTLP/1.0", true},
+		{"standard Go HTTP client", "Go-http-client/1.1", false},
+		{"empty", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsOTELExporterUserAgent(tt.userAgent))
+		})
+	}
+}
+
+func TestIsOTELExporterRequest(t *testing.T) {
+	exporterReq := httptest.NewRequest(http.MethodPost, "http://localhost:4318/v1/traces", nil)
+	exporterReq.Header.Set("User-Agent", "OTel OTLP Exporter Go/1.47.0")
+	normalReq := httptest.NewRequest(http.MethodGet, "http://localhost:8080/hello", nil)
+	normalReq.Header.Set("User-Agent", "Go-http-client/1.1")
+
+	assert.False(t, IsOTELExporterRequest(nil))
+	assert.False(t, IsOTELExporterRequest(normalReq))
+	assert.True(t, IsOTELExporterRequest(exporterReq))
 }
