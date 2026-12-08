@@ -4,7 +4,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -713,4 +715,55 @@ func TestServeHTTPMetricsIgnoreRequestHost(t *testing.T) {
 	assert.False(t, hasAddress)
 	assert.False(t, hasPort)
 	assert.Equal(t, uint64(3), duration.DataPoints[0].Count)
+}
+
+func TestServeHTTPSkipsOTELExporterRequests(t *testing.T) {
+	exporterUserAgents := []string{
+		"OTel OTLP Exporter Go/1.47.0",
+		"OTel Go OTLP over HTTP/protobuf metrics exporter/1.47.0",
+		"OTel Go OTLP over HTTP/protobuf logs exporter/0.20.0",
+		"OTel-Go-OTLP/1.0",
+	}
+
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	oldLogger := logger
+	t.Cleanup(func() { logger = oldLogger })
+	var logBuf bytes.Buffer
+	logger = slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	sr, _ := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	for _, userAgent := range exporterUserAgents {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:4318/v1/traces", nil)
+		req.Header.Set("User-Agent", userAgent)
+		mockCtx := hooktest.NewMockHookContext()
+
+		BeforeServeHTTP(mockCtx, nil, httptest.NewRecorder(), req)
+		assert.Nil(t, mockCtx.GetData(), "exporter request %q must not store hookData", userAgent)
+		assert.Contains(t, logBuf.String(), userAgent)
+		AfterServeHTTP(mockCtx)
+	}
+	assert.Contains(t, logBuf.String(), `"msg":"Skipping OTel exporter request"`)
+
+	// Nil request must also return without panicking or emitting spans.
+	nilCtx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(nilCtx, nil, httptest.NewRecorder(), nil)
+	AfterServeHTTP(nilCtx)
+
+	assert.Empty(t, sr.Ended(), "OTel exporter requests must not record server spans")
+
+	var got metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &got))
+	assert.Empty(t, got.ScopeMetrics, "OTel exporter requests must not record HTTP server metrics")
+
+	// Normal client traffic on the same server still produces a span.
+	normalReq := httptest.NewRequest(http.MethodGet, "http://localhost:4318/health", nil)
+	normalReq.Header.Set("User-Agent", "Go-http-client/1.1")
+	normalCtx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(normalCtx, nil, httptest.NewRecorder(), normalReq)
+	AfterServeHTTP(normalCtx)
+	require.Len(t, sr.Ended(), 1)
+	assert.Equal(t, len(exporterUserAgents), strings.Count(logBuf.String(), `"msg":"Skipping OTel exporter request"`))
 }

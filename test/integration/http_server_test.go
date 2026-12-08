@@ -77,4 +77,39 @@ func TestHTTPServer(t *testing.T) {
 			require.Equal(t, tc.method+" "+tc.path, span.Name())
 		})
 	}
+
+	t.Run("OTel exporter request skipped", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		port := testutil.FreePort(t)
+
+		f.Start("httpserver", fmt.Sprintf("-port=%d", port))
+		testutil.WaitForTCP(t, fmt.Sprintf("127.0.0.1:%d", port))
+
+		exporterReq, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			fmt.Sprintf("http://127.0.0.1:%d/hello?name=exporter", port),
+			nil,
+		)
+		require.NoError(t, err)
+		exporterReq.Header.Set("User-Agent", "OTel OTLP Exporter Go/1.47.0")
+
+		exporterResp, err := http.DefaultClient.Do(exporterReq)
+		require.NoError(t, err)
+		require.NoError(t, exporterResp.Body.Close())
+		require.Equal(t, http.StatusOK, exporterResp.StatusCode)
+
+		normalURL := fmt.Sprintf("http://127.0.0.1:%d/hello?name=client", port)
+		normalReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, normalURL, nil)
+		require.NoError(t, err)
+
+		normalResp, err := http.DefaultClient.Do(normalReq)
+		require.NoError(t, err)
+		require.NoError(t, normalResp.Body.Close())
+		require.Equal(t, http.StatusOK, normalResp.StatusCode)
+
+		f.WaitForSpans(1)
+		span := f.RequireSingleSpan()
+		testutil.RequireAttribute(t, span, string(semconv.URLQueryKey), "name=client")
+	})
 }
