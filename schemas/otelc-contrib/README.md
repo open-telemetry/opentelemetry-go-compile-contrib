@@ -25,6 +25,7 @@ schemas/otelc-contrib/
 │   ├── opensearch.yaml      # opensearch-project/opensearch-go (v5) client spans
 │   ├── cassandra.yaml       # apache/cassandra-gocql-driver (v2) client spans
 │   ├── clickhouse.yaml      # ClickHouse/clickhouse-go (v2) native API client spans
+│   ├── pgx.yaml             # jackc/pgx (v5) client spans
 │   ├── gin.yaml             # gin-gonic/gin server-span enrichment
 │   ├── chi.yaml             # go-chi/chi/v5 server-span enrichment
 │   ├── fiber.yaml           # gofiber/fiber (v2) server spans
@@ -68,6 +69,7 @@ signals an undeclared instrumentation.
 | `github.com/opensearch-project/opensearch-go/v5`                   | `opensearch.yaml`    | DB client spans                                                        |
 | `github.com/apache/cassandra-gocql-driver/v2`                      | `cassandra.yaml`     | Cassandra CQL client spans                                             |
 | `github.com/ClickHouse/clickhouse-go/v2`                           | `clickhouse.yaml`    | DB client spans (native API)                                           |
+| `github.com/jackc/pgx/v5`                                          | `pgx.yaml`           | DB client spans                                                        |
 | `github.com/gin-gonic/gin`                                         | `gin.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/go-chi/chi/v5`                                         | `chi.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/gofiber/fiber/v2`                                      | `fiber.yaml`         | HTTP server spans                                                      |
