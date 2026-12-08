@@ -19,7 +19,19 @@ func TestHTTPClientInstrumentationSuppression(t *testing.T) {
 	// Once suppressed, the returned context reports the flag.
 	suppressed := SuppressHTTPClientInstrumentation(ctx)
 	assert.True(t, IsHTTPClientInstrumentationSuppressed(suppressed))
+	assert.False(t, IsSQLDriverInstrumentationSuppressed(suppressed))
 
 	// Suppression does not leak back into the original context.
 	assert.False(t, IsHTTPClientInstrumentationSuppressed(ctx))
+}
+
+func TestSQLDriverInstrumentationSuppression(t *testing.T) {
+	ctx := context.Background()
+
+	assert.False(t, IsSQLDriverInstrumentationSuppressed(ctx))
+
+	suppressed := SuppressSQLDriverInstrumentation(ctx)
+	assert.True(t, IsSQLDriverInstrumentationSuppressed(suppressed))
+	assert.False(t, IsHTTPClientInstrumentationSuppressed(suppressed))
+	assert.False(t, IsSQLDriverInstrumentationSuppressed(ctx))
 }
