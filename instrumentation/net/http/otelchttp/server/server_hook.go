@@ -97,8 +97,7 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 	// Skip OTel exporter requests so an instrumented OTLP/HTTP receiver does
 	// not trace its own exports in a loop.
 	if httpsemconv.IsOTELExporterRequest(r) {
-		l := runtime.Logger()
-		if l.Enabled(r.Context(), slog.LevelDebug) {
+		if l := logger; l.Enabled(r.Context(), slog.LevelDebug) {
 			l.DebugContext(
 				r.Context(),
 				"Skipping OTel exporter request",

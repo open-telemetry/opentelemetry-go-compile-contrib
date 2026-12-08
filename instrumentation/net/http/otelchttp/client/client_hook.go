@@ -130,8 +130,8 @@ func BeforeRoundTrip(ictx hook.HookContext, transport *http.Transport, req *http
 
 	// Filter out OTel exporter requests to prevent infinite loops
 	if httpsemconv.IsOTELExporterRequest(req) {
-		if debugEnabled() {
-			runtime.Logger().DebugContext(
+		if l := logger; l.Enabled(req.Context(), slog.LevelDebug) {
+			l.DebugContext(
 				req.Context(),
 				"Skipping OTel exporter request",
 				"user_agent",

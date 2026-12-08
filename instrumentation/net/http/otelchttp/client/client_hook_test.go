@@ -791,3 +791,32 @@ func TestBeforeRoundTrip_EndedOtelhttpClientSpanStillTraces(t *testing.T) {
 	require.NotNil(t, child)
 	assert.Equal(t, parent.SpanContext().SpanID(), child.Parent().SpanID())
 }
+
+func TestBeforeRoundTrip_OTELExporterDebugLog(t *testing.T) {
+	oldLogger := logger
+	t.Cleanup(func() { logger = oldLogger })
+	var logBuf bytes.Buffer
+	logger = slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+
+	const ua = "OTel Go OTLP over HTTP/protobuf metrics exporter/1.47.0"
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		"http://localhost:4318/v1/metrics",
+		nil,
+	)
+	require.NoError(t, err)
+	req.Header.Set("User-Agent", ua)
+
+	mockCtx := hooktest.NewMockHookContext()
+	BeforeRoundTrip(mockCtx, &http.Transport{}, req)
+
+	assert.Nil(t, mockCtx.GetData())
+	assert.Empty(t, sr.Ended())
+	assert.Contains(t, logBuf.String(), `"msg":"Skipping OTel exporter request"`)
+	assert.Contains(t, logBuf.String(), ua)
+}

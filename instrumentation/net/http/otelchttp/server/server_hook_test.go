@@ -4,7 +4,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -725,6 +727,11 @@ func TestServeHTTPSkipsOTELExporterRequests(t *testing.T) {
 
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 	initOnce = sync.Once{}
+	oldLogger := logger
+	t.Cleanup(func() { logger = oldLogger })
+	var logBuf bytes.Buffer
+	logger = slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
 	sr, _ := setupTestTracer(t)
 	reader := setupTestMeter(t)
 
@@ -735,8 +742,10 @@ func TestServeHTTPSkipsOTELExporterRequests(t *testing.T) {
 
 		BeforeServeHTTP(mockCtx, nil, httptest.NewRecorder(), req)
 		assert.Nil(t, mockCtx.GetData(), "exporter request %q must not store hookData", userAgent)
+		assert.Contains(t, logBuf.String(), userAgent)
 		AfterServeHTTP(mockCtx)
 	}
+	assert.Contains(t, logBuf.String(), `"msg":"Skipping OTel exporter request"`)
 
 	// Nil request must also return without panicking or emitting spans.
 	nilCtx := hooktest.NewMockHookContext()
@@ -756,4 +765,5 @@ func TestServeHTTPSkipsOTELExporterRequests(t *testing.T) {
 	BeforeServeHTTP(normalCtx, nil, httptest.NewRecorder(), normalReq)
 	AfterServeHTTP(normalCtx)
 	require.Len(t, sr.Ended(), 1)
+	assert.Equal(t, len(exporterUserAgents), strings.Count(logBuf.String(), `"msg":"Skipping OTel exporter request"`))
 }
