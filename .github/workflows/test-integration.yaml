@@ -166,8 +166,14 @@ jobs:
           if [[ "$list_pattern" == "." ]]; then
             list_pattern='^Test'
           fi
-          names=$(go -C test test -tags integration -list "$list_pattern" ./integration/... | grep -E '^Test' || true)
-          names=$(printf '%s\n' "$names" | sed '/^$/d' | LC_ALL=C sort)
+          list_output=$(go -C test test -tags integration -list "$list_pattern" ./integration/...)
+          names=$(printf '%s\n' "$list_output" | grep -E '^Test' || true)
+          names=$(printf '%s\n' "$names" | tr -d '\r' | sed '/^$/d' | LC_ALL=C sort)
+
+          if [[ "$list_pattern" == '^Test' && -z "$names" ]]; then
+            echo "❌ Expected integration tests for pattern $list_pattern, found none" >&2
+            exit 1
+          fi
 
           # This shard's tests: every SHARD_TOTAL-th name, starting at SHARD_INDEX.
           shard=$(printf '%s\n' "$names" | awk -v idx="$SHARD_INDEX" -v tot="$SHARD_TOTAL" 'NF > 0 && (NR-1) % tot == idx')
