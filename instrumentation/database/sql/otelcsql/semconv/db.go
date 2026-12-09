@@ -23,20 +23,42 @@ type DatabaseSqlRequest struct {
 	DbName     string
 }
 
-// OperationName returns the uppercased first token of a SQL statement for use
-// as db.operation.name. Leading comments are skipped. Empty, whitespace-only
-// or comment-only input returns "".
+// OperationName returns the uppercased first keyword of a SQL statement for use
+// as db.operation.name. Leading comments and opening parentheses are skipped,
+// so "(SELECT 1) UNION (SELECT 2)" is a SELECT. The keyword ends at the first
+// character that is not a letter, digit or underscore, which keeps the
+// terminating semicolon of "COMMIT;" and an adjacent comment or operator out of
+// the name. A statement that does not start with a keyword, such as an ODBC
+// "{call proc()}", yields its first whitespace separated token. Empty,
+// whitespace-only or comment-only input returns "".
 func OperationName(query string) string {
 	trimmed := skipLeadingComments(query)
+	for {
+		unwrapped := skipLeadingComments(strings.TrimLeft(trimmed, "("))
+		if unwrapped == trimmed {
+			break
+		}
+		trimmed = unwrapped
+	}
 	if trimmed == "" {
 		return ""
 	}
-	// Only the first token is wanted, so cut at the first space rather than
-	// splitting the whole statement into a slice of every token in it.
-	if i := strings.IndexFunc(trimmed, unicode.IsSpace); i != -1 {
-		trimmed = trimmed[:i]
+	end := strings.IndexFunc(trimmed, func(r rune) bool {
+		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	switch end {
+	case -1:
+		// The whole statement is one keyword.
+		end = len(trimmed)
+	case 0:
+		// Not a keyword. Only the first token is wanted, so cut at the first
+		// space rather than splitting the whole statement into a slice.
+		end = strings.IndexFunc(trimmed, unicode.IsSpace)
+		if end == -1 {
+			end = len(trimmed)
+		}
 	}
-	return strings.ToUpper(trimmed)
+	return strings.ToUpper(trimmed[:end])
 }
 
 // skipLeadingComments trims leading whitespace and any "--" line comments and
