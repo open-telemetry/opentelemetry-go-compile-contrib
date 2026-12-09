@@ -108,7 +108,7 @@ func TestRouteHTTP_SubrouterMatched(t *testing.T) {
 	assert.Equal(t, "/api/v1/items/{id}", spanAttrsMap(ended)["http.route"])
 }
 
-func TestRouteHTTP_SubrouterUnmatchedRestoresPatternAndSkipsSpan(t *testing.T) {
+func TestRouteHTTP_SubrouterUnmatchedPreservesPatternAndSkipsSpan(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 	_, span := tr.Start(context.Background(), http.MethodGet)
 
@@ -132,7 +132,7 @@ func TestRouteHTTP_SubrouterUnmatchedRestoresPatternAndSkipsSpan(t *testing.T) {
 
 	_, stillStored := activeRoutes.Load(rctx)
 	assert.False(t, stillStored)
-	assert.Empty(t, req.Pattern, "unmatched subrouter must clear mount pattern")
+	assert.Equal(t, "/api/v1/*", req.Pattern, "hook must not mutate req.Pattern on unmatched subrouter")
 
 	span.End()
 	require.Len(t, sr.Ended(), 1)
@@ -142,7 +142,7 @@ func TestRouteHTTP_SubrouterUnmatchedRestoresPatternAndSkipsSpan(t *testing.T) {
 	assert.False(t, hasRoute, "http.route must not be set on unmatched subrouter")
 }
 
-func TestRouteHTTP_SubrouterWithContextUnmatchedRestoresRootPattern(t *testing.T) {
+func TestRouteHTTP_SubrouterWithContextUnmatchedPreservesPattern(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 	_, span := tr.Start(context.Background(), http.MethodGet)
 
@@ -167,8 +167,8 @@ func TestRouteHTTP_SubrouterWithContextUnmatchedRestoresRootPattern(t *testing.T
 
 	_, stillStored := activeRoutes.Load(rctx)
 	assert.False(t, stillStored)
-	assert.Empty(t, subReq.Pattern, "copied subrouter request must clear mount pattern")
-	assert.Empty(t, rootReq.Pattern, "root request must clear mount pattern even after WithContext")
+	assert.Equal(t, "/api/v2/*", subReq.Pattern)
+	assert.Equal(t, "/api/v2/*", rootReq.Pattern)
 
 	span.End()
 	require.Len(t, sr.Ended(), 1)
@@ -178,7 +178,7 @@ func TestRouteHTTP_SubrouterWithContextUnmatchedRestoresRootPattern(t *testing.T
 	assert.False(t, hasRoute)
 }
 
-func TestRouteHTTP_SubrouterWithContextMatchedSyncsRootPattern(t *testing.T) {
+func TestRouteHTTP_SubrouterWithContextMatched(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 	_, span := tr.Start(context.Background(), http.MethodPost)
 
@@ -204,8 +204,8 @@ func TestRouteHTTP_SubrouterWithContextMatchedSyncsRootPattern(t *testing.T) {
 
 	_, stillStored := activeRoutes.Load(rctx)
 	assert.False(t, stillStored)
-	assert.Equal(t, "/api/v2/items/{id}", rootReq.Pattern,
-		"root request Pattern must reflect matched subrouter route after WithContext")
+	assert.Equal(t, "/api/v2/*", rootReq.Pattern, "hook must not mutate req.Pattern")
+	assert.Equal(t, "/api/v2/items/{id}", subReq.Pattern)
 
 	span.End()
 	require.Len(t, sr.Ended(), 1)
@@ -214,7 +214,7 @@ func TestRouteHTTP_SubrouterWithContextMatchedSyncsRootPattern(t *testing.T) {
 	assert.Equal(t, "/api/v2/items/{id}", spanAttrsMap(ended)["http.route"])
 }
 
-func TestRouteHTTP_EmptyRoutePatternRestoresPattern(t *testing.T) {
+func TestRouteHTTP_EmptyRoutePatternIsNoop(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 	_, span := tr.Start(context.Background(), http.MethodGet)
 
@@ -229,7 +229,7 @@ func TestRouteHTTP_EmptyRoutePatternRestoresPattern(t *testing.T) {
 	rctx.RoutePatterns = append(rctx.RoutePatterns, "")
 	AfterRouteHTTP(ictx)
 
-	assert.Equal(t, "/outer", req.Pattern)
+	assert.Equal(t, "/temporary", req.Pattern)
 
 	span.End()
 	require.Len(t, sr.Ended(), 1)

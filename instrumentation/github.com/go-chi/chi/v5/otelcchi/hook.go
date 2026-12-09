@@ -25,9 +25,7 @@ import (
 var activeRoutes sync.Map
 
 type routeState struct {
-	rootReq     *http.Request
-	prevPattern string
-	resolved    bool
+	resolved bool
 }
 
 type routeHookData struct {
@@ -61,7 +59,7 @@ func BeforeRouteHTTP(ictx hook.HookContext, _ *chi.Mux, _ http.ResponseWriter, r
 		state, _ = v.(*routeState)
 	}
 	if state == nil {
-		candidate := &routeState{rootReq: r, prevPattern: r.Pattern}
+		candidate := &routeState{}
 		if actual, loaded := activeRoutes.LoadOrStore(rctx, candidate); loaded {
 			state, _ = actual.(*routeState)
 		} else {
@@ -100,18 +98,12 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 	data.state.resolved = true
 
 	if len(data.rctx.RoutePatterns) <= data.prevLen {
-		restorePattern(data)
 		return
 	}
 
 	route := data.rctx.RoutePattern()
 	if route == "" {
-		restorePattern(data)
 		return
-	}
-
-	if data.state.rootReq != nil && data.req.Pattern != "" {
-		data.state.rootReq.Pattern = route
 	}
 
 	span := trace.SpanFromContext(data.req.Context())
@@ -122,11 +114,4 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 	span.SetName(httpsemconv.HTTPServerSpanName(data.req.Method, route))
 	span.SetAttributes(semconv.HTTPRoute(route))
 	runtime.Logger().DebugContext(data.req.Context(), "chi route resolved", "route", route)
-}
-
-func restorePattern(data *routeHookData) {
-	data.req.Pattern = data.state.prevPattern
-	if data.state.rootReq != nil {
-		data.state.rootReq.Pattern = data.state.prevPattern
-	}
 }
