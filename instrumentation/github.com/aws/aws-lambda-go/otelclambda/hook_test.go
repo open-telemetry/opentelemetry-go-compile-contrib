@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
 const (
@@ -542,12 +545,99 @@ func TestAfterHookWithoutBeforeHook(t *testing.T) {
 	assert.Empty(t, logs.all())
 }
 
-func TestAfterHandleInvoke(t *testing.T) {
-	setup(t)
+// traceReceiver is an OTLP/HTTP endpoint that keeps the body of every trace
+// export request.
+type traceReceiver struct {
+	mu     sync.Mutex
+	bodies [][]byte
+}
 
-	// pkg/runtime owns the providers that are flushed, and it has none in a
-	// unit test. The integration test covers that telemetry is delivered.
-	assert.NotPanics(t, func() {
-		AfterHandleInvoke(hooktest.NewMockHookContext(), nil)
+func (r *traceReceiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	r.mu.Lock()
+	r.bodies = append(r.bodies, body)
+	r.mu.Unlock()
+	w.Header().Set("Content-Type", "application/x-protobuf")
+	w.WriteHeader(http.StatusOK)
+}
+
+func (r *traceReceiver) all() [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([][]byte(nil), r.bodies...)
+}
+
+// setupRuntimeSDK has pkg/runtime set up the SDK as it does in an instrumented
+// program, with a batch span processor that exports to the returned receiver
+// only when it is flushed. AfterHandleInvoke flushes the providers of
+// pkg/runtime, which are only reachable this way. Initialize also registers
+// the SIGINT and SIGTERM handler of pkg/runtime in the test process.
+func setupRuntimeSDK(t *testing.T) *traceReceiver {
+	t.Helper()
+	receiver := &traceReceiver{}
+	server := httptest.NewServer(receiver)
+	t.Cleanup(server.Close)
+
+	t.Setenv("OTEL_SDK_DISABLED", "")
+	t.Setenv("OTEL_TRACES_EXPORTER", "otlp")
+	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", server.URL+"/v1/traces")
+	t.Setenv("OTEL_METRICS_EXPORTER", "none")
+	t.Setenv("OTEL_LOGS_EXPORTER", "none")
+	t.Setenv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
+	// One hour: only a flush exports within the test.
+	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "3600000")
+
+	prevTP, prevPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	prevErrorHandler := otel.GetErrorHandler()
+	runtime.Initialize(runtime.Config{InstrumentationName: instrumentationName})
+	t.Cleanup(func() {
+		// A shut down provider flushes nothing, so later tests that call
+		// AfterHandleInvoke do not export to the closed receiver.
+		_ = runtime.Shutdown(context.Background())
+		otel.SetTracerProvider(prevTP)
+		otel.SetTextMapPropagator(prevPropagator)
+		otel.SetErrorHandler(prevErrorHandler)
 	})
+	return receiver
+}
+
+func TestAfterHandleInvokeFlushes(t *testing.T) {
+	tests := []struct {
+		name     string
+		enabled  string
+		disabled string
+	}{
+		{name: "instrumentation enabled", enabled: "aws_lambda"},
+		{name: "instrumentation disabled", disabled: "aws_lambda"},
+		{name: "instrumentation not in the enabled list", enabled: "nethttp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setup(t)
+			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", tt.enabled)
+			t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", tt.disabled)
+			receiver := setupRuntimeSDK(t)
+
+			// A span of another instrumentation, such as the net/http client.
+			const spanName = "downstream call of another instrumentation"
+			_, span := otel.GetTracerProvider().Tracer("other").Start(context.Background(), spanName)
+			span.End()
+			require.Empty(t, receiver.all(), "the span must wait in the batch processor")
+
+			AfterHandleInvoke(hooktest.NewMockHookContext(), nil)
+
+			bodies := receiver.all()
+			require.Len(t, bodies, 1)
+			assert.Contains(t, string(bodies[0]), spanName)
+		})
+	}
 }

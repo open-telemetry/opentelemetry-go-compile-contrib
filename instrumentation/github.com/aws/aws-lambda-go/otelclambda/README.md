@@ -146,8 +146,14 @@ a batch processor would be exported with the next invocation, or lost. The hook 
 after the response is posted, so it does not delay the response. It does delay the next
 invocation of the environment and it counts towards the billed duration.
 
-Go runtime metrics are on by default, so every flush exports metrics even when the function
-recorded none. Set `OTEL_GO_DISABLED_INSTRUMENTATIONS=runtimemetrics` to turn them off.
+The flush also runs when this instrumentation is disabled, so the spans, metrics and logs of
+the other instrumentations, such as the `net/http` client, are still delivered. With
+`OTEL_SDK_DISABLED=true` there is nothing to flush and the hook returns at once.
+
+Whenever a metrics exporter is configured, which is the default, every flush sends a metrics
+export request, even when nothing was recorded. Set `OTEL_METRICS_EXPORTER=none` to avoid
+it. `OTEL_GO_DISABLED_INSTRUMENTATIONS=runtimemetrics` only turns off the Go runtime metrics
+themselves, not the request.
 
 ## No spans for the Runtime API
 
@@ -170,7 +176,8 @@ export OTEL_GO_DISABLED_INSTRUMENTATIONS=aws_lambda
 ```
 
 Instrumentation key: `AWS_LAMBDA` (case-insensitive). A disabled instrumentation creates no
-span, registers no resource detector and does not flush.
+span and registers no resource detector. It still flushes telemetry after every invocation,
+see [Flush](#flush).
 
 ## Supported versions
 

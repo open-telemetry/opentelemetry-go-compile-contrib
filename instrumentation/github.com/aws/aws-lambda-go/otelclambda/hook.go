@@ -172,8 +172,13 @@ func AfterCallBytesHandlerFunc(ictx hook.HookContext, response io.Reader, invoke
 // returns once the result is posted and before the next event is requested,
 // while Lambda may freeze the environment. The flush therefore delays the next
 // invocation and is billed, but cannot fail this one.
+//
+// The flush runs even when this instrumentation is disabled, so the telemetry
+// of other instrumentations is still delivered. Without SDK providers, for
+// example with OTEL_SDK_DISABLED=true or every exporter set to none,
+// runtime.ForceFlush has nothing to do.
 func AfterHandleInvoke(_ hook.HookContext, _ error) {
-	if !runtime.Ready() || !enabler.Enable() {
+	if !runtime.Ready() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)

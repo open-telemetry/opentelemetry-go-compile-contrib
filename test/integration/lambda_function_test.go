@@ -419,6 +419,11 @@ func TestLambdaFunction(t *testing.T) {
 	t.Run("instrumentation disabled", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
 		f.SetEnv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "aws_lambda")
+		// As in the invocation test, only the flush that follows the
+		// invocation can deliver the span. It still runs when the
+		// instrumentation is disabled.
+		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
+		f.SetEnv("OTEL_BSP_SCHEDULE_DELAY", "600000")
 
 		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
