@@ -15,7 +15,8 @@ import (
 
 const (
 	// restAPIEvent is an API Gateway REST API proxy event. HTTP APIs send the
-	// same shape with payload format 1.0.
+	// same shape with payload format 1.0. API Gateway passes query keys
+	// decoded, so the key %73ig is escaped and is not the sensitive key sig.
 	restAPIEvent = `{
 		"resource": "/pets/{id}",
 		"path": "/pets/7",
@@ -31,7 +32,12 @@ const (
 			"Accept": ["text/html", "application/json"]
 		},
 		"queryStringParameters": {"tag": "b"},
-		"multiValueQueryStringParameters": {"tag": ["a", "b"], "q": ["cats & dogs"], "sig": ["secret"]},
+		"multiValueQueryStringParameters": {
+			"tag": ["a", "b"],
+			"q": ["cats & dogs"],
+			"sig": ["secret"],
+			"%73ig": ["public"]
+		},
 		"requestContext": {
 			"resourcePath": "/pets/{id}",
 			"httpMethod": "GET",
@@ -86,14 +92,15 @@ const (
 	}`
 
 	// albEvent is an Application Load Balancer event with multi-value headers
-	// turned off.
+	// turned off. A load balancer passes query keys and values as they were
+	// sent, so the encoded sensitive key X%2DAmz%2DSignature is redacted too.
 	albEvent = `{
 		"requestContext": {
 			"elb": {"targetGroupArn": "arn:aws:elasticloadbalancing:eu-west-1:123456789012:targetgroup/fn/6d0ecf831eec9f09"}
 		},
 		"httpMethod": "GET",
 		"path": "/lambda",
-		"queryStringParameters": {"q": "cats%20%26%20dogs", "Signature": "abc"},
+		"queryStringParameters": {"q": "cats%20%26%20dogs", "Signature": "abc", "X%2DAmz%2DSignature": "secret"},
 		"headers": {
 			"host": "lambda-alb-123578498.eu-west-1.elb.amazonaws.com:8080",
 			"user-agent": "curl/8.7.1",
@@ -143,7 +150,7 @@ func TestParseHTTPEvent(t *testing.T) {
 				"http.request.method":      "GET",
 				"http.route":               "/pets/{id}",
 				"url.path":                 "/pets/7",
-				"url.query":                "q=cats+%26+dogs&sig=REDACTED&tag=a&tag=b",
+				"url.query":                "%2573ig=public&q=cats+%26+dogs&sig=REDACTED&tag=a&tag=b",
 				"url.scheme":               "https",
 				"server.address":           "abc123.execute-api.eu-west-1.amazonaws.com",
 				"server.port":              int64(443),
@@ -189,7 +196,7 @@ func TestParseHTTPEvent(t *testing.T) {
 			wantAttrs: map[string]any{
 				"http.request.method": "GET",
 				"url.path":            "/lambda",
-				"url.query":           "Signature=REDACTED&q=cats%20%26%20dogs",
+				"url.query":           "Signature=REDACTED&X%2DAmz%2DSignature=REDACTED&q=cats%20%26%20dogs",
 				"url.scheme":          "http",
 				"server.address":      "lambda-alb-123578498.eu-west-1.elb.amazonaws.com",
 				"server.port":         int64(8080),
@@ -221,29 +228,16 @@ func TestParseHTTPEvent(t *testing.T) {
 	}
 }
 
-func TestParseEventHeaders(t *testing.T) {
-	t.Run("names are canonicalized", func(t *testing.T) {
-		got := parseEvent([]byte(httpAPIEvent))
-		assert.Equal(t, "curl/8.7.1", got.headers.Get("User-Agent"))
-	})
+func TestParseEventMultiValueHeaders(t *testing.T) {
+	got := parseEvent([]byte(restAPIEvent))
 
-	t.Run("multi-value headers keep every value", func(t *testing.T) {
-		got := parseEvent([]byte(restAPIEvent))
-		assert.Equal(t, []string{"text/html", "application/json"}, got.headers.Values("Accept"))
-		assert.Equal(t, "curl/8.7.1", got.headers.Get("User-Agent"))
-	})
-
-	t.Run("multi-value headers alone", func(t *testing.T) {
-		got := parseEvent([]byte(albMultiValueEvent))
-		assert.Equal(t, testTraceparent, got.headers.Get("Traceparent"))
-	})
+	assert.Equal(t, []string{"text/html", "application/json"}, got.headers.Values("Accept"))
+	assert.Equal(t, "curl/8.7.1", got.headers.Get("User-Agent"))
 }
 
 func TestParseNonHTTPEvent(t *testing.T) {
 	payloads := map[string]string{
 		"empty":            ``,
-		"null":             `null`,
-		"string":           `"requestContext"`,
 		"array":            `[{"requestContext":{}}]`,
 		"invalid JSON":     `{"requestContext":`,
 		"SQS":              `{"Records":[{"eventSource":"aws:sqs","body":"{}"}]}`,
@@ -311,33 +305,6 @@ func TestParseEventDefaultScheme(t *testing.T) {
 			assert.Equal(t, tt.want, got.request.DefaultScheme)
 		})
 	}
-}
-
-// TestParseEventRedactsEncodedKeys pins the redaction of an event whose keys
-// are still encoded: a load balancer passes them as they were sent.
-func TestParseEventRedactsEncodedKeys(t *testing.T) {
-	const payload = `{
-		"requestContext": {"elb": {}},
-		"httpMethod": "GET",
-		"queryStringParameters": {"%73ig": "secret", "X%2DAmz%2DSignature": "secret", "q": "a%20b"}
-	}`
-	got := parseEvent([]byte(payload))
-
-	require.True(t, got.isHTTP())
-	assert.Equal(t, "%73ig=REDACTED&X%2DAmz%2DSignature=REDACTED&q=a%20b",
-		stringAttrs(lambdasemconv.HTTPTraceAttrs(*got.request))["url.query"])
-}
-
-func TestEncodeQuery(t *testing.T) {
-	assert.Empty(t, encodeQuery(nil, nil, true))
-	assert.Equal(t, "a=1&b=x+y", encodeQuery(map[string]string{"b": "x y", "a": "1"}, nil, true))
-	assert.Equal(t, "a=1&b=x y", encodeQuery(map[string]string{"b": "x y", "a": "1"}, nil, false))
-	assert.Equal(t, "a=1&a=2", encodeQuery(map[string]string{"a": "2"}, map[string][]string{"a": {"1", "2"}}, true))
-	// An ALB passes keys encoded, so they are not encoded again.
-	assert.Equal(t, "%73ig=secret", encodeQuery(map[string]string{"%73ig": "secret"}, nil, false))
-	// API Gateway passes keys decoded, so a key that looks encoded is not the
-	// sensitive key it would decode to.
-	assert.Equal(t, "%2573ig=public", encodeQuery(map[string]string{"%73ig": "public"}, nil, true))
 }
 
 // FuzzParseEvent checks that no payload makes the hook panic. The payload

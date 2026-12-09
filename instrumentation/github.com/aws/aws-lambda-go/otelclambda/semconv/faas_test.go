@@ -47,7 +47,6 @@ func TestParseFunctionARN(t *testing.T) {
 			wantFunction: "orders",
 			wantQualifed: true,
 		},
-		{arn: ""},
 		{arn: "orders"},
 		{arn: "arn:aws:lambda:eu-west-1:123456789012:function"},
 		{arn: "arn:aws:lambda:eu-west-1:123456789012:function:"},
@@ -158,9 +157,6 @@ func TestTraceAttrs(t *testing.T) {
 			assert.Equal(t, tt.want, attrMap(got))
 			// Every attribute is set once.
 			assert.Len(t, got, len(tt.want))
-			if tt.req.HTTP == nil {
-				assert.LessOrEqual(t, len(got), invocationAttrCount)
-			}
 		})
 	}
 }

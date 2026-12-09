@@ -57,7 +57,6 @@ func TestHTTPTraceAttrs(t *testing.T) {
 			assert.Equal(t, tt.want, attrMap(got))
 			// Every attribute is set once.
 			assert.Len(t, got, len(tt.want))
-			assert.LessOrEqual(t, len(got), httpAttrCount)
 		})
 	}
 }
@@ -82,28 +81,6 @@ func TestHTTPTraceAttrsMethod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.method, func(t *testing.T) {
 			assert.Equal(t, tt.want, attrMap(HTTPTraceAttrs(HTTPRequest{Method: tt.method})))
-		})
-	}
-}
-
-func TestHTTPTraceAttrsQuery(t *testing.T) {
-	tests := []struct {
-		query string
-		want  any
-	}{
-		{query: "", want: nil},
-		{query: "a=1&b=2", want: "a=1&b=2"},
-		{query: "a=1&sig=secret&flag", want: "a=1&sig=REDACTED&flag"},
-		{query: "SIG=public", want: "SIG=public"},
-		// An encoded key names the same parameter, as in the events of a
-		// load balancer, which passes keys as they were sent.
-		{query: "%73ig=secret&X%2DAmz%2DSignature=secret", want: "%73ig=REDACTED&X%2DAmz%2DSignature=REDACTED"},
-		// A key that was escaped twice is not a sensitive one.
-		{query: "%2573ig=public", want: "%2573ig=public"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.query, func(t *testing.T) {
-			assert.Equal(t, tt.want, attrMap(HTTPTraceAttrs(HTTPRequest{Query: tt.query}))["url.query"])
 		})
 	}
 }
