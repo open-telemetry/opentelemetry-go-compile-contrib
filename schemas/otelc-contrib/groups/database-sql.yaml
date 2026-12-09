@@ -25,3 +25,4 @@ groups:
       - ref: network.transport
       - ref: server.address
       - ref: server.port
+      - ref: error.type

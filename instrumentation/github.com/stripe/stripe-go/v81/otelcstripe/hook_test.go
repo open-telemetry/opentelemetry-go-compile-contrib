@@ -261,6 +261,46 @@ func TestServerPortDefaultsFromScheme(t *testing.T) {
 	assert.Equal(t, int64(443), attrMap(sr.Ended()[0].Attributes())["server.port"])
 }
 
+// url.Parse accepts any run of digits as the port, so serverPort has to bound
+// it to the TCP range itself. An explicit port it rejects must not be replaced
+// by the scheme default.
+func TestServerPort(t *testing.T) {
+	tests := []struct {
+		rawURL string
+		want   int
+	}{
+		{"https://api.stripe.com/v1/charges", 443},
+		{"http://api.stripe.com/v1/charges", 80},
+		{"https://api.stripe.com:8443/v1/charges", 8443},
+		{"https://api.stripe.com:65535/v1/charges", 65535},
+		{"https://api.stripe.com:65536/v1/charges", 0},
+		{"https://api.stripe.com:70000/v1/charges", 0},
+		{"https://api.stripe.com:0/v1/charges", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.rawURL, func(t *testing.T) {
+			u, err := url.Parse(tt.rawURL)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, serverPort(u))
+		})
+	}
+}
+
+func TestServerPortOutOfRangeIsOmitted(t *testing.T) {
+	sr, _ := setupTestProviders(t)
+
+	req := newRequest(t, http.MethodGet, "https://api.stripe.com:70000/v1/charges")
+	ictx := newCallContext(req)
+
+	BeforeRequest(ictx, nil, req, nil, nil)
+	AfterRequest(ictx, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}}, nil, nil, nil)
+
+	require.Len(t, sr.Ended(), 1)
+	attrs := attrMap(sr.Ended()[0].Attributes())
+	assert.Equal(t, "api.stripe.com", attrs["server.address"])
+	assert.NotContains(t, attrs, "server.port")
+}
+
 // The gate is deliberately span-presence rather than the instrument guide's
 // SetKeyData pattern: if the before hook did not start a span, the after hook
 // closes nothing. That keeps the pair balanced when the environment variable

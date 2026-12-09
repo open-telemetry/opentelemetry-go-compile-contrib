@@ -286,6 +286,12 @@ func TestOperationName(t *testing.T) {
 		{name: "line comment only", query: "-- nothing to run", want: ""},
 		{name: "block comment only", query: "/* nothing to run */", want: ""},
 		{name: "unterminated block comment", query: "/* SELECT 1", want: ""},
+		{name: "trailing semicolon", query: "COMMIT;", want: "COMMIT"},
+		{name: "begin with semicolon", query: "BEGIN; SELECT 1", want: "BEGIN"},
+		{name: "block comment glued to the first token", query: "SELECT/* hint */1", want: "SELECT"},
+		{name: "parenthesized select", query: "(SELECT id FROM a) UNION (SELECT id FROM b)", want: "SELECT"},
+		{name: "star glued to the first token", query: "select*from t", want: "SELECT"},
+		{name: "no letters keeps the first token", query: "{call proc()}", want: "{CALL"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
