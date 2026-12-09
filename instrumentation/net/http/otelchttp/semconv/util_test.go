@@ -317,6 +317,7 @@ func TestRedactQuery(t *testing.T) {
 		{"percent-encoded aws key redacted", "X-Amz-Sign%61ture=deadbeef", "X-Amz-Sign%61ture=REDACTED"},
 		{"fully encoded sig redacted", "%73%69%67=secret", "%73%69%67=REDACTED"},
 		{"encoding that changes case does not match", "S%49G=secret", "S%49G=secret"},
+		{"key encoded twice is decoded once", "%2573ig=public", "%2573ig=public"},
 		{"undecodable key compared as written", "%zz=secret&sig=x", "%zz=secret&sig=REDACTED"},
 	}
 
