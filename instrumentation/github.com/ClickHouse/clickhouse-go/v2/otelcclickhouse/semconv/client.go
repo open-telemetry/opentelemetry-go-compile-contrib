@@ -36,8 +36,9 @@ func ServerFromAddrs(addrs []string, database string) Server {
 		return s
 	}
 	s.Address = host
-	if p, err := strconv.Atoi(port); err == nil && p > 0 {
-		s.Port = p
+	// net.SplitHostPort does not check the range of the port.
+	if p, err := strconv.ParseUint(port, 10, 16); err == nil && p > 0 {
+		s.Port = int(p)
 	}
 	return s
 }
