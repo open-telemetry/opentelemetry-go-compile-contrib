@@ -32,11 +32,12 @@ client. A Ring or Cluster pipeline that spans multiple nodes emits one span per
 node. The span name and `db.operation.name` use the command's full name, or
 `pipeline` for a pipeline.
 
-Spans set `db.system.name` to `redis` and currently report
-`network.transport=tcp` even for Unix sockets. `server.address` and `server.port`
-describe the configured endpoint when available. Clients created through
-`redis.NewFailoverClient` omit both because the endpoint serving a command can
-change. A Unix socket path can appear as `server.address`.
+Spans set `db.system.name` to `redis`. `server.address` and `server.port`
+describe the configured endpoint when available, with `network.transport=tcp`.
+A client on a Unix socket reports `network.transport=unix` and the socket path
+as `server.address`, without `server.port`. Clients created through
+`redis.NewFailoverClient` omit `server.address` and `server.port` because the
+endpoint serving a command can change.
 
 `db.query.text` records the command name, generally preserves its first key, and
 redacts later values. It redacts AUTH and HELLO credentials and EVAL script
