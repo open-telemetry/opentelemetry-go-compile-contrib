@@ -646,7 +646,8 @@ func sqlServerURLDatabase(u *nurl.URL) string {
 
 // parseSQLServerKV parses the ADO.NET semicolon-delimited key=value format.
 // The server value may carry the "tcp:" transport prefix, which is not part of
-// the address.
+// the address. go-mssqldb also reads "address", "network address" and "addr" as
+// the server key, so they are accepted here too.
 func parseSQLServerKV(dsn string) DSNInfo {
 	var host, port, dbName string
 	for _, pair := range strings.Split(dsn, ";") {
@@ -661,7 +662,7 @@ func parseSQLServerKV(dsn string) DSNInfo {
 		key = strings.ToLower(strings.TrimSpace(key))
 		val = strings.TrimSpace(val)
 		switch key {
-		case "server", "data source":
+		case "server", "data source", "address", "network address", "addr":
 			// Accept "host,port", "host\instance", and the combined
 			// "host\instance,port". The port is split off first because the
 			// instance name sits between the host and the comma, so a single

@@ -62,12 +62,14 @@ func initInstrumentation() {
 }
 
 type otelRedisHook struct {
-	Addr string
+	Addr    string
+	Network string
 }
 
-func newOtelRedisHook(addr string) *otelRedisHook {
+func newOtelRedisHook(addr, network string) *otelRedisHook {
 	return &otelRedisHook{
-		Addr: addr,
+		Addr:    addr,
+		Network: network,
 	}
 }
 
@@ -86,6 +88,7 @@ func (o *otelRedisHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 		fullName := cmd.FullName()
 		request := semconv.RedisRequest{
 			Endpoint:  o.Addr,
+			Network:   o.Network,
 			FullName:  fullName,
 			Statement: getRedisV9Statement(cmd),
 		}
@@ -135,6 +138,7 @@ func (o *otelRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redi
 		fullName := cmd.FullName()
 		request := semconv.RedisRequest{
 			Endpoint:  o.Addr,
+			Network:   o.Network,
 			FullName:  fullName,
 			Statement: getRedisV9Statement(cmd),
 		}

@@ -283,7 +283,7 @@ func TestProcessHook_RedactsCommandValues(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 		return nil
 	})
@@ -405,7 +405,7 @@ func TestGetRedisV9Statement_BoundsLargeKey(t *testing.T) {
 }
 
 func TestNewOtelRedisHook(t *testing.T) {
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	assert.NotNil(t, hook)
 	assert.Equal(t, "localhost:6379", hook.Addr)
 }
@@ -416,7 +416,7 @@ func TestProcessHook_CreatesSpan(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 		return nil
 	})
@@ -469,7 +469,7 @@ func TestProcessHook_RedactsAuthCredentials(t *testing.T) {
 			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "redis")
 
 			sr := setupTestTracer(t)
-			hook := newOtelRedisHook("localhost:6379")
+			hook := newOtelRedisHook("localhost:6379", "tcp")
 			processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 				return nil
 			})
@@ -500,7 +500,7 @@ func TestProcessHook_RecordsError(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	expectedErr := errors.New("connection refused")
 	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 		return expectedErr
@@ -529,7 +529,7 @@ func TestProcessHook_SanitizesEchoedArgsInError(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	echoedErr := errors.New("ERR unknown command 'auth', with args beginning with: 'default' 's3cret-password'")
 	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 		return echoedErr
@@ -571,7 +571,7 @@ func TestProcessPipelineHook_SanitizesEchoedArgsInError(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	echoedErr := errors.New(
 		"ERR unknown subcommand or wrong number of arguments for 'set'. Try SET HELP., with args beginning with: 'k' 's3cret-token'",
 	)
@@ -599,7 +599,7 @@ func TestProcessHook_RedisNilNotError(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 		return redis.Nil
 	})
@@ -623,7 +623,7 @@ func TestProcessHook_Disabled(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 		return nil
 	})
@@ -642,7 +642,7 @@ func TestProcessPipelineHook_CreatesSpan(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	pipelineHook := hook.ProcessPipelineHook(func(ctx context.Context, cmds []redis.Cmder) error {
 		return nil
 	})
@@ -676,7 +676,7 @@ func TestProcessPipelineHook_TruncatesLongPipeline(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	pipelineHook := hook.ProcessPipelineHook(func(ctx context.Context, cmds []redis.Cmder) error {
 		return nil
 	})
@@ -699,7 +699,7 @@ func TestProcessPipelineHook_RecordsError(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	expectedErr := errors.New("pipeline error")
 	pipelineHook := hook.ProcessPipelineHook(func(ctx context.Context, cmds []redis.Cmder) error {
 		return expectedErr
@@ -729,7 +729,7 @@ func TestProcessPipelineHook_Disabled(t *testing.T) {
 
 	sr := setupTestTracer(t)
 
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	pipelineHook := hook.ProcessPipelineHook(func(ctx context.Context, cmds []redis.Cmder) error {
 		return nil
 	})
@@ -745,7 +745,7 @@ func TestProcessPipelineHook_Disabled(t *testing.T) {
 }
 
 func TestDialHook_Success(t *testing.T) {
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 
 	// Create a mock connection using net.Pipe
 	serverConn, clientConn := net.Pipe()
@@ -762,7 +762,7 @@ func TestDialHook_Success(t *testing.T) {
 }
 
 func TestDialHook_Error(t *testing.T) {
-	hook := newOtelRedisHook("localhost:6379")
+	hook := newOtelRedisHook("localhost:6379", "tcp")
 	expectedErr := errors.New("dial tcp: connection refused")
 
 	dialHook := hook.DialHook(func(ctx context.Context, network, addr string) (net.Conn, error) {

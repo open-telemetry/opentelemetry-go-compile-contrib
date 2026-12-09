@@ -270,6 +270,8 @@ func TestDBClient(t *testing.T) {
 		// The span status must be Error to reflect the failed BeginTx.
 		require.Equal(t, ptrace.StatusCodeError, span.Status().Code(),
 			"failed BeginTx span must have Error status")
+		require.NotEmpty(t, testutil.Attrs(span)["error.type"],
+			"failed BeginTx span must record error.type")
 	})
 
 	t.Run("All", func(t *testing.T) {
