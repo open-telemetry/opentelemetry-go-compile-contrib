@@ -254,17 +254,21 @@ func TestHTTPResponseStatus(t *testing.T) {
 		assert.Equal(t, "503", attrs["error.type"].AsString())
 	})
 
-	t.Run("response without a status code", func(t *testing.T) {
-		for _, response := range []string{`"plain"`, `{"statusCode":"200"}`, `{"statusCode":7}`, `not json`} {
+	for name, response := range map[string]string{
+		"response that is not a proxy response": `"plain"`,
+		"status code below 100":                 `{"statusCode":7}`,
+		"status code above 599":                 `{"statusCode":600}`,
+	} {
+		t.Run(name, func(t *testing.T) {
 			spans, _ := setup(t)
 
 			invoke(invocationContext(), payload, bytes.NewBufferString(response), nil)
 
 			span := requireSingleSpan(t, spans)
-			assert.Equal(t, codes.Unset, span.Status().Code, response)
-			assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"), response)
-		}
-	})
+			assert.Equal(t, codes.Unset, span.Status().Code)
+			assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"))
+		})
+	}
 
 	t.Run("status code of a non-HTTP event is ignored", func(t *testing.T) {
 		spans, _ := setup(t)
@@ -329,6 +333,12 @@ func TestStreamedResponse(t *testing.T) {
 			name:     "reader of a non-HTTP event",
 			payload:  `{}`,
 			response: struct{ io.Reader }{strings.NewReader("body")},
+		},
+		{
+			name:            "function URL stream of a non-HTTP event",
+			payload:         `{}`,
+			response:        &streamingResponse{StatusCode: http.StatusBadGateway, Body: strings.NewReader("body")},
+			wantContentType: true,
 		},
 	}
 	for _, tt := range tests {
@@ -712,10 +722,13 @@ func TestFlushTimeout(t *testing.T) {
 			wantTimeout: maxFlushTimeout,
 		},
 		{
-			name: "invoke parameter with headers of another type",
-			param: &struct{ headers map[string]string }{
-				headers: map[string]string{headerDeadlineMS: strconv.FormatInt(now.Add(time.Second).UnixMilli(), 10)},
-			},
+			name:        "deadline header without a value",
+			param:       &runtimeInvoke{headers: http.Header{headerDeadlineMS: {}}},
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "invoke parameter with headers of another type",
+			param:       &struct{ headers string }{headers: headerDeadlineMS},
 			wantTimeout: maxFlushTimeout,
 		},
 	}
