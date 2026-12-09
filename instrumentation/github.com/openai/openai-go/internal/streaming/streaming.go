@@ -216,7 +216,7 @@ func (r *StreamingReader) afterRead(n int, err error) func() {
 	// Only a clean EOF means lineBuffer holds a complete, unterminated final
 	// line. On any other read error the buffered bytes may be a truncated
 	// mid-chunk fragment, so leave them unparsed.
-	return r.finalize(err == io.EOF, err)
+	return r.finalize(errors.Is(err, io.EOF), err)
 }
 
 func (r *StreamingReader) Close() error {
