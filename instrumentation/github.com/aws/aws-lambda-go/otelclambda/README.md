@@ -9,7 +9,7 @@ does, and flushes telemetry before Lambda can freeze the execution environment.
 | Target | Hook | Notes |
 | --- | --- | --- |
 | `lambda.callBytesHandlerFunc` | before, after | Starts and ends the invocation span. Every `lambda.Start*` entry point reaches this function once per invocation. It recovers a panic of the handler itself and returns it as an error, so a panic ends the span the same way a returned error does. A response that is still being produced, such as a stream, is wrapped so that the span ends when it has been sent, see [Streamed responses](#streamed-responses). |
-| `lambda.handleInvoke` | after | Flushes telemetry. The function returns after the response or the error is posted to the Runtime API and before the next event is requested, also when the handler panicked. |
+| `lambda.handleInvoke` | after | Flushes telemetry within the deadline of the invocation, see [Flush](#flush). The function returns after the response or the error is posted to the Runtime API and before the next event is requested, also when the handler panicked. |
 
 Both targets are unexported functions.
 
@@ -142,9 +142,27 @@ It adds `cloud.provider`, `cloud.region`, `faas.name`, `faas.version`, `faas.ins
 
 Lambda freezes the execution environment between invocations, so telemetry that is still in
 a batch processor would be exported with the next invocation, or lost. The hook calls
-`runtime.ForceFlush` after every invocation with a timeout of 5 seconds. The flush runs
-after the response is posted, so it does not delay the response. It does delay the next
-invocation of the environment and it counts towards the billed duration.
+`runtime.ForceFlush` after every invocation. The flush runs after the response is posted, so
+it does not delay the response. It does delay the next invocation of the environment and it
+counts towards the billed duration.
+
+The flush also counts towards the function timeout. Lambda ends an invocation only when the
+runtime requests the next event, so a flush that runs past the deadline makes Lambda report
+a timeout for an invocation that has already answered, and reset the execution environment:
+the next invocation is a cold start, and the buffered telemetry is lost. The timeout of the
+flush is therefore the smaller of:
+
+- 5 seconds,
+- the time left until the deadline of the invocation (`Lambda-Runtime-Deadline-Ms`), minus a
+  margin of 200 milliseconds for the runtime to request the next event.
+
+When no more than the margin is left, or the deadline has passed, the flush is skipped. The
+telemetry stays buffered for the flush after the next invocation, and is lost if the
+execution environment shuts down first. When the deadline is unknown, the flush gets 5
+seconds. With `OTEL_LOG_LEVEL=debug`, both cases are logged.
+
+When one execution environment serves concurrent invocations (`AWS_LAMBDA_MAX_CONCURRENCY`
+above 1), each flush is capped by the deadline of its own invocation.
 
 The flush also runs when this instrumentation is disabled, so the spans, metrics and logs of
 the other instrumentations, such as the `net/http` client, are still delivered. With

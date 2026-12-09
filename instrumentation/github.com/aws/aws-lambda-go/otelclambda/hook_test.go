@@ -9,9 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambda/messages"
 	"github.com/aws/aws-lambda-go/lambdacontext"
@@ -638,6 +640,152 @@ func TestAfterHandleInvokeFlushes(t *testing.T) {
 			bodies := receiver.all()
 			require.Len(t, bodies, 1)
 			assert.Contains(t, string(bodies[0]), spanName)
+		})
+	}
+}
+
+// runtimeInvoke stands in for the unexported *lambda.invoke parameter of
+// handleInvoke. It has the field that invocationDeadline reads; the
+// integration test covers the struct of aws-lambda-go itself.
+type runtimeInvoke struct {
+	headers http.Header
+}
+
+// invokeWithDeadline returns an invoke parameter whose deadline header holds
+// deadline, as the Runtime API sends it.
+func invokeWithDeadline(deadline time.Time) *runtimeInvoke {
+	headers := http.Header{}
+	headers.Set(headerDeadlineMS, strconv.FormatInt(deadline.UnixMilli(), 10))
+	return &runtimeInvoke{headers: headers}
+}
+
+// flushTimeout runs flushInvocation for a handleInvoke call with the invoke
+// parameter param, and returns the timeout the flush got, measured from now,
+// and whether the flush ran at all.
+func flushTimeout(t *testing.T, param any, now time.Time) (time.Duration, bool) {
+	t.Helper()
+	var (
+		timeout time.Duration
+		flushed bool
+	)
+	flushInvocation(hooktest.NewMockHookContext(param, nil), now, func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok, "the flush must have a deadline")
+		timeout = deadline.Sub(now)
+		flushed = true
+		return nil
+	})
+	return timeout, flushed
+}
+
+func TestFlushTimeout(t *testing.T) {
+	setup(t)
+	// The Runtime API sends the deadline in whole milliseconds.
+	now := time.UnixMilli(1_700_000_000_000)
+
+	malformed := &runtimeInvoke{headers: http.Header{}}
+	malformed.headers.Set(headerDeadlineMS, "soon")
+
+	tests := []struct {
+		name        string
+		param       any
+		wantTimeout time.Duration
+		wantSkipped bool
+	}{
+		{
+			name:        "deadline far away",
+			param:       invokeWithDeadline(now.Add(time.Minute)),
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "deadline just beyond the maximum timeout and the margin",
+			param:       invokeWithDeadline(now.Add(maxFlushTimeout + flushMargin)),
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "deadline sooner than the maximum timeout",
+			param:       invokeWithDeadline(now.Add(2 * time.Second)),
+			wantTimeout: 2*time.Second - flushMargin,
+		},
+		{
+			name:        "deadline one millisecond beyond the margin",
+			param:       invokeWithDeadline(now.Add(flushMargin + time.Millisecond)),
+			wantTimeout: time.Millisecond,
+		},
+		{
+			name:        "deadline at the margin",
+			param:       invokeWithDeadline(now.Add(flushMargin)),
+			wantSkipped: true,
+		},
+		{
+			name:        "deadline inside the margin",
+			param:       invokeWithDeadline(now.Add(flushMargin / 2)),
+			wantSkipped: true,
+		},
+		{
+			name:        "deadline passed",
+			param:       invokeWithDeadline(now.Add(-time.Second)),
+			wantSkipped: true,
+		},
+		{
+			name:        "deadline header missing",
+			param:       &runtimeInvoke{headers: http.Header{}},
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "deadline header malformed",
+			param:       malformed,
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "no headers",
+			param:       &runtimeInvoke{},
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "invoke parameter missing",
+			param:       nil,
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "invoke parameter is a nil pointer",
+			param:       (*runtimeInvoke)(nil),
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "invoke parameter is not a pointer",
+			param:       *invokeWithDeadline(now.Add(time.Second)),
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name:        "invoke parameter without a headers field",
+			param:       &struct{ id string }{id: testRequestID},
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			// A promoted field is not read: reading it through the nil
+			// pointer would panic.
+			name:        "invoke parameter with headers promoted through a nil embedded pointer",
+			param:       &struct{ *runtimeInvoke }{},
+			wantTimeout: maxFlushTimeout,
+		},
+		{
+			name: "invoke parameter with headers of another type",
+			param: &struct{ headers map[string]string }{
+				headers: map[string]string{headerDeadlineMS: strconv.FormatInt(now.Add(time.Second).UnixMilli(), 10)},
+			},
+			wantTimeout: maxFlushTimeout,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			timeout, flushed := flushTimeout(t, tt.param, now)
+			if tt.wantSkipped {
+				assert.False(t, flushed, "the flush must be skipped")
+				return
+			}
+			require.True(t, flushed, "the flush must run")
+			assert.Equal(t, tt.wantTimeout, timeout)
 		})
 	}
 }

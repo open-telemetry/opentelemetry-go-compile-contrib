@@ -43,6 +43,9 @@ type lambdaInvoke struct {
 	payload   string
 	// traceID is the Lambda-Runtime-Trace-Id header, a full X-Ray trace header.
 	traceID string
+	// timeout is the time the invocation has from the moment the function
+	// receives it, which sets the deadline. Zero means a minute.
+	timeout time.Duration
 }
 
 // lambdaResult is what the function posted back for one invocation.
@@ -61,16 +64,20 @@ type lambdaRuntimeAPI struct {
 	events  chan lambdaInvoke
 	results chan lambdaResult
 	done    chan struct{}
+	// nextRequests receives a value for each request for the next event, as
+	// long as it has room.
+	nextRequests chan struct{}
 }
 
 func startLambdaRuntimeAPI(t *testing.T) *lambdaRuntimeAPI {
 	t.Helper()
 
 	api := &lambdaRuntimeAPI{
-		t:       t,
-		events:  make(chan lambdaInvoke, 8),
-		results: make(chan lambdaResult, 8),
-		done:    make(chan struct{}),
+		t:            t,
+		events:       make(chan lambdaInvoke, 8),
+		results:      make(chan lambdaResult, 8),
+		done:         make(chan struct{}),
+		nextRequests: make(chan struct{}, 8),
 	}
 	server := httptest.NewServer(http.HandlerFunc(api.serve))
 	api.addr = server.Listener.Addr().String()
@@ -93,8 +100,16 @@ func (a *lambdaRuntimeAPI) serve(w http.ResponseWriter, r *http.Request) {
 
 	if path == "next" {
 		select {
+		case a.nextRequests <- struct{}{}:
+		default:
+		}
+		select {
 		case event := <-a.events:
-			deadline := time.Now().Add(time.Minute).UnixMilli()
+			timeout := event.timeout
+			if timeout == 0 {
+				timeout = time.Minute
+			}
+			deadline := time.Now().Add(timeout).UnixMilli()
 			w.Header().Set("Lambda-Runtime-Aws-Request-Id", event.requestID)
 			w.Header().Set("Lambda-Runtime-Deadline-Ms", strconv.FormatInt(deadline, 10))
 			w.Header().Set("Lambda-Runtime-Invoked-Function-Arn", lambdaInvokedARN)
@@ -129,6 +144,21 @@ func (a *lambdaRuntimeAPI) invoke(event lambdaInvoke) lambdaResult {
 	case <-time.After(lambdaResultTimeout):
 		a.t.Fatalf("function did not answer invocation %s", event.requestID)
 		return lambdaResult{}
+	}
+}
+
+// waitForNextRequests waits until the function has requested the next event n
+// times since it started. aws-lambda-go requests the next event only after the
+// flush that follows an invocation, so the second request means that the flush
+// after the first invocation is over.
+func (a *lambdaRuntimeAPI) waitForNextRequests(n int) {
+	a.t.Helper()
+	for i := range n {
+		select {
+		case <-a.nextRequests:
+		case <-time.After(lambdaResultTimeout):
+			a.t.Fatalf("function requested the next event %d times, want %d", i, n)
+		}
 	}
 }
 
@@ -225,6 +255,29 @@ func TestLambdaFunction(t *testing.T) {
 		require.Equal(t, lambdaFunctionName, resource["faas.name"])
 		require.Equal(t, lambdaFunctionVersion, resource["faas.version"])
 		require.Equal(t, "test-service", resource["service.name"])
+	})
+
+	t.Run("flush skipped without time left before the deadline", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		// As in the invocation test, only a flush can deliver a span.
+		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
+		f.SetEnv("OTEL_BSP_SCHEDULE_DELAY", "600000")
+		api := startLambdaRuntimeAPI(t)
+		startLambdaFunction(f, api)
+
+		// 100 ms is inside the margin that the flush leaves before the
+		// deadline, so a flush could make the invocation time out.
+		late := api.invoke(lambdaInvoke{requestID: "request-late", payload: `{}`, timeout: 100 * time.Millisecond})
+		require.False(t, late.failed, late.body)
+		api.waitForNextRequests(2)
+		require.Empty(t, testutil.AllSpans(f.Traces()), "the flush after a late invocation must be skipped")
+
+		// The span stays buffered and goes out with the next flush.
+		inTime := api.invoke(lambdaInvoke{requestID: "request-in-time", payload: `{}`})
+		require.False(t, inTime.failed, inTime.body)
+		f.WaitForSpans(2)
+		lambdaServerSpan(t, f, "request-late")
+		lambdaServerSpan(t, f, "request-in-time")
 	})
 
 	t.Run("API Gateway REST API event", func(t *testing.T) {

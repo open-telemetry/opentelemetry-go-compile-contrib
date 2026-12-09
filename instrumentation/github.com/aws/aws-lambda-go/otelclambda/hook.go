@@ -9,7 +9,9 @@ package awslambda
 import (
 	"context"
 	"io"
+	"net/http"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,10 +40,26 @@ const (
 
 	contextParamIndex   = 0
 	responseReturnIndex = 0
+	invokeParamIndex    = 0
 
 	resourceDetectorName = "aws_lambda"
 
-	flushTimeout = 5 * time.Second
+	// maxFlushTimeout bounds the flush after an invocation.
+	maxFlushTimeout = 5 * time.Second
+	// flushMargin is the time the flush leaves before the deadline of the
+	// invocation. ForceFlush returns as soon as its context is done, while an
+	// export carries on in the background, so the margin only has to cover
+	// returning from handleInvoke and the request for the next event, which is
+	// what ends the invocation for Lambda. That takes a few milliseconds on an
+	// idle CPU, but a function with little memory gets a fraction of a vCPU and
+	// can be descheduled for tens of milliseconds, and the deadline itself has
+	// millisecond resolution. 200 ms covers that with room to spare and still
+	// leaves most of the remaining time of a short function to the flush.
+	flushMargin = 200 * time.Millisecond
+	// headerDeadlineMS is the Runtime API header with the deadline of the
+	// invocation in Unix milliseconds. aws-lambda-go derives the deadline of
+	// the handler context from it.
+	headerDeadlineMS = "Lambda-Runtime-Deadline-Ms"
 
 	initTypeProvisioned = "provisioned-concurrency"
 )
@@ -170,21 +188,87 @@ func AfterCallBytesHandlerFunc(ictx hook.HookContext, response io.Reader, invoke
 
 // AfterHandleInvoke flushes telemetry after each invocation. handleInvoke
 // returns once the result is posted and before the next event is requested,
-// while Lambda may freeze the environment. The flush therefore delays the next
-// invocation and is billed, but cannot fail this one.
+// while Lambda may freeze the environment. The flush delays the next
+// invocation, is billed, and counts towards the function timeout, so it ends
+// before the deadline of the invocation, see flushInvocation.
 //
 // The flush runs even when this instrumentation is disabled, so the telemetry
 // of other instrumentations is still delivered. Without SDK providers, for
 // example with OTEL_SDK_DISABLED=true or every exporter set to none,
 // runtime.ForceFlush has nothing to do.
-func AfterHandleInvoke(_ hook.HookContext, _ error) {
+func AfterHandleInvoke(ictx hook.HookContext, _ error) {
 	if !runtime.Ready() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
-	defer cancel()
 	// ForceFlush logs failures itself.
-	_ = runtime.ForceFlush(ctx)
+	flushInvocation(ictx, time.Now(), runtime.ForceFlush)
+}
+
+// flushInvocation calls flush with a context that ends flushMargin before the
+// deadline of the invocation that handleInvoke handled, and maxFlushTimeout
+// after now at the latest. When the deadline is unknown, the flush gets
+// maxFlushTimeout.
+//
+// Lambda ends the invocation only when the runtime requests the next event. An
+// invocation that runs past its deadline is reported as timed out and resets
+// the execution environment, although its result was already posted.
+//
+// When the invocation has no more than flushMargin left, there is no time left
+// once the margin is reserved: the flush would start with an expired context
+// and only log errors, so it is skipped. The telemetry stays buffered for the
+// flush after the next invocation.
+func flushInvocation(ictx hook.HookContext, now time.Time, flush func(context.Context) error) {
+	limit := now.Add(maxFlushTimeout)
+	if deadline, ok := invocationDeadline(ictx.GetParam(invokeParamIndex)); !ok {
+		runtime.Logger().Debug("AWS Lambda invocation deadline unknown, flushing with the maximum timeout",
+			"timeout", maxFlushTimeout)
+	} else if cutoff := deadline.Add(-flushMargin); !cutoff.After(now) {
+		runtime.Logger().Debug("AWS Lambda invocation has no time left to flush telemetry, skipping the flush",
+			"deadline", deadline)
+		return
+	} else if cutoff.Before(limit) {
+		limit = cutoff
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), limit)
+	defer cancel()
+	_ = flush(ctx)
+}
+
+// invocationDeadline reads the deadline of an invocation from the
+// Lambda-Runtime-Deadline-Ms header that the unexported *lambda.invoke
+// parameter of handleInvoke holds, as aws-lambda-go does for the handler
+// context. It reports false when the parameter does not have that shape or the
+// header is missing or malformed.
+//
+// The deadline is not handed over from the hooks on callBytesHandlerFunc,
+// whose context carries it. They run on the goroutine of handleInvoke, also
+// when invocations run concurrently, but hook data has no per-goroutine
+// storage short of the goroutine-local storage of a newer otelc. A handed-over
+// value would also have to be cleared when handleInvoke fails before it calls
+// callBytesHandlerFunc, and the before hook does nothing while the
+// instrumentation is disabled. reflect only reads the field; if a release
+// renames it or changes its type, the flush falls back to maxFlushTimeout.
+func invocationDeadline(param any) (time.Time, bool) {
+	v := reflect.ValueOf(param)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return time.Time{}, false
+	}
+	// Only a direct field: Value.FieldByName panics on a field promoted
+	// through a nil embedded pointer.
+	field, ok := v.Elem().Type().FieldByName("headers")
+	if !ok || len(field.Index) != 1 || field.Type != reflect.TypeFor[http.Header]() {
+		return time.Time{}, false
+	}
+	headers := v.Elem().Field(field.Index[0])
+	values := headers.MapIndex(reflect.ValueOf(headerDeadlineMS))
+	if !values.IsValid() || values.Len() == 0 {
+		return time.Time{}, false
+	}
+	ms, err := strconv.ParseInt(values.Index(0).String(), 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(ms), true
 }
 
 // coldStart reports whether this is the first invocation of the execution

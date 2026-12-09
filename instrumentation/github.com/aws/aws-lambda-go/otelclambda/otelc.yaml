@@ -1,6 +1,8 @@
 version: "v1.2.0"
 
 # Both targets are unexported; re-check them on every aws-lambda-go upgrade.
+# AfterHandleInvoke also reads the headers field of the unexported invoke
+# parameter of handleInvoke to find the deadline of the invocation.
 aws_lambda_hook_call_handler:
   target: github.com/aws/aws-lambda-go/lambda
   version: v1.37.0
