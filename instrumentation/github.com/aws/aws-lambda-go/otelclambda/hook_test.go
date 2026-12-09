@@ -72,15 +72,20 @@ func (r *logRecorder) all() []sdklog.Record {
 }
 
 // setup installs recording providers and resets the state that the hooks keep
-// for the lifetime of a process.
+// for the lifetime of a process. It pins every environment variable the hooks
+// read, so that the shell running the tests cannot change their outcome.
 func setup(t *testing.T) (*tracetest.SpanRecorder, *logRecorder) {
 	t.Helper()
+	t.Setenv("OTEL_SDK_DISABLED", "")
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "aws_lambda")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "")
 	t.Setenv("AWS_LAMBDA_FUNCTION_NAME", testFunctionName)
 	t.Setenv("AWS_LAMBDA_FUNCTION_VERSION", "3")
+	t.Setenv("AWS_LAMBDA_INITIALIZATION_TYPE", "")
 
 	spans := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	// The SDK reads OTEL_TRACES_SAMPLER unless a sampler is given.
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()), sdktrace.WithSpanProcessor(spans))
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
