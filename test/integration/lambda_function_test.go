@@ -162,6 +162,32 @@ func (a *lambdaRuntimeAPI) waitForNextRequests(n int) {
 	}
 }
 
+// newLambdaFixture returns a fixture that pins the settings the subtests rely
+// on. The fixture passes os.Environ() to the function, so without the pins a
+// variable set in the shell that runs the tests could change the outcome.
+// Subtests override them after this call.
+func newLambdaFixture(t *testing.T) *testutil.TestFixture {
+	t.Helper()
+	f := testutil.NewTestFixture(t)
+	for _, env := range [][2]string{
+		{"_LAMBDA_SERVER_PORT", ""},
+		{"AWS_LAMBDA_INITIALIZATION_TYPE", "on-demand"},
+		{"OTEL_SDK_DISABLED", "false"},
+		{"OTEL_GO_ENABLED_INSTRUMENTATIONS", ""},
+		{"OTEL_GO_DISABLED_INSTRUMENTATIONS", ""},
+		{"OTEL_PROPAGATORS", "tracecontext,baggage"},
+		{"OTEL_TRACES_SAMPLER", "parentbased_always_on"},
+		{"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf"},
+		{"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none"},
+		{"OTEL_RESOURCE_ATTRIBUTES", ""},
+		{"OTELC_DROP_ROOT_CLIENT_PRODUCER", ""},
+		{"OTELC_EXCLUDED_SERVER_PATHS", ""},
+	} {
+		f.SetEnv(env[0], env[1])
+	}
+	return f
+}
+
 // startLambdaFunction starts the function with the environment that Lambda
 // sets in an execution environment.
 func startLambdaFunction(f *testutil.TestFixture, api *lambdaRuntimeAPI) {
@@ -201,7 +227,7 @@ func TestLambdaFunction(t *testing.T) {
 	testutil.Build(t, "", "lambdafunction", "go", "build", "-a")
 
 	t.Run("invocation", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		// Use the batch processor with a delay that outlasts the test, so a
 		// span can only reach the collector through the flush that follows
 		// each invocation.
@@ -258,7 +284,7 @@ func TestLambdaFunction(t *testing.T) {
 	})
 
 	t.Run("flush skipped without time left before the deadline", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		// As in the invocation test, only a flush can deliver a span.
 		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
 		f.SetEnv("OTEL_BSP_SCHEDULE_DELAY", "600000")
@@ -281,7 +307,7 @@ func TestLambdaFunction(t *testing.T) {
 	})
 
 	t.Run("API Gateway REST API event", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		api := startLambdaRuntimeAPI(t)
 		startLambdaFunction(f, api)
 
@@ -327,7 +353,7 @@ func TestLambdaFunction(t *testing.T) {
 	})
 
 	t.Run("function URL with a streamed response", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		f.SetEnv("STREAM_RESPONSE", "true")
 		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
@@ -366,7 +392,7 @@ func TestLambdaFunction(t *testing.T) {
 	})
 
 	t.Run("API Gateway HTTP API event with a failing response", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		api := startLambdaRuntimeAPI(t)
 		startLambdaFunction(f, api)
 
@@ -397,7 +423,7 @@ func TestLambdaFunction(t *testing.T) {
 	})
 
 	t.Run("handler error", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		api := startLambdaRuntimeAPI(t)
 		startLambdaFunction(f, api)
 
@@ -413,7 +439,7 @@ func TestLambdaFunction(t *testing.T) {
 	})
 
 	t.Run("handler panic", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		// As in the invocation test, only a flush can deliver the span. The
 		// function exits after a panic, so this flush is the last chance.
 		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
@@ -436,7 +462,7 @@ func TestLambdaFunction(t *testing.T) {
 	for _, registered := range []bool{false, true} {
 		t.Run("X-Ray trace header with xray-lambda, application registration "+strconv.FormatBool(registered),
 			func(t *testing.T) {
-				f := testutil.NewTestFixture(t)
+				f := newLambdaFixture(t)
 				f.SetEnv("OTEL_PROPAGATORS", "tracecontext,baggage,xray-lambda")
 				f.SetEnv("REGISTER_XRAY_LAMBDA", strconv.FormatBool(registered))
 
@@ -470,7 +496,7 @@ func TestLambdaFunction(t *testing.T) {
 	}
 
 	t.Run("instrumentation disabled", func(t *testing.T) {
-		f := testutil.NewTestFixture(t)
+		f := newLambdaFixture(t)
 		f.SetEnv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "aws_lambda")
 		// As in the invocation test, only the flush that follows the
 		// invocation can deliver the span. It still runs when the
