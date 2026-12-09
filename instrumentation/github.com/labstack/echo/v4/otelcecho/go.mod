@@ -3,13 +3,13 @@ module go.opentelemetry.io/otelc-contrib/instrumentation/github.com/labstack/ech
 go 1.26.0
 
 require (
-	github.com/labstack/echo/v4 v4.16.1
+	github.com/labstack/echo/v4 v4.16.3
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp v0.0.0-20261119084005-f5630b90104d
-	go.opentelemetry.io/otelc-contrib/pkg/runtime v0.0.0-20261119084005-f5630b90104d
+	go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp v0.1.0
+	go.opentelemetry.io/otelc-contrib/pkg/runtime v0.1.0
 	go.opentelemetry.io/otelc/pkg v0.1.0
 )
 

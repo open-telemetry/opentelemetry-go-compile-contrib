@@ -20,6 +20,8 @@ SHELL := /bin/bash
 TOOLS_DIR = .tools
 GO_VERSION = 1.26
 INTEGRATION_TEST_RUN ?= .
+E2E_TEST_RUN ?= .
+OTELC_VERSION ?=
 PKG_COVERAGE_THRESHOLD ?= 70
 RACE ?= 0
 RACE_FLAG := $(if $(filter 1 true,$(RACE)),-race,)
@@ -59,8 +61,22 @@ $(TOOLS)/%: $(TOOLS_DIR)/go.mod | $(TOOLS)
 	cd $(TOOLS_DIR) && \
 	GOWORK=off go build -o $@ $(PACKAGE)
 
+OTELC_PKG = go.opentelemetry.io/otelc/tool/cmd/otelc
+ifeq ($(strip $(OTELC_VERSION)),)
 OTELC = $(TOOLS)/otelc$(EXT)
-$(OTELC): PACKAGE=go.opentelemetry.io/otelc/tool/cmd/otelc
+$(OTELC): PACKAGE=$(OTELC_PKG)
+else
+# Sanitize path-like versions (e.g. branches) so OTELC stays a flat binary under $(TOOLS).
+OTELC = $(TOOLS)/otelc-$(subst /,_,$(OTELC_VERSION))$(EXT)
+export OTELC_PATH := $(OTELC)
+$(OTELC): | $(TOOLS)
+	@echo "Installing $(OTELC_PKG)@$(OTELC_VERSION) to $@..."
+	@set -euo pipefail; \
+	tmpbin=$$(mktemp -d); \
+	trap 'rm -rf "$$tmpbin"' EXIT; \
+	GOWORK=off GOBIN="$$tmpbin" go install $(OTELC_PKG)@$(OTELC_VERSION); \
+	mv "$$tmpbin/otelc$(EXT)" "$@"
+endif
 
 CROSSLINK = $(TOOLS)/crosslink$(EXT)
 $(CROSSLINK): PACKAGE=go.opentelemetry.io/build-tools/crosslink
@@ -503,7 +519,7 @@ test-latestlibbuild: build $(OTELC) ## Run LatestLibBuild tests
 	go -C "test" test -json -v -shuffle=on -timeout=20m -count=1 -tags latestlibbuild ./latestlibbuild/... 2>&1 | tee ./gotest-latestlibbuild.log
 
 .ONESHELL:
-test-latestlibrun: build $(OTELC) ## Run LatestLibRun tests (bump apps to @latest then run integration suite)
+test-latestlibrun: build $(OTELC) ## Run LatestLibRun tests (bump apps to @latest then run integration and e2e suites)
 	@echo "Bumping test apps to @latest..."
 	set -euo pipefail
 	go -C "test" test -json -v -shuffle=on -timeout=10m -count=1 -tags latestlibrun ./latestlibrun/... 2>&1 | tee ./gotest-latestlibrun.log
@@ -512,9 +528,11 @@ test-latestlibrun: build $(OTELC) ## Run LatestLibRun tests (bump apps to @lates
 	go -C "test" mod tidy
 	@echo "Running integration suite against @latest deps..."
 	$(MAKE) test-integration
+	@echo "Running e2e suite against @latest deps..."
+	$(MAKE) test-e2e
 
 .ONESHELL:
-test-versionmatrix: build $(OTELC) ## Run VersionMatrix tests (pin apps to each rule's bounds then run integration suite, once per tier)
+test-versionmatrix: build $(OTELC) ## Run VersionMatrix tests (pin apps to each rule's bounds then run integration and e2e suites, once per tier)
 	@echo "Computing version matrix tiers..."
 	set -euo pipefail
 	rm -f ./gotest-versionmatrix.log
@@ -528,6 +546,8 @@ test-versionmatrix: build $(OTELC) ## Run VersionMatrix tests (pin apps to each 
 		go -C "test" mod tidy
 		echo "Running integration suite against bound tier $$tier..."
 		$(MAKE) test-integration
+		echo "Running e2e suite against bound tier $$tier..."
+		$(MAKE) test-e2e
 	done
 
 .ONESHELL:
@@ -535,15 +555,14 @@ test-integration/coverage: go-protobuf-plugins ## Run integration tests with cov
 test-integration/coverage: build $(OTELC)
 	@echo "Running integration tests with coverage report..."
 	set -euo pipefail
-	# See test-integration: linodego builds need >20m when the suite is unsharded.
-	go -C "test" test -json -v -shuffle=on -timeout=40m -count=1 -tags integration ./integration/... -coverprofile=../coverage-integration.txt -covermode=atomic 2>&1 | tee ./gotest-integration.log
+	go -C "test" test -json -v -shuffle=on -timeout=40m -count=1 -tags integration -run '$(value INTEGRATION_TEST_RUN)' ./integration/... -coverprofile=../coverage-integration.txt -covermode=atomic 2>&1 | tee ./gotest-integration.log
 
 .ONESHELL:
 test-e2e: ## Run e2e tests
 test-e2e: build $(OTELC)
 	@echo "Running e2e tests..."
 	set -euo pipefail
-	go -C "test" test -json -v -shuffle=on -timeout=30m -count=1 -tags e2e ./e2e/... 2>&1 | tee ./gotest-e2e.log
+	go -C "test" test -json -v -shuffle=on -timeout=30m -count=1 -tags e2e -run '$(value E2E_TEST_RUN)' ./e2e/... 2>&1 | tee ./gotest-e2e.log
 
 .ONESHELL:
 test-e2e/coverage: ## Run e2e tests with coverage report
@@ -597,7 +616,7 @@ prerelease: $(MULTIMOD) ## Update module versions and go.mod files for a release
 	$(MAKE) go-mod-tidy
 
 .PHONY: release-notes
-release-notes: ## Generate and curate .github/release-notes.md (requires authenticated gh CLI)
+release-notes: ## Generate and curate .github/release-notes.md (requires authenticated gh CLI; optional TAG, TARGET_COMMITISH)
 	@set -euo pipefail; \
 	if ! command -v gh >/dev/null 2>&1; then \
 		echo "Error: 'gh' CLI is required for release-notes."; \
@@ -605,12 +624,9 @@ release-notes: ## Generate and curate .github/release-notes.md (requires authent
 	fi; \
 	remote_tags=$$(mktemp); \
 	trap 'rm -f "$$remote_tags"' EXIT; \
-	git ls-remote --tags origin > "$$remote_tags" 2>/dev/null || true; \
+	git ls-remote --tags origin > "$$remote_tags"; \
 	target="$${TARGET_COMMITISH:-$$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)}"; \
-	tag="$${TAG:-$$(go -C .github/tools run ./releasetags -versions-file "$(CURDIR)/versions.yaml" -remote-tags-file "$$remote_tags" -print-tags | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$$' | head -n1 || true)}"; \
-	if [ -z "$$tag" ]; then \
-		tag="$$(go -C .github/tools run ./releasetags -versions-file "$(CURDIR)/versions.yaml" -remote-tags-file "$$remote_tags" -print-tags | head -n1)"; \
-	fi; \
+	tag="$${TAG:-$$(go -C .github/tools run ./releasetags -versions-file "$(CURDIR)/versions.yaml" -remote-tags-file "$$remote_tags" -print-release-tag)}"; \
 	prev="$$(git tag --list --merged "$$target" 'v[0-9]*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | head -n1 || true)"; \
 	api_args=(-f "tag_name=$$tag" -f "target_commitish=$$target"); \
 	if [ -n "$$prev" ]; then \

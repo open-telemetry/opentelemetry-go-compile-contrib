@@ -124,6 +124,127 @@ func TestParseDSN_Postgres(t *testing.T) {
 			wantPort: "5432",
 			wantDB:   "my db",
 		},
+		// ---- comma separated host lists: the first host is reported ----
+		{
+			name:     "url with two hosts",
+			dsn:      "postgres://user:pass@h1:5432,h2:5433/mydb",
+			wantHost: "h1",
+			wantPort: "5432",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "url with two hosts, first has no port",
+			dsn:      "postgres://h1,h2:5433/mydb",
+			wantHost: "h1",
+			wantPort: "5432",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "libpq key value with two hosts and ports",
+			dsn:      "host=h1,h2 port=5433,5434 dbname=mydb",
+			wantHost: "h1",
+			wantPort: "5433",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "libpq empty first port keeps the default",
+			dsn:      "host=h1,h2 port=,5433 dbname=mydb",
+			wantHost: "h1",
+			wantPort: "5432",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "libpq empty first host reports no address",
+			dsn:      "host=,h2 port=5433 dbname=mydb",
+			wantHost: "",
+			wantPort: "5433",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "libpq empty first port in a repeated port keyword resets the default",
+			dsn:      "host=h1,h2 port=6543 port=,5433 dbname=db",
+			wantHost: "h1",
+			wantPort: "5432",
+			wantDB:   "db",
+		},
+		{
+			name:     "libpq empty first host in a repeated host keyword drops the earlier one",
+			dsn:      "host=old host=,standby dbname=db",
+			wantHost: "",
+			wantPort: "5432",
+			wantDB:   "db",
+		},
+		{
+			name:     "url with a port on the first host and a bare second host",
+			dsn:      "postgres://h1:6543,h2/mydb",
+			wantHost: "h1",
+			wantPort: "6543",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "url with an ipv6 first host and a host list",
+			dsn:      "postgres://[::1]:5432,h2:5433/mydb",
+			wantHost: "::1",
+			wantPort: "5432",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "url host list keeps the userinfo",
+			dsn:      "postgres://us%40er:p%2Cass@h1:6543,h2/mydb?sslmode=disable",
+			wantHost: "h1",
+			wantPort: "6543",
+			wantDB:   "mydb",
+		},
+		// ---- host and port given as query parameters ----
+		{
+			name:     "url with host and port in the query",
+			dsn:      "postgres://user@/mydb?host=dbhost&port=6543",
+			wantHost: "dbhost",
+			wantPort: "6543",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "url with unix socket directory in the query",
+			dsn:      "postgres:///mydb?host=/var/run/postgresql",
+			wantHost: "/var/run/postgresql",
+			wantPort: "5432",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "query host and port override the authority",
+			dsn:      "postgres://real:5432/mydb?host=other&port=6543",
+			wantHost: "other",
+			wantPort: "6543",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "url with percent-encoded socket dir in the query",
+			dsn:      "postgres:///mydb?host=%2Fvar%2Flib%2Fpostgresql",
+			wantHost: "/var/lib/postgresql",
+			wantPort: "5432",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "query port with an empty first entry gives the default port",
+			dsn:      "postgres://primary:6543,standby:6544/db?port=,5433",
+			wantHost: "primary",
+			wantPort: "5432",
+			wantDB:   "db",
+		},
+		{
+			name:     "query host with an empty first entry means no address",
+			dsn:      "postgres://primary:6543/db?host=,standby",
+			wantHost: "",
+			wantPort: "6543",
+			wantDB:   "db",
+		},
+		{
+			name:     "url with query port and authority host",
+			dsn:      "postgres://h1/mydb?port=6543",
+			wantHost: "h1",
+			wantPort: "6543",
+			wantDB:   "mydb",
+		},
 		{
 			name:     "libpq spaces around the equals sign",
 			dsn:      "host = replica.internal port = 5433 dbname = analytics",
@@ -413,7 +534,8 @@ func TestParseDSN_SQLite(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, driver := range []string{"sqlite3", "sqlite"} {
 				got := ParseDSN(driver, tt.dsn)
-				assert.Equal(t, "sqlite3", got.Host, "driver=%s Host should always be sqlite3", driver)
+				assert.Empty(t, got.Host, "driver=%s SQLite has no server", driver)
+				assert.Empty(t, got.Port, "driver=%s SQLite has no server", driver)
 				assert.Equal(t, tt.wantDB, got.DBName, "driver=%s DBName", driver)
 			}
 		})
@@ -564,6 +686,27 @@ func TestParseDSN_SQLServer(t *testing.T) {
 			wantDB:   "sales",
 		},
 		{
+			name:     "ado.net address key",
+			dsn:      "Address=db.example.com,14330;Database=mydb",
+			wantHost: "db.example.com",
+			wantPort: "14330",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "ado.net network address key",
+			dsn:      "Network Address=db.example.com;Database=mydb",
+			wantHost: "db.example.com",
+			wantPort: "1433",
+			wantDB:   "mydb",
+		},
+		{
+			name:     "ado.net addr key with odbc prefix",
+			dsn:      "odbc:Addr=tcp:db.example.com\\PROD,14330;Database=mydb",
+			wantHost: "db.example.com",
+			wantPort: "14330",
+			wantDB:   "mydb",
+		},
+		{
 			name:     "ado.net server with bracketed ipv6 and port",
 			dsn:      "Server=[::1],1433;Database=mydb",
 			wantHost: "::1",
@@ -687,6 +830,72 @@ func TestDSNInfo_Addr(t *testing.T) {
 	}
 }
 
+func TestDSNInfo_Endpoint(t *testing.T) {
+	tests := []struct {
+		info DSNInfo
+		want string
+	}{
+		{DSNInfo{Host: "db", Port: "5432", Transport: TransportTCP}, "db:5432"},
+		// A parser that sets no transport is read as TCP.
+		{DSNInfo{Host: "db", Port: "5432"}, "db:5432"},
+		{DSNInfo{Host: "::1", Port: "3306"}, "[::1]:3306"},
+		{DSNInfo{Host: "127.0.0.1", Port: "3306", Transport: TransportUDP}, "udp://127.0.0.1:3306"},
+		// A socket or pipe has no port, even when the parser filled one in.
+		{DSNInfo{Host: "/var/run/postgresql", Port: "5432", Transport: TransportUnix}, "unix:///var/run/postgresql"},
+		{DSNInfo{Host: `\\.\pipe\MySQL`, Transport: TransportPipe}, `pipe://\\.\pipe\MySQL`},
+		{DSNInfo{Port: "5432", Transport: TransportUnix}, ""},
+		{DSNInfo{}, ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, tt.info.Endpoint(), "%+v", tt.info)
+	}
+}
+
+func TestParseDSN_Transport(t *testing.T) {
+	tests := []struct {
+		driver, dsn  string
+		wantEndpoint string
+		wantPort     string
+		wantDB       string
+	}{
+		{"postgres", "host=db.example.com port=6432 dbname=app", "db.example.com:6432", "6432", "app"},
+		{"postgres", "postgres://db.example.com/app", "db.example.com:5432", "5432", "app"},
+		{"postgres", "host=/var/run/postgresql dbname=app", "unix:///var/run/postgresql", "5432", "app"},
+		{"postgres", "postgres:///app?host=/var/run/postgresql", "unix:///var/run/postgresql", "5432", "app"},
+		{"postgres", "host=@/var/run/postgresql dbname=app", "unix://@/var/run/postgresql", "5432", "app"},
+		// libpq connects over TCP to hostaddr, and uses host only to name the
+		// server.
+		{"postgres", "hostaddr=127.0.0.1 host=/tmp dbname=app", "127.0.0.1:5432", "5432", "app"},
+		{"postgres", "hostaddr=127.0.0.1 port=5433 dbname=app", "127.0.0.1:5433", "5433", "app"},
+		{"postgres", "host=db.example.com hostaddr=10.0.0.5 dbname=app", "db.example.com:5432", "5432", "app"},
+		{"postgres", "postgres:///app?host=/tmp&hostaddr=127.0.0.1", "127.0.0.1:5432", "5432", "app"},
+		{"postgres", "postgres://db.example.com/app?hostaddr=10.0.0.5", "db.example.com:5432", "5432", "app"},
+		{"postgres", "host='' dbname=app", "", "5432", "app"},
+		{"postgres", "dbname=app", "localhost:5432", "5432", "app"},
+		{"postgres", "host=C:/temp dbname=app", "unix://C:/temp", "5432", "app"},
+		// libpq reads a backslash in a value as an escape.
+		{"postgres", `host=C:\\temp dbname=app`, `unix://C:\temp`, "5432", "app"},
+		{"mysql", "user:pw@tcp(db.example.com:3306)/app", "db.example.com:3306", "3306", "app"},
+		{"mysql", "user:pw@udp(127.0.0.1:3306)/app", "udp://127.0.0.1:3306", "3306", "app"},
+		{"mysql", "user:pw@unix(/tmp/mysql.sock)/app", "unix:///tmp/mysql.sock", "", "app"},
+		{"mysql", "user:pw@unix(./mysql.sock)/app", "unix://./mysql.sock", "", "app"},
+		{"mysql", "user:pw@unix(mysql.sock)/app", "unix://mysql.sock", "", "app"},
+		{"mysql", "user:pw@unix(/tmp/db:1/mysql.sock)/app", "unix:///tmp/db:1/mysql.sock", "", "app"},
+		{"mysql", `user:pw@pipe(\\.\pipe\MySQL)/app`, `pipe://\\.\pipe\MySQL`, "", "app"},
+		{"mysql", "unix:/tmp/mysql.sock/app?tls=a/b", "unix:///tmp/mysql.sock", "", "app"},
+		{"mysql", "user:pass@tcp:3306/app", "localhost:3306", "3306", "app"},
+		{"sqlite3", "file:test.db?cache=shared", "", "", "test.db"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.driver+" "+tt.dsn, func(t *testing.T) {
+			got := ParseDSN(tt.driver, tt.dsn)
+			assert.Equal(t, tt.wantEndpoint, got.Endpoint())
+			assert.Equal(t, tt.wantPort, got.Port)
+			assert.Equal(t, tt.wantDB, got.DBName)
+		})
+	}
+}
+
 func TestParseDbName(t *testing.T) {
 	tests := []struct {
 		name string
@@ -736,7 +945,7 @@ func TestParseDSN_SQLitePreviouslyFailing(t *testing.T) {
 	// DBName="" because ParseDbName found no '/' in the string.
 	got := ParseDSN("sqlite3", "file:test.db?cache=shared")
 	assert.Equal(t, "test.db", got.DBName, "DBName must be the filename, not empty")
-	assert.Equal(t, "sqlite3", got.Host)
+	assert.Empty(t, got.Host)
 }
 
 func TestParseDSN_PostgresLibpqPreviouslyFailing(t *testing.T) {

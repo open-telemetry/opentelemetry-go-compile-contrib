@@ -176,6 +176,11 @@ func TestKafkaRequestTraceAttrs_MultipleBrokers(t *testing.T) {
 		{"host and port", "broker-1:9092,broker-2:9093", "broker-1", 9092},
 		{"IPv6", "[2001:db8::1]:9092,[2001:db8::2]:9092", "2001:db8::1", 9092},
 		{"no port", "broker-1,broker-2", "broker-1", 0},
+		{"highest port", "broker-1:65535", "broker-1", 65535},
+		{"port above 65535", "broker-1:65536", "broker-1", 0},
+		{"port far out of range", "broker-1:99999,broker-2:9092", "broker-1", 0},
+		{"port zero", "broker-1:0", "broker-1", 0},
+		{"non-numeric port", "broker-1:kafka", "broker-1", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

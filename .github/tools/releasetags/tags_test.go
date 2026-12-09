@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func writeVersionsFile(t *testing.T, content string) string {
@@ -34,7 +36,7 @@ func TestPlanReleaseSingleSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("planRelease failed: %v", err)
 	}
-	if plan.BranchSuffix != "v2.1.0-rc.1" || plan.ReleaseTag != "v2.1.0-rc.1" || plan.ReleaseTitle != "v2.1.0-rc.1" {
+	if plan.ReleaseTag != "v2.1.0-rc.1" || plan.ReleaseTitle != "v2.1.0-rc.1" {
 		t.Errorf("unexpected metadata: %+v", plan)
 	}
 	if !plan.IsPrerelease || plan.ModuleSetsCSV() != "contrib-all" {
@@ -76,7 +78,7 @@ func TestPlanReleaseMultiSetAndSkipping(t *testing.T) {
 		if plan.ModuleSetsCSV() != "contrib-all,experimental-foo" {
 			t.Errorf("ModuleSetsCSV = %q, want contrib-all,experimental-foo", plan.ModuleSetsCSV())
 		}
-		if plan.BranchSuffix != "v0.5.0" || plan.ReleaseTag != "v0.5.0" || plan.ReleaseTitle != "v0.5.0/v0.1.0" {
+		if plan.ReleaseTag != "v0.5.0" || plan.ReleaseTitle != "v0.5.0/v0.1.0" {
 			t.Errorf("unexpected metadata: %+v", plan)
 		}
 	})
@@ -91,8 +93,7 @@ func TestPlanReleaseMultiSetAndSkipping(t *testing.T) {
 		if err != nil {
 			t.Fatalf("planRelease failed: %v", err)
 		}
-		if plan.BranchSuffix != "experimental-foo/v0.1.0" ||
-			plan.ReleaseTag != "instrumentation/foo/otelcfoo/v0.1.0" ||
+		if plan.ReleaseTag != "instrumentation/foo/otelcfoo/v0.1.0" ||
 			plan.ReleaseTitle != "v0.1.0" {
 			t.Errorf("unexpected metadata: %+v", plan)
 		}
@@ -106,7 +107,7 @@ func TestPlanReleaseMultiSetAndSkipping(t *testing.T) {
 			"instrumentation/foo/otelcfoo/v0.1.0": "bbbb2222",
 		}
 		if _, err := planRelease(vFile, remoteTags, "bbbb2222", false); err == nil {
-			t.Fatal("expected error in prepare mode when all tags already exist")
+			t.Fatal("expected error when -allow-all-at-head is false and all tags already exist")
 		}
 		plan, err := planRelease(vFile, remoteTags, "bbbb2222", true)
 		if err != nil || plan.ModuleSetsCSV() != "experimental-foo" {
@@ -117,6 +118,38 @@ func TestPlanReleaseMultiSetAndSkipping(t *testing.T) {
 	t.Run("inconsistent tags across commits errors", func(t *testing.T) {
 		if _, err := planRelease(vFile, map[string]string{"v0.5.0": "aaaa1111"}, "bbbb2222", true); err == nil {
 			t.Fatal("expected error for inconsistent remote tags")
+		}
+	})
+
+	t.Run("partial push at HEAD includes remaining set", func(t *testing.T) {
+		remoteTags := map[string]string{"v0.5.0": "bbbb2222"}
+		plan, err := planRelease(vFile, remoteTags, "bbbb2222", false)
+		if err != nil || !strings.Contains(plan.ModuleSetsCSV(), "contrib-all") {
+			t.Fatalf("expected contrib-all pending, got err=%v plan=%+v", err, plan)
+		}
+	})
+
+	t.Run("invalid semver errors", func(t *testing.T) {
+		badFile := writeVersionsFile(t, `module-sets:
+  contrib-all:
+    version: not-a-semver
+    modules:
+      - go.opentelemetry.io/otelc-contrib
+`)
+		if _, err := planRelease(badFile, map[string]string{}, "", false); err == nil {
+			t.Fatal("expected error for invalid semver")
+		}
+	})
+
+	t.Run("bad module prefix errors", func(t *testing.T) {
+		badFile := writeVersionsFile(t, `module-sets:
+  contrib-all:
+    version: v0.1.0
+    modules:
+      - example.com/other/module
+`)
+		if _, err := planRelease(badFile, map[string]string{}, "", false); err == nil {
+			t.Fatal("expected error for bad module prefix")
 		}
 	})
 }
@@ -147,7 +180,6 @@ func TestLoadRemoteTagsAndWriteGitHubOutput(t *testing.T) {
 	outFile := filepath.Join(dir, "github-output.txt")
 	plan := releasePlan{
 		Sets:         []plannedModuleSet{{Name: "contrib-all", Version: "v0.1.0", HasRoot: true}},
-		BranchSuffix: "v0.1.0",
 		ReleaseTag:   "v0.1.0",
 		ReleaseTitle: "v0.1.0",
 	}
@@ -159,11 +191,9 @@ func TestLoadRemoteTagsAndWriteGitHubOutput(t *testing.T) {
 		t.Fatal(readErr)
 	}
 	for _, wantLine := range []string{
-		"branch_suffix=v0.1.0",
 		"release_tag=v0.1.0",
 		"release_title=v0.1.0",
 		"is_prerelease=false",
-		"module_sets=contrib-all",
 	} {
 		if !strings.Contains(string(got), wantLine) {
 			t.Errorf("missing %q in github output:\n%s", wantLine, string(got))
@@ -177,11 +207,24 @@ func TestPlanReleaseAgainstRepo(t *testing.T) {
 		t.Skipf("versions.yaml not found at %s: %v", versionsFile, err)
 	}
 
+	data, err := os.ReadFile(versionsFile)
+	if err != nil {
+		t.Fatalf("reading versions.yaml: %v", err)
+	}
+	var cfg versionsConfig
+	if unmarshalErr := yaml.Unmarshal(data, &cfg); unmarshalErr != nil {
+		t.Fatalf("parsing versions.yaml: %v", unmarshalErr)
+	}
+	expectedCount := 0
+	for _, modSet := range cfg.ModuleSets {
+		expectedCount += len(modSet.Modules)
+	}
+
 	plan, err := planRelease(versionsFile, map[string]string{}, "", false)
 	if err != nil {
 		t.Fatalf("planRelease on repo failed: %v", err)
 	}
-	if len(plan.Tags) < 35 {
-		t.Errorf("expected at least 35 tags in contrib-all, got %d", len(plan.Tags))
+	if len(plan.Tags) != expectedCount {
+		t.Errorf("expected %d tags from versions.yaml, got %d", expectedCount, len(plan.Tags))
 	}
 }
