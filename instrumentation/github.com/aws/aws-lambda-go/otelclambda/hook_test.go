@@ -42,10 +42,6 @@ const (
 	testTraceID     = "4bf92f3577b34da6a3ce929d0e0e4736"
 	testSpanID      = "00f067aa0ba902b7"
 	testTraceparent = "00-" + testTraceID + "-" + testSpanID + "-01"
-
-	testXRayHeader  = "Root=1-5759e988-bd862e3fe1be46a994272793;Parent=53995c3f42cd8ad8;Sampled=1"
-	testXRayTraceID = "5759e988bd862e3fe1be46a994272793"
-	testXRaySpanID  = "53995c3f42cd8ad8"
 )
 
 // logRecorder keeps the log records the SDK hands to its processors.
