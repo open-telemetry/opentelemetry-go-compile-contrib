@@ -360,8 +360,11 @@ func TestDBClient(t *testing.T) {
 			driverName string
 			dsn        string
 			wantAddr   string
-			wantPort   int64
+			wantPort   int64 // 0: server.port must be absent
 			wantDb     string
+			// transport is the expected network.transport. Empty means
+			// the attribute must be absent.
+			transport string
 		}{
 			{
 				name:       "MySQL standard tcp",
@@ -370,6 +373,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "127.0.0.1",
 				wantPort:   3306,
 				wantDb:     "inventory",
+				transport:  "tcp",
 			},
 			{
 				name:       "Postgres URL format with port",
@@ -378,6 +382,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "localhost",
 				wantPort:   5432,
 				wantDb:     "reporting",
+				transport:  "tcp",
 			},
 			{
 				name:       "Postgres URL format default port",
@@ -386,6 +391,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "localhost",
 				wantPort:   5432,
 				wantDb:     "reporting",
+				transport:  "tcp",
 			},
 			{
 				name:       "SQL Server URL format",
@@ -394,6 +400,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "localhost",
 				wantPort:   1433,
 				wantDb:     "master",
+				transport:  "tcp",
 			},
 			{
 				// Regression test for #1131: the address/database separator
@@ -408,12 +415,44 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "/tmp/mysql.sock",
 				wantPort:   0,
 				wantDb:     "inventory",
+				transport:  "unix",
 			},
 			{
+				// A socket gets no server.port: libpq only uses the port to
+				// name the socket file.
+				name:       "Postgres unix socket directory",
+				driverName: "postgres",
+				dsn:        "host=/var/run/postgresql dbname=reporting",
+				wantAddr:   "/var/run/postgresql",
+				wantPort:   0,
+				wantDb:     "reporting",
+				transport:  "unix",
+			},
+			{
+				name:       "MySQL named pipe",
+				driverName: "mysql",
+				dsn:        `user:pass@pipe(\\.\pipe\MySQL)/inventory`,
+				wantAddr:   `\\.\pipe\MySQL`,
+				wantPort:   0,
+				wantDb:     "inventory",
+				transport:  "pipe",
+			},
+			{
+				name:       "MySQL udp",
+				driverName: "mysql",
+				dsn:        "user:pass@udp(127.0.0.1:3306)/inventory",
+				wantAddr:   "127.0.0.1",
+				wantPort:   3306,
+				wantDb:     "inventory",
+				transport:  "udp",
+			},
+			{
+				// SQLite runs inside the application: there is no server,
+				// so no server.address and no network.transport.
 				name:       "SQLite3 local file",
 				driverName: "sqlite3",
 				dsn:        "file:test.db?cache=shared",
-				wantAddr:   "sqlite3",
+				wantAddr:   "",
 				wantPort:   0,
 				wantDb:     "test.db",
 			},
@@ -435,6 +474,14 @@ func TestDBClient(t *testing.T) {
 					tt.wantAddr, tt.wantPort,
 					tt.wantDb,
 				)
+				if tt.wantPort == 0 {
+					testutil.RequireNoAttribute(t, span, string(semconv.ServerPortKey))
+				}
+				if tt.transport == "" {
+					testutil.RequireNoAttribute(t, span, string(semconv.NetworkTransportKey))
+				} else {
+					testutil.RequireAttribute(t, span, string(semconv.NetworkTransportKey), tt.transport)
+				}
 			})
 		}
 	})

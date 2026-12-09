@@ -4,6 +4,7 @@
 package semconv
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,7 +64,7 @@ func TestDbClientRequestTraceAttrs(t *testing.T) {
 			req: DatabaseSqlRequest{
 				OpType:     "SELECT",
 				Sql:        "SELECT * FROM items",
-				Endpoint:   "sqlite3",
+				Endpoint:   "",
 				DriverName: "sqlite3",
 				Dsn:        "file:test.db",
 				DbName:     "test",
@@ -72,8 +73,6 @@ func TestDbClientRequestTraceAttrs(t *testing.T) {
 				"db.system.name":    "sqlite",
 				"db.operation.name": "SELECT",
 				"db.namespace":      "test",
-				"server.address":    "sqlite3",
-				"network.transport": "tcp",
 				"db.query.text":     "SELECT * FROM items",
 			},
 		},
@@ -82,7 +81,7 @@ func TestDbClientRequestTraceAttrs(t *testing.T) {
 			req: DatabaseSqlRequest{
 				OpType:     "SELECT",
 				Sql:        "SELECT * FROM items",
-				Endpoint:   "sqlite",
+				Endpoint:   "",
 				DriverName: "sqlite",
 				Dsn:        "file:test.db",
 				DbName:     "test",
@@ -91,8 +90,6 @@ func TestDbClientRequestTraceAttrs(t *testing.T) {
 				"db.system.name":    "sqlite",
 				"db.operation.name": "SELECT",
 				"db.namespace":      "test",
-				"server.address":    "sqlite",
-				"network.transport": "tcp",
 				"db.query.text":     "SELECT * FROM items",
 			},
 		},
@@ -150,8 +147,6 @@ func TestDbClientRequestTraceAttrs(t *testing.T) {
 				"db.system.name":    "other_sql",
 				"db.operation.name": "",
 				"db.namespace":      "",
-				"server.address":    "",
-				"network.transport": "tcp",
 				"db.query.text":     "",
 			},
 		},
@@ -214,6 +209,44 @@ func TestDbClientRequestTraceAttrs(t *testing.T) {
 				"db.query.text":     "SELECT 1",
 			},
 		},
+		{
+			name: "mysql unix socket",
+			req: DatabaseSqlRequest{
+				OpType:     "SELECT",
+				Sql:        "SELECT 1",
+				Endpoint:   "unix:///tmp/mysql.sock",
+				DriverName: "mysql",
+				Dsn:        "user:pass@unix(/tmp/mysql.sock)/testdb",
+				DbName:     "testdb",
+			},
+			expected: map[string]any{
+				"db.system.name":    "mysql",
+				"db.operation.name": "SELECT",
+				"db.namespace":      "testdb",
+				"server.address":    "/tmp/mysql.sock",
+				"network.transport": "unix",
+				"db.query.text":     "SELECT 1",
+			},
+		},
+		{
+			name: "postgres unix socket directory",
+			req: DatabaseSqlRequest{
+				OpType:     "SELECT",
+				Sql:        "SELECT 1",
+				Endpoint:   "unix:///var/run/postgresql",
+				DriverName: "postgres",
+				Dsn:        "host=/var/run/postgresql dbname=testdb",
+				DbName:     "testdb",
+			},
+			expected: map[string]any{
+				"db.system.name":    "postgresql",
+				"db.operation.name": "SELECT",
+				"db.namespace":      "testdb",
+				"server.address":    "/var/run/postgresql",
+				"network.transport": "unix",
+				"db.query.text":     "SELECT 1",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -228,11 +261,54 @@ func TestDbClientRequestTraceAttrs(t *testing.T) {
 				attrMap[string(attr.Key)] = attr.Value.AsInterface()
 			}
 
-			for key, expectedVal := range tt.expected {
-				actualVal, ok := attrMap[key]
-				require.True(t, ok, "expected attribute %s not found, got attrs: %v", key, attrMap)
-				assert.Equal(t, expectedVal, actualVal, "attribute %s value mismatch", key)
+			// Compare the whole set, so an attribute that must be absent
+			// (server.address for SQLite) fails the test when present.
+			assert.Equal(t, tt.expected, attrMap)
+		})
+	}
+}
+
+// TestDbClientRequestTraceAttrs_Endpoint covers each endpoint form that
+// dsnparse.DSNInfo.Endpoint returns.
+func TestDbClientRequestTraceAttrs_Endpoint(t *testing.T) {
+	tests := []struct {
+		endpoint string
+		want     map[string]any
+	}{
+		{endpoint: "", want: map[string]any{}},
+		{endpoint: UnknownServerAddress, want: map[string]any{"server.address": "unknown"}},
+		{endpoint: "db.example.com", want: map[string]any{
+			"server.address": "db.example.com", "network.transport": "tcp",
+		}},
+		{endpoint: "db.example.com:5432", want: map[string]any{
+			"server.address": "db.example.com", "server.port": int64(5432), "network.transport": "tcp",
+		}},
+		{endpoint: "[::1]:3306", want: map[string]any{
+			"server.address": "::1", "server.port": int64(3306), "network.transport": "tcp",
+		}},
+		{endpoint: "udp://127.0.0.1:3306", want: map[string]any{
+			"server.address": "127.0.0.1", "server.port": int64(3306), "network.transport": "udp",
+		}},
+		{endpoint: "unix:///tmp/db:1/mysql.sock", want: map[string]any{
+			"server.address": "/tmp/db:1/mysql.sock", "network.transport": "unix",
+		}},
+		{endpoint: "unix://@/var/run/postgresql", want: map[string]any{
+			"server.address": "@/var/run/postgresql", "network.transport": "unix",
+		}},
+		{endpoint: `pipe://\\.\pipe\MySQL`, want: map[string]any{
+			"server.address": `\\.\pipe\MySQL`, "network.transport": "pipe",
+		}},
+	}
+	server := []string{"server.address", "server.port", "network.transport"}
+	for _, tt := range tests {
+		t.Run(tt.endpoint, func(t *testing.T) {
+			got := map[string]any{}
+			for _, attr := range DbClientRequestTraceAttrs(DatabaseSqlRequest{Endpoint: tt.endpoint}) {
+				if slices.Contains(server, string(attr.Key)) {
+					got[string(attr.Key)] = attr.Value.AsInterface()
+				}
 			}
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
