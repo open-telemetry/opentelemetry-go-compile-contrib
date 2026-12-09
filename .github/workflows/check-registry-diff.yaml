@@ -8,6 +8,10 @@ on:
       - '.tools/cmd/gen-metadata/**'
       - '.tools/yamlfmt'
       - 'instrumentation/**/semconv/**'
+      - 'instrumentation/**/otelc.yaml'
+      - 'instrumentation/**/otelc.yml'
+      - 'instrumentation/**/*.otelc.yaml'
+      - 'instrumentation/**/*.otelc.yml'
       - 'instrumentation/**/metadata.yaml'
       - 'pkg/otelcconv/**'
       - '.semconv-version'
@@ -21,6 +25,10 @@ on:
       - '.tools/cmd/gen-metadata/**'
       - '.tools/yamlfmt'
       - 'instrumentation/**/semconv/**'
+      - 'instrumentation/**/otelc.yaml'
+      - 'instrumentation/**/otelc.yml'
+      - 'instrumentation/**/*.otelc.yaml'
+      - 'instrumentation/**/*.otelc.yml'
       - 'instrumentation/**/metadata.yaml'
       - 'pkg/otelcconv/**'
       - '.semconv-version'
@@ -120,6 +128,20 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      # Simple check that works while every *otelc.yaml sits in its go.mod root;
+      # otelc itself reads metadata.yaml from the module's go.mod directory.
+      - name: Check every otelc.yaml has a metadata.yaml
+        run: |
+          missing=0
+          while IFS= read -r -d '' rule; do
+            dir=$(dirname "$rule")
+            if [ ! -f "$dir/metadata.yaml" ]; then
+              echo "::error::Missing $dir/metadata.yaml for $rule"
+              missing=1
+            fi
+          done < <(find instrumentation -type f \( -name 'otelc.yaml' -o -name 'otelc.yml' -o -name '*.otelc.yaml' -o -name '*.otelc.yml' \) -print0)
+          exit "$missing"
 
       - name: Check pkg/otelcconv and metadata.yaml are up to date
         run: |
