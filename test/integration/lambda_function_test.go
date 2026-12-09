@@ -200,6 +200,21 @@ func startLambdaFunction(f *testutil.TestFixture, api *lambdaRuntimeAPI) {
 	f.Start("lambdafunction")
 }
 
+// startDownstream starts the service that the function calls, see
+// callDownstream in the test app, and passes its URL to the function.
+// onRequest, when not nil, sees each request.
+func startDownstream(t *testing.T, f *testutil.TestFixture, onRequest func(*http.Request)) {
+	t.Helper()
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if onRequest != nil {
+			onRequest(r)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(downstream.Close)
+	f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+}
+
 func lambdaServerSpan(t *testing.T, f *testutil.TestFixture, requestID string) ptrace.Span {
 	t.Helper()
 	return testutil.RequireSpan(t, f.Traces(),
@@ -234,11 +249,7 @@ func TestLambdaFunction(t *testing.T) {
 		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
 		f.SetEnv("OTEL_BSP_SCHEDULE_DELAY", "600000")
 
-		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		t.Cleanup(downstream.Close)
-		f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+		startDownstream(t, f, nil)
 
 		api := startLambdaRuntimeAPI(t)
 		startLambdaFunction(f, api)
@@ -340,27 +351,16 @@ func TestLambdaFunction(t *testing.T) {
 		require.Equal(t, ptrace.SpanKindServer, span.Kind())
 		requireLambdaRemoteParent(t, span, lambdaRemoteTraceID, lambdaRemoteSpanID)
 		requireLambdaInvocationAttrs(t, span, "http")
+		testutil.RequireHTTPServerSemconv(t, span, "GET", "/items/42", "https", http.StatusOK, 443,
+			"203.0.113.7", "integration-test", "1.1", "abc123.execute-api.us-east-1.amazonaws.com")
 		testutil.RequireAttribute(t, span, "http.route", "/items/{id}")
-		testutil.RequireAttribute(t, span, "http.request.method", "GET")
-		testutil.RequireAttribute(t, span, "http.response.status_code", int64(http.StatusOK))
-		testutil.RequireAttribute(t, span, "url.path", "/items/42")
 		testutil.RequireAttribute(t, span, "url.query", "verbose=true")
-		testutil.RequireAttribute(t, span, "url.scheme", "https")
-		testutil.RequireAttribute(t, span, "server.address", "abc123.execute-api.us-east-1.amazonaws.com")
-		testutil.RequireAttribute(t, span, "server.port", int64(443))
-		testutil.RequireAttribute(t, span, "client.address", "203.0.113.7")
-		testutil.RequireAttribute(t, span, "user_agent.original", "integration-test")
-		testutil.RequireAttribute(t, span, "network.protocol.version", "1.1")
 	})
 
 	t.Run("function URL with a streamed response", func(t *testing.T) {
 		f := newLambdaFixture(t)
 		f.SetEnv("STREAM_RESPONSE", "true")
-		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		t.Cleanup(downstream.Close)
-		f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+		startDownstream(t, f, nil)
 		api := startLambdaRuntimeAPI(t)
 		startLambdaFunction(f, api)
 
@@ -468,12 +468,9 @@ func TestLambdaFunction(t *testing.T) {
 				f.SetEnv("REGISTER_XRAY_LAMBDA", strconv.FormatBool(registered))
 
 				xrayHeaders := make(chan string, 1)
-				downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				startDownstream(t, f, func(r *http.Request) {
 					xrayHeaders <- r.Header.Get("X-Amzn-Trace-Id")
-					w.WriteHeader(http.StatusNoContent)
-				}))
-				t.Cleanup(downstream.Close)
-				f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+				})
 
 				api := startLambdaRuntimeAPI(t)
 				startLambdaFunction(f, api)
@@ -505,11 +502,7 @@ func TestLambdaFunction(t *testing.T) {
 		f.SetEnv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "false")
 		f.SetEnv("OTEL_BSP_SCHEDULE_DELAY", "600000")
 
-		downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		t.Cleanup(downstream.Close)
-		f.SetEnv("DOWNSTREAM_URL", downstream.URL)
+		startDownstream(t, f, nil)
 
 		api := startLambdaRuntimeAPI(t)
 		startLambdaFunction(f, api)
