@@ -5,7 +5,10 @@ on:
     paths:
       - 'schemas/**'
       - 'scripts/semconv/**'
+      - '.tools/cmd/gen-metadata/**'
+      - '.tools/yamlfmt'
       - 'instrumentation/**/semconv/**'
+      - 'instrumentation/**/metadata.yaml'
       - 'pkg/otelcconv/**'
       - '.semconv-version'
   push:
@@ -15,7 +18,10 @@ on:
     paths:
       - 'schemas/**'
       - 'scripts/semconv/**'
+      - '.tools/cmd/gen-metadata/**'
+      - '.tools/yamlfmt'
       - 'instrumentation/**/semconv/**'
+      - 'instrumentation/**/metadata.yaml'
       - 'pkg/otelcconv/**'
       - '.semconv-version'
 
@@ -115,12 +121,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Check pkg/otelcconv is up to date
+      - name: Check pkg/otelcconv and metadata.yaml are up to date
         run: |
-          # Regenerates pkg/otelcconv from the attributes declared with `id:`
-          # in schemas/otelc-contrib/ and fails if the committed file differs.
+          # Regenerates pkg/otelcconv and instrumentation/**/metadata.yaml telemetry
+          # from schemas/otelc-contrib/ and fails if any committed file differs.
           make generate
-          if ! git diff --exit-code -- pkg/otelcconv; then
-            echo "::error::pkg/otelcconv is out of date. Run 'make generate' and commit the result."
+          if ! git diff --exit-code -- pkg/otelcconv instrumentation/; then
+            echo "::error::Generated pkg/otelcconv or instrumentation/**/metadata.yaml is out of date. Run 'make generate' and commit the result."
             exit 1
           fi

@@ -13,7 +13,7 @@ SHELL := /bin/bash
         test-unit/coverage test-unit/pkg/coverage test-unit/instrumentation/coverage \
         check-coverage test-integration/coverage test-e2e/coverage test-latestlibbuild test-latestlibrun test-versionmatrix test-workflows \
         weaver-install tidy/test-apps \
-        fetch-upstream-semconv lint-schema generate \
+        fetch-upstream-semconv lint-schema generate generate/metadata \
         govulncheck govulncheck/instrumentation
 
 # Constant variables
@@ -108,6 +108,10 @@ $(CHECKMAKE): PACKAGE=github.com/checkmake/checkmake/cmd/checkmake
 
 GOVULNCHECK = $(TOOLS)/govulncheck$(EXT)
 $(GOVULNCHECK): PACKAGE=golang.org/x/vuln/cmd/govulncheck
+
+GEN_METADATA = $(TOOLS)/gen-metadata$(EXT)
+$(GEN_METADATA): PACKAGE=go.opentelemetry.io/otelc-contrib/.tools/cmd/gen-metadata
+$(GEN_METADATA): $(wildcard $(TOOLS_DIR)/cmd/gen-metadata/*.go)
 
 # Phony targets to build tools from .tools module (no go install; binaries in .bin/)
 otelc: $(OTELC) ## Build otelc from .tools
@@ -737,10 +741,16 @@ lint-schema: fetch-upstream-semconv
 lint/semantic-conventions: ## Validate the otelc semantic-convention registry (schemas/otelc-contrib/) with OTel Weaver
 lint/semantic-conventions: lint-schema
 
-generate: ## Generate pkg/otelcconv from the attributes declared with `id:` in schemas/otelc-contrib/
-generate: fetch-upstream-semconv
+generate: ## Generate pkg/otelcconv and instrumentation/**/metadata.yaml telemetry from schemas/otelc-contrib/
+generate: fetch-upstream-semconv generate/metadata
 	@scripts/semconv/generate.sh $(OCI_BIN) $(WEAVER_IMAGE) "$(OTELC_REGISTRY_DIR)" \
-		"$(CURDIR)/schemas/templates/registry" "$(CURDIR)/pkg/otelcconv"
+		"$(CURDIR)/schemas/templates/registry" go "$(CURDIR)/pkg/otelcconv"
+
+generate/metadata: ## Generate telemetry: blocks in instrumentation/**/metadata.yaml from schemas/otelc-contrib/
+generate/metadata: fetch-upstream-semconv $(GEN_METADATA) $(YAMLFMT)
+	@scripts/semconv/generate.sh $(OCI_BIN) $(WEAVER_IMAGE) "$(OTELC_REGISTRY_DIR)" \
+		"$(CURDIR)/schemas/templates/registry" metadata "$(CURDIR)" "$(GEN_METADATA)"
+	@$(YAMLFMT) -conf .tools/yamlfmt -dstar 'instrumentation/**/metadata.yaml'
 
 semantic-conventions/diff: ## Generate diff between current version and latest (non-blocking informational check)
 semantic-conventions/diff: weaver-install

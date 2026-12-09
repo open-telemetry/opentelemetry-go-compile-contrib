@@ -1,0 +1,14 @@
+name: instrumentation-go-opentelemetry-io-otel-sdk-trace-otelctrace
+display_name: OpenTelemetry SDK Trace GLS Chain
+description: Internal compile-time hook that maintains active span chains in goroutine-local storage (GLS) for implicit context
+  propagation.
+group: go.opentelemetry.io/otel
+target_module: go.opentelemetry.io/otel/sdk
+instrumentation_type: sdk_component
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace"
+hidden: true

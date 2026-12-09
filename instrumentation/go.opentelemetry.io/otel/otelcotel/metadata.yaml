@@ -1,0 +1,14 @@
+name: instrumentation-go-opentelemetry-io-otel-otelcotel
+display_name: OpenTelemetry Global TracerProvider Guard
+description: Internal compile-time guard that prevents application code from replacing the global TracerProvider initialized
+  by otelc.
+group: go.opentelemetry.io/otel
+target_module: go.opentelemetry.io/otel
+instrumentation_type: sdk_component
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/otelcotel"
+hidden: true

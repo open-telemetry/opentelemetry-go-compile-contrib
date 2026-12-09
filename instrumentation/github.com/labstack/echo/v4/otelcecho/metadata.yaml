@@ -1,0 +1,14 @@
+name: instrumentation-github-com-labstack-echo-v4-otelcecho
+display_name: Echo v4
+description: Compile-time OpenTelemetry instrumentation for github.com/labstack/echo/v4 that enriches enclosing net/http server
+  spans with http.route and error status.
+target_module: github.com/labstack/echo/v4
+instrumentation_type: wrapper
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/labstack/echo/v4/otelcecho"
+semantic_conventions:
+  - HTTP_SERVER_SPANS
