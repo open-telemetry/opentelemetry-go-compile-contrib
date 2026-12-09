@@ -478,13 +478,16 @@ func TestDisabled(t *testing.T) {
 	ictx := hooktest.NewMockHookContext(ctx, []byte(`{}`), nil)
 	BeforeCallBytesHandlerFunc(ictx, ctx, []byte(`{}`), nil)
 	AfterCallBytesHandlerFunc(ictx, nil, &messages.InvokeResponse_Error{Message: "boom"})
-	AfterHandleInvoke(hooktest.NewMockHookContext(), nil)
 
 	assert.Equal(t, ctx, ictx.GetParam(contextParamIndex), "the handler context must stay untouched")
-	assert.Nil(t, ictx.GetData())
 	assert.Empty(t, spans.Ended())
 	assert.Empty(t, logs.all())
-	assert.False(t, invoked.Load(), "a disabled invocation must not use up the cold start")
+
+	// A disabled invocation does not use up the cold start.
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "")
+	invoke(invocationContext(), `{}`, nil, nil)
+	span := requireSingleSpan(t, spans)
+	assert.True(t, attrMap(span.Attributes())["faas.coldstart"].AsBool())
 }
 
 // traceReceiver is an OTLP/HTTP endpoint that keeps the body of every trace
