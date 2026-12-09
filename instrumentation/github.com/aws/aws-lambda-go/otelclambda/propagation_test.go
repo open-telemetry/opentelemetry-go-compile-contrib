@@ -4,7 +4,6 @@
 package awslambda
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"testing"
@@ -165,7 +164,7 @@ func TestInvocationParentFromLambdaAwarePropagator(t *testing.T) {
 		propagation.TraceContext{}, lambdaTracePropagator{},
 	))
 
-	invoke(withLambdaTrace(invocationContext()), sqsEvent, bytes.NewBufferString(`null`), nil)
+	invoke(withLambdaTrace(invocationContext()), sqsEvent, nil, nil)
 
 	span := requireSingleSpan(t, spans)
 	assert.Equal(t, lambdaTraceID, span.SpanContext().TraceID().String())

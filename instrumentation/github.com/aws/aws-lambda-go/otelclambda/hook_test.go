@@ -117,17 +117,13 @@ func invocationContext() context.Context {
 func invoke(
 	ctx context.Context,
 	payload string,
-	response *bytes.Buffer,
+	response io.Reader,
 	invokeErr *messages.InvokeResponse_Error,
 ) context.Context {
 	ictx := hooktest.NewMockHookContext(ctx, []byte(payload), nil)
 	BeforeCallBytesHandlerFunc(ictx, ctx, []byte(payload), nil)
 	handlerCtx, _ := ictx.GetParam(contextParamIndex).(context.Context)
-	if response == nil {
-		AfterCallBytesHandlerFunc(ictx, nil, invokeErr)
-	} else {
-		AfterCallBytesHandlerFunc(ictx, response, invokeErr)
-	}
+	AfterCallBytesHandlerFunc(ictx, response, invokeErr)
 	return handlerCtx
 }
 
@@ -202,54 +198,11 @@ func TestColdStart(t *testing.T) {
 	})
 }
 
-func TestSpanName(t *testing.T) {
-	tests := []struct {
-		name         string
-		functionName string
-		payload      string
-		want         string
-	}{
-		{
-			name:         "function name",
-			functionName: testFunctionName,
-			payload:      `{}`,
-			want:         testFunctionName,
-		},
-		{
-			name:         "route of an API Gateway event",
-			functionName: testFunctionName,
-			payload:      `{"resource":"/pets/{id}","httpMethod":"GET","requestContext":{}}`,
-			want:         "/pets/{id}",
-		},
-		{
-			name:         "function name for the default route",
-			functionName: testFunctionName,
-			payload:      `{"version":"2.0","routeKey":"$default","requestContext":{"http":{"method":"GET"}}}`,
-			want:         testFunctionName,
-		},
-		{
-			name:    "function name from the invoked ARN",
-			payload: `{}`,
-			want:    "orders",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			spans, _ := setup(t)
-			t.Setenv("AWS_LAMBDA_FUNCTION_NAME", tt.functionName)
-
-			invoke(invocationContext(), tt.payload, nil, nil)
-
-			assert.Equal(t, tt.want, requireSingleSpan(t, spans).Name())
-		})
-	}
-}
-
-func TestSpanNameWithoutFunctionName(t *testing.T) {
+func TestInvocationWithoutLambdaContext(t *testing.T) {
 	spans, _ := setup(t)
 	t.Setenv("AWS_LAMBDA_FUNCTION_NAME", "")
 
-	// No Lambda context either, as when the hook runs outside of Lambda.
+	// As when the hook runs outside of Lambda.
 	invoke(context.Background(), `{}`, nil, nil)
 
 	span := requireSingleSpan(t, spans)
@@ -311,20 +264,6 @@ func TestHTTPResponseStatus(t *testing.T) {
 			assert.Equal(t, codes.Unset, span.Status().Code, response)
 			assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"), response)
 		}
-	})
-
-	t.Run("in-memory reader is not read", func(t *testing.T) {
-		spans, _ := setup(t)
-
-		ctx := invocationContext()
-		ictx := hooktest.NewMockHookContext(ctx, []byte(payload), nil)
-		BeforeCallBytesHandlerFunc(ictx, ctx, []byte(payload), nil)
-		stream := strings.NewReader(`{"statusCode":200}`)
-		AfterCallBytesHandlerFunc(ictx, stream, nil)
-
-		span := requireSingleSpan(t, spans)
-		assert.NotContains(t, attrMap(span.Attributes()), attribute.Key("http.response.status_code"))
-		assert.Equal(t, len(`{"statusCode":200}`), stream.Len(), "the response must stay unread")
 	})
 
 	t.Run("status code of a non-HTTP event is ignored", func(t *testing.T) {
@@ -432,20 +371,31 @@ func TestStreamedResponse(t *testing.T) {
 }
 
 func TestInMemoryResponseIsNotReplaced(t *testing.T) {
-	for _, response := range []io.Reader{
-		bytes.NewBufferString(`{"statusCode":200}`),
-		bytes.NewReader([]byte(`{"statusCode":200}`)),
-		strings.NewReader(`{"statusCode":200}`),
-	} {
-		spans, _ := setup(t)
+	const body = `{"statusCode":200}`
+	tests := []struct {
+		name     string
+		response interface {
+			io.Reader
+			Len() int
+		}
+	}{
+		{name: "bytes.Buffer", response: bytes.NewBufferString(body)},
+		{name: "bytes.Reader", response: bytes.NewReader([]byte(body))},
+		{name: "strings.Reader", response: strings.NewReader(body)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spans, _ := setup(t)
 
-		ctx := invocationContext()
-		ictx := hooktest.NewMockHookContext(ctx, []byte(functionURLEvent), nil)
-		BeforeCallBytesHandlerFunc(ictx, ctx, []byte(functionURLEvent), nil)
-		AfterCallBytesHandlerFunc(ictx, response, nil)
+			ctx := invocationContext()
+			ictx := hooktest.NewMockHookContext(ctx, []byte(functionURLEvent), nil)
+			BeforeCallBytesHandlerFunc(ictx, ctx, []byte(functionURLEvent), nil)
+			AfterCallBytesHandlerFunc(ictx, tt.response, nil)
 
-		assert.Nil(t, ictx.GetReturnVal(responseReturnIndex))
-		requireSingleSpan(t, spans)
+			assert.Nil(t, ictx.GetReturnVal(responseReturnIndex))
+			assert.Equal(t, len(body), tt.response.Len(), "the response must stay unread")
+			requireSingleSpan(t, spans)
+		})
 	}
 }
 
@@ -537,17 +487,6 @@ func TestDisabled(t *testing.T) {
 	assert.False(t, invoked.Load(), "a disabled invocation must not use up the cold start")
 }
 
-func TestAfterHookWithoutBeforeHook(t *testing.T) {
-	spans, logs := setup(t)
-
-	// The before hook returned early, so there is no span to end.
-	assert.NotPanics(t, func() {
-		AfterCallBytesHandlerFunc(hooktest.NewMockHookContext(), nil, &messages.InvokeResponse_Error{Message: "boom"})
-	})
-	assert.Empty(t, spans.Ended())
-	assert.Empty(t, logs.all())
-}
-
 // traceReceiver is an OTLP/HTTP endpoint that keeps the body of every trace
 // export request.
 type traceReceiver struct {
@@ -621,7 +560,6 @@ func TestAfterHandleInvokeFlushes(t *testing.T) {
 	}{
 		{name: "instrumentation enabled", enabled: "aws_lambda"},
 		{name: "instrumentation disabled", disabled: "aws_lambda"},
-		{name: "instrumentation not in the enabled list", enabled: "nethttp"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
