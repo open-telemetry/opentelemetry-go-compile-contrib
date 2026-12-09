@@ -247,7 +247,6 @@ func TestLambdaFunction(t *testing.T) {
 		// reads it is configured.
 		first := api.invoke(lambdaInvoke{requestID: "request-1", payload: `{}`, traceID: lambdaXRayTraceID})
 		require.False(t, first.failed, first.body)
-		require.JSONEq(t, `{"statusCode":200,"body":"ok"}`, first.body)
 		f.WaitForSpans(2)
 
 		server := lambdaServerSpan(t, f, "request-1")
@@ -332,6 +331,8 @@ func TestLambdaFunction(t *testing.T) {
 			}
 		}`})
 		require.False(t, result.failed, result.body)
+		// The hook reads the status code without consuming the response.
+		require.JSONEq(t, `{"statusCode":200,"body":"ok"}`, result.body)
 		f.WaitForSpans(1)
 
 		span := f.RequireSingleSpan()
