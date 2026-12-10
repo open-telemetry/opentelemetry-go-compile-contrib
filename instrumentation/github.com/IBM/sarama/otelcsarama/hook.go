@@ -15,6 +15,7 @@ package sarama
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"weak"
@@ -369,7 +370,18 @@ func (p *producerInterceptor) OnSend(msg *sarama.ProducerMessage) {
 	producerSpans.Store(msg, openSend{span: span, offsetKnown: p.offsetKnown})
 
 	if p.headersSupported {
-		propagator().Inject(spanCtx, recordHeaderCarrier{headers: &msg.Headers})
+		// A forwarded message still carries the previous hop's propagation
+		// headers. Inject only writes the fields the new context has, so a
+		// stale tracestate would otherwise travel with this send's traceparent.
+		// Fields allocates, so messages without headers skip it.
+		prop := propagator()
+		if len(msg.Headers) > 0 {
+			fields := prop.Fields()
+			msg.Headers = slices.DeleteFunc(msg.Headers, func(h sarama.RecordHeader) bool {
+				return slices.Contains(fields, string(h.Key))
+			})
+		}
+		prop.Inject(spanCtx, recordHeaderCarrier{headers: &msg.Headers})
 	}
 }
 
