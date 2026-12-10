@@ -145,6 +145,35 @@ func TestProducerInterceptor_OnSend(t *testing.T) {
 		"traceparent must carry the producer span's trace ID, got %q", tp)
 }
 
+// A forwarded message carries the previous hop's trace headers. The send must
+// replace all of them, not leave the old trace's tracestate next to its own
+// traceparent.
+func TestProducerInterceptor_OnSend_ReplacesForwardedTraceHeaders(t *testing.T) {
+	sr := setupTest(t)
+	registerFirstDispatchFunc(func(*sarama.ProducerMessage) bool { return true })
+
+	msg := &sarama.ProducerMessage{
+		Topic: "orders",
+		Value: sarama.StringEncoder("hello"),
+		Headers: []sarama.RecordHeader{
+			{Key: []byte("app"), Value: []byte("x")},
+			{Key: []byte("traceparent"), Value: []byte("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")},
+			{Key: []byte("tracestate"), Value: []byte("vendor=old-hop")},
+		},
+	}
+
+	(&producerInterceptor{endpoint: "broker:9092", headersSupported: true}).OnSend(msg)
+
+	spans := startedSpans(sr)
+	require.Len(t, spans, 1)
+	assert.Contains(t, headerValue(t, msg.Headers, "traceparent"), spans[0].SpanContext().SpanID().String())
+	assert.Equal(t, "x", headerValue(t, msg.Headers, "app"), "other headers must be kept")
+	for _, h := range msg.Headers {
+		assert.NotEqual(t, "tracestate", string(h.Key), "the previous hop's tracestate must not survive")
+	}
+	assert.Len(t, msg.Headers, 2, "app and the new traceparent only")
+}
+
 func TestProducerInterceptor_OnSend_NilMessage(t *testing.T) {
 	sr := setupTest(t)
 	registerFirstDispatchFunc(func(*sarama.ProducerMessage) bool { return true })
