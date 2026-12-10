@@ -5,13 +5,15 @@ Compile-time OpenTelemetry instrumentation for
 formerly known as Shopify/sarama.
 
 `NewClient` is the construction path shared by `NewSyncProducer`,
-`NewAsyncProducer` and `NewConsumer`. Hooking it appends a producer and a
-consumer interceptor to the `*sarama.Config`, so every producer and consumer
-built from that config is traced. `NewConsumerGroup` and
+`NewAsyncProducer` and `NewConsumer`. Hooking it hands the client a private
+copy of the `*sarama.Config` with a producer and a consumer interceptor
+appended, so every producer and consumer built on that client is traced. The
+interceptors record the client's broker and what its Kafka version supports, so
+the caller's config is never modified: a config copied from another client's
+(`client.Config()`) gets interceptors of its own. `NewConsumerGroup` and
 `NewConsumerGroupFromClient` are hooked separately so each consumer group gets
 its own interceptor carrying `messaging.consumer.group.name`, even when several
-groups share one `*Config` or one `Client`. The caller's config is never
-modified for a group.
+groups share one `*Config` or one `Client`.
 
 ## Spans
 
