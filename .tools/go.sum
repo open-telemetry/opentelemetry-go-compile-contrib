@@ -748,8 +748,8 @@ go.opentelemetry.io/build-tools/crosslink v0.30.0 h1:aNk0ENhJEoeVYBPUD3nIGlkVphs
 go.opentelemetry.io/build-tools/crosslink v0.30.0/go.mod h1:4bR5pDaAwGYR0wBeVh+HdtnMyJHT4L9xsxOL4E3idzg=
 go.opentelemetry.io/build-tools/multimod v0.30.0 h1:f3L37C35ds33QIx2pwacH4F+EZp9BxGjbw3IIplu+uc=
 go.opentelemetry.io/build-tools/multimod v0.30.0/go.mod h1:1pbgfye9qeRAWWsiuzeZ4fxfoAqkKr0Lvl+JPLSpbs8=
-go.opentelemetry.io/otelc v1.2.1-0.20261117140633-193deff4fcd3 h1:xHDOqKUQs1rPDQuGRm+xQlcxgdUZEFTf+RibT00mn/A=
-go.opentelemetry.io/otelc v1.2.1-0.20261117140633-193deff4fcd3/go.mod h1:vVyfKdOplVP6JDNoDR6GOaIgR+hoTI32PClXJYuvXJ8=
+go.opentelemetry.io/otelc v1.3.0 h1:mRNON4cEFBrCspWlkXMZub/T0vcd6PCbYK15o8zQ0Ww=
+go.opentelemetry.io/otelc v1.3.0/go.mod h1:vVyfKdOplVP6JDNoDR6GOaIgR+hoTI32PClXJYuvXJ8=
 go.uber.org/goleak v1.3.0 h1:2K3zAYmnTNqV73imy9J1T3WC+gmCePx2hEGkimedGto=
 go.uber.org/goleak v1.3.0/go.mod h1:CoHD4mav9JJNrW/WLlf7HGZPjdw8EucARQHekz1X6bE=
 go.uber.org/multierr v1.11.0 h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=

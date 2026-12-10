@@ -18,7 +18,7 @@ tested, and released independently of the compiler toolchain, and enables manife
 
 ## Supported Instrumentations
 
-The table below lists all currently supported instrumentation packages. All packages require `otelc >= v1.2.0`.
+The table below lists all currently supported instrumentation packages. All packages require `otelc >= v1.2.0` (`v1.3.0` for GLS-dependent instrumentations).
 
 | Category                  | Target Library                                                                                                                                                                                                                    | Telemetry Emitted                              |
 | :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------- |
@@ -48,7 +48,7 @@ The table below lists all currently supported instrumentation packages. All pack
 |                           | [`log/slog`](instrumentation/log/slog/otelcslog)                                                                                                                                                                                  | `trace_id` / `span_id` in slog handler         |
 |                           | [`github.com/sirupsen/logrus`](instrumentation/github.com/sirupsen/logrus/otelclogrus)                                                                                                                                            | `trace_id` / `span_id` fields in logrus        |
 |                           | [`go.uber.org/zap`](instrumentation/go.uber.org/zap/otelczap)                                                                                                                                                                     | `trace_id` / `span_id` fields in zap           |
-| **SDK & Runtime**         | [`go.opentelemetry.io/otel/init`](instrumentation/go.opentelemetry.io/otel/init)                                                                                                                                                  | Automatic SDK initialization & runtime metrics |
+| **SDK & Runtime**         | [`main` (`otel/init`)](instrumentation/go.opentelemetry.io/otel/init)                                                                                                                                                             | Automatic SDK initialization & runtime metrics |
 |                           | [`go.opentelemetry.io/otel`](instrumentation/go.opentelemetry.io/otel/otelcotel)                                                                                                                                                  | Global tracer provider protection              |
 |                           | [`go.opentelemetry.io/otel/sdk/trace`](instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace)                                                                                                                             | Goroutine-local storage (GLS) span tracking    |
 |                           | [`go.opentelemetry.io/otel/trace`](instrumentation/go.opentelemetry.io/otel/trace/otelctrace)                                                                                                                                     | GLS fallback for `SpanFromContext`             |
