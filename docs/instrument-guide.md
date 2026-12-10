@@ -62,7 +62,7 @@ inject_to_grpc_newserver:
 Some instrumentation modules rely on rules from another instrumentation module to function standalone:
 
 - **SDK bootstrap (`otel/init`)** -> `go.opentelemetry.io/otel/sdk/trace/otelctrace` and `go.opentelemetry.io/otel/trace/otelctrace` (ensures the GLS is populated in general)
-- **Log correlation (`otelclog`, `otelcslog`, `otelclogrus`, `otelczap`)** -> `go.opentelemetry.io/otel/sdk/trace/otelctrace` (ensures the GLS is popular for logging instrumentations)
+- **Log correlation (`otelclog`, `otelcslog`, `otelclogrus`, `otelczap`)** -> `go.opentelemetry.io/otel/sdk/trace/otelctrace` (ensures the GLS is populated for logging instrumentations)
 - **HTTP router enrichment (`otelcgin`, `otelcecho`)** -> `net/http/otelchttp/server` (creates the enclosing `net/http` server span that `gin` and `echo` enrich with `http.route`)
 
 To make such modules self-contained so users only need to import the top-level instrumentation in their application's `otel.instrumentation.go`:
