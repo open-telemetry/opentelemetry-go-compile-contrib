@@ -11,6 +11,7 @@ schemas/otelc-contrib/
 ├── groups/                  # one file per instrumentation (metrics, spans, attributes)
 │   ├── http.yaml            # net/http client & server metrics
 │   ├── aws.yaml             # aws-sdk-go-v2 client spans (trace-only)
+│   ├── aws-lambda.yaml      # aws-lambda-go invocation spans (trace-only)
 │   ├── grpc.yaml            # google.golang.org/grpc client & server metrics + spans
 │   ├── database-sql.yaml    # database/sql client spans
 │   ├── redis.yaml           # redis/go-redis (v9) client spans
@@ -55,6 +56,7 @@ signals an undeclared instrumentation.
 | `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server metrics                                           |
 | `google.golang.org/grpc/{client,server}`                           | `grpc.yaml`          | RPC client + server metrics and spans                                  |
 | `github.com/aws/aws-sdk-go-v2`                                     | `aws.yaml`           | AWS SDK client spans (trace-only)                                      |
+| `github.com/aws/aws-lambda-go`                                     | `aws-lambda.yaml`    | FaaS server spans, one per invocation                                  |
 | `database/sql`                                                     | `database-sql.yaml`  | DB client spans                                                        |
 | `github.com/redis/go-redis/v9`                                     | `redis.yaml`         | DB client spans                                                        |
 | `github.com/segmentio/kafka-go/{producer,consumer}`                | `kafka.yaml`         | Messaging producer + consumer spans                                    |

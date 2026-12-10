@@ -10,6 +10,7 @@ module-sets:
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/apache/cassandra-gocql-driver/v2/otelcgocql
+      - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-lambda-go/otelclambda
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelcaws
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gin-gonic/gin/otelcgin
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/go-chi/chi/v5/otelcchi
@@ -91,6 +92,7 @@ excluded-modules:
   - go.opentelemetry.io/otelc-contrib/test/apps/k8sclient
   - go.opentelemetry.io/otelc-contrib/test/apps/kafkaconsumer
   - go.opentelemetry.io/otelc-contrib/test/apps/kafkaproducer
+  - go.opentelemetry.io/otelc-contrib/test/apps/lambdafunction
   - go.opentelemetry.io/otelc-contrib/test/apps/linodegoclient
   - go.opentelemetry.io/otelc-contrib/test/apps/logslog
   - go.opentelemetry.io/otelc-contrib/test/apps/logslogrus

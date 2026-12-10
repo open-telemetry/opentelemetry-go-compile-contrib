@@ -125,7 +125,7 @@ func (n HTTPClient) RequestTraceAttrs(req *http.Request) []attribute.KeyValue {
 		// query values per the URL semantic conventions.
 		redacted := *req.URL
 		redacted.User = nil
-		redacted.RawQuery = redactQuery(redacted.RawQuery)
+		redacted.RawQuery = RedactQuery(redacted.RawQuery)
 		u = redacted.String()
 	}
 	attrs = append(attrs, semconv.URLFull(u))

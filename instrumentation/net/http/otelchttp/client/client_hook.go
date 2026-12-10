@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -30,6 +31,9 @@ const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp"
 	instrumentationKey  = "nethttp"
 	requestParamIndex   = 1
+
+	// lambdaRuntimeAPIEnvVar holds the host:port of the Lambda Runtime API.
+	lambdaRuntimeAPIEnvVar = "AWS_LAMBDA_RUNTIME_API"
 )
 
 var (
@@ -63,6 +67,18 @@ func initInstrumentation() {
 // attribute boxing on every request even when debug logging is off.
 func debugEnabled() bool {
 	return logger.Enabled(context.Background(), slog.LevelDebug)
+}
+
+// isLambdaRuntimeAPIRequest reports whether req goes to the Lambda Runtime API.
+// Those requests are the runtime polling for events and posting results, not
+// calls the function makes, and the poll stays open while the environment is
+// frozen.
+func isLambdaRuntimeAPIRequest(req *http.Request) bool {
+	if req.URL == nil {
+		return false
+	}
+	api := os.Getenv(lambdaRuntimeAPIEnvVar)
+	return api != "" && req.URL.Host == api
 }
 
 // netHttpClientEnabler controls whether client instrumentation is enabled
@@ -140,6 +156,10 @@ func BeforeRoundTrip(ictx hook.HookContext, transport *http.Transport, req *http
 				req.Header.Get("User-Agent"),
 			)
 		}
+		return
+	}
+
+	if isLambdaRuntimeAPIRequest(req) {
 		return
 	}
 
