@@ -12,7 +12,7 @@ import (
 // instrumentationKey names this instrumentation for
 // OTEL_GO_ENABLED_INSTRUMENTATIONS / OTEL_GO_DISABLED_INSTRUMENTATIONS.
 // Echo only enriches the span created by the net/http server instrumentation.
-const instrumentationKey = "ECHO"
+const instrumentationKey = "echo"
 
 var logger = runtime.Logger()
 

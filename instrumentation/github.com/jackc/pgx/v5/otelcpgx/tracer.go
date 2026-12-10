@@ -24,7 +24,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/jackc/pgx/v5/otelcpgx"
-	instrumentationKey  = "PGX"
+	instrumentationKey  = "pgx"
 	expectedConnAttrs   = 5
 )
 

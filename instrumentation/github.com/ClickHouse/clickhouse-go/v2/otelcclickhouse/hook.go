@@ -29,7 +29,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse"
-	instrumentationKey  = "CLICKHOUSE"
+	instrumentationKey  = "clickhouse"
 
 	// ctxParamIndex is the index of the context parameter of the hooked
 	// *clickhouse methods; index 0 is the receiver.

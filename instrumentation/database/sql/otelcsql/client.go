@@ -24,7 +24,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
-	instrumentationKey  = "DATABASE"
+	instrumentationKey  = "database"
 	ctxParamIndex       = 1
 )
 
