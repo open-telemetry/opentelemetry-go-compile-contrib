@@ -66,19 +66,25 @@ func propagator() propagation.TextMapPropagator { return otel.GetTextMapPropagat
 // Construction: NewClient / NewConsumerGroup / NewConsumerGroupFromClient
 // -----------------------------------------------------------------------------
 
-// BeforeNewClient appends the OpenTelemetry interceptors to conf, the *Config
-// passed to NewClient (which NewSyncProducer, NewAsyncProducer and NewConsumer
-// build on). Appending is idempotent, and a nil conf is replaced with
-// sarama.NewConfig() so the client still gets the interceptors.
+// BeforeNewClient hands NewClient (which NewSyncProducer, NewAsyncProducer and
+// NewConsumer build on) a private copy of conf carrying the OpenTelemetry
+// interceptors. The interceptors hold per-client state (the broker address and
+// what the configured Kafka version supports), so the caller's conf is never
+// modified: a config copied from it, or from client.Config(), and passed to
+// another NewClient gets interceptors of its own. A copy made for a consumer
+// group already owns its interceptors and is used as is. A nil conf is
+// replaced with sarama.NewConfig().
 func BeforeNewClient(ictx hook.HookContext, addrs []string, conf *sarama.Config) {
 	if !enabled() {
 		return
 	}
 	if conf == nil {
 		conf = sarama.NewConfig()
-		ictx.SetParam(configParamNewClient, conf)
 	}
-	installInterceptors(conf, brokerEndpoint(addrs))
+	if ownsInterceptors(conf) {
+		return
+	}
+	ictx.SetParam(configParamNewClient, configForClient(conf, brokerEndpoint(addrs), ""))
 }
 
 // BeforeNewConsumerGroup hands the inner NewClient a private copy of conf that
@@ -93,9 +99,9 @@ func BeforeNewConsumerGroup(ictx hook.HookContext, addrs []string, groupID strin
 	if conf == nil {
 		conf = sarama.NewConfig()
 	}
-	// The inner NewClient hook then runs on this copy; configForGroup has
-	// already attached every interceptor, so its idempotent append is a no-op.
-	ictx.SetParam(configParamNewConsumerGroup, configForGroup(conf, brokerEndpoint(addrs), groupID))
+	// The inner NewClient hook then runs on this copy, which already owns its
+	// interceptors, and leaves it as is.
+	ictx.SetParam(configParamNewConsumerGroup, configForClient(conf, brokerEndpoint(addrs), groupID))
 }
 
 // BeforeNewConsumerGroupFromClient handles groups built on an existing client,
@@ -116,7 +122,7 @@ func BeforeNewConsumerGroupFromClient(ictx hook.HookContext, groupID string, cli
 	}
 	ictx.SetParam(clientParamFromClient, &groupClient{
 		Client: client,
-		conf:   configForGroup(conf, endpoint, groupID),
+		conf:   configForClient(conf, endpoint, groupID),
 	})
 }
 
@@ -130,57 +136,41 @@ type groupClient struct {
 
 func (c *groupClient) Config() *sarama.Config { return c.conf }
 
-// configForGroup returns a private copy of conf whose consumer interceptors are
-// isolated for one group: application interceptors are kept, an OTel consumer
-// interceptor already on conf is dropped, and one tagged with groupID is
-// appended. Config holds no lock or atomic value, so a value copy is safe.
-func configForGroup(conf *sarama.Config, endpoint, groupID string) *sarama.Config {
+// configForClient returns a private copy of conf with OpenTelemetry
+// interceptors built for it: application interceptors are kept, OTel
+// interceptors already on conf (copied along with another client's config) are
+// dropped, and new ones for endpoint and groupID (empty outside a consumer
+// group) are appended. Config holds no lock or atomic value, so a value copy
+// is safe.
+func configForClient(conf *sarama.Config, endpoint, groupID string) *sarama.Config {
 	clone := *conf
 
 	producers := make([]sarama.ProducerInterceptor, 0, len(conf.Producer.Interceptors)+1)
-	producers = append(producers, conf.Producer.Interceptors...)
-	if !hasProducerInterceptor(producers) {
-		producers = append(producers, newProducerInterceptor(endpoint, conf))
+	for _, in := range conf.Producer.Interceptors {
+		if _, ok := in.(*producerInterceptor); !ok {
+			producers = append(producers, in)
+		}
 	}
+	producers = append(producers, newProducerInterceptor(endpoint, &clone))
 	clone.Producer.Interceptors = producers
 
 	consumers := make([]sarama.ConsumerInterceptor, 0, len(conf.Consumer.Interceptors)+1)
 	for _, in := range conf.Consumer.Interceptors {
-		if _, ok := in.(*consumerInterceptor); ok {
-			continue
+		if _, ok := in.(*consumerInterceptor); !ok {
+			consumers = append(consumers, in)
 		}
-		consumers = append(consumers, in)
 	}
 	consumers = append(consumers, &consumerInterceptor{endpoint: endpoint, group: groupID})
 	clone.Consumer.Interceptors = consumers
 	return &clone
 }
 
-// installInterceptors appends the OpenTelemetry interceptors to conf exactly
-// once. Groups get isolated interceptors through configForGroup instead.
-func installInterceptors(conf *sarama.Config, endpoint string) {
-	if !hasProducerInterceptor(conf.Producer.Interceptors) {
-		conf.Producer.Interceptors = append(conf.Producer.Interceptors,
-			newProducerInterceptor(endpoint, conf))
-	}
-	if !hasConsumerInterceptor(conf.Consumer.Interceptors) {
-		conf.Consumer.Interceptors = append(conf.Consumer.Interceptors,
-			&consumerInterceptor{endpoint: endpoint})
-	}
-}
-
-func hasProducerInterceptor(ins []sarama.ProducerInterceptor) bool {
-	for _, in := range ins {
-		if _, ok := in.(*producerInterceptor); ok {
-			return true
-		}
-	}
-	return false
-}
-
-func hasConsumerInterceptor(ins []sarama.ConsumerInterceptor) bool {
-	for _, in := range ins {
-		if _, ok := in.(*consumerInterceptor); ok {
+// ownsInterceptors reports whether conf's OpenTelemetry interceptors were
+// built for conf itself by configForClient, rather than copied from another
+// config.
+func ownsInterceptors(conf *sarama.Config) bool {
+	for _, in := range conf.Producer.Interceptors {
+		if p, ok := in.(*producerInterceptor); ok && p.owner == conf {
 			return true
 		}
 	}
@@ -189,6 +179,7 @@ func hasConsumerInterceptor(ins []sarama.ConsumerInterceptor) bool {
 
 func newProducerInterceptor(endpoint string, conf *sarama.Config) *producerInterceptor {
 	return &producerInterceptor{
+		owner:            conf,
 		endpoint:         endpoint,
 		headersSupported: conf.Version.IsAtLeast(sarama.V0_11_0_0),
 		// Without acknowledgments the broker returns no offset, and an
@@ -302,6 +293,9 @@ func producerParent(msg *sarama.ProducerMessage) (context.Context, []trace.SpanS
 // context into the message headers. The span is ended by the
 // returnSuccesses/returnError(s) hooks, not here.
 type producerInterceptor struct {
+	// owner is the private *Config this interceptor was built for. A copy of
+	// that config carries the interceptor along but does not own it.
+	owner    *sarama.Config
 	endpoint string
 	// headersSupported records whether the configured Kafka protocol version
 	// can carry record headers (Kafka >= 0.11). sarama rejects messages with

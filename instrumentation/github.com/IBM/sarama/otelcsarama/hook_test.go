@@ -60,26 +60,59 @@ func startedSpans(sr *tracetest.SpanRecorder) []sdktrace.ReadWriteSpan {
 	return sr.Started()
 }
 
-func TestBeforeNewClient_AppendsInterceptors(t *testing.T) {
-	conf := sarama.NewConfig()
-	ictx := hooktest.NewMockHookContext([]string{"broker:9092"}, conf)
-
-	BeforeNewClient(ictx, []string{"broker:9092"}, conf)
-
-	require.Len(t, conf.Producer.Interceptors, 1)
-	require.Len(t, conf.Consumer.Interceptors, 1)
-	assert.IsType(t, &producerInterceptor{}, conf.Producer.Interceptors[0])
-	assert.IsType(t, &consumerInterceptor{}, conf.Consumer.Interceptors[0])
+// newClientConfig runs the NewClient hook and returns the config it hands to
+// sarama's NewClient.
+func newClientConfig(t *testing.T, addrs []string, conf *sarama.Config) *sarama.Config {
+	t.Helper()
+	ictx := hooktest.NewMockHookContext(addrs, conf)
+	BeforeNewClient(ictx, addrs, conf)
+	got, ok := ictx.GetParam(configParamNewClient).(*sarama.Config)
+	require.True(t, ok)
+	require.NotNil(t, got)
+	return got
 }
 
-func TestBeforeNewClient_Idempotent(t *testing.T) {
+func TestBeforeNewClient_UsesPrivateConfig(t *testing.T) {
 	conf := sarama.NewConfig()
 
-	BeforeNewClient(hooktest.NewMockHookContext([]string{"broker:9092"}, conf), []string{"broker:9092"}, conf)
-	BeforeNewClient(hooktest.NewMockHookContext([]string{"broker:9092"}, conf), []string{"broker:9092"}, conf)
+	clientConf := newClientConfig(t, []string{"broker:9092"}, conf)
 
-	assert.Len(t, conf.Producer.Interceptors, 1, "second call must not append another interceptor")
-	assert.Len(t, conf.Consumer.Interceptors, 1)
+	assert.NotSame(t, conf, clientConf)
+	assert.Empty(t, conf.Producer.Interceptors, "the caller's config is not modified")
+	assert.Empty(t, conf.Consumer.Interceptors)
+	require.Len(t, clientConf.Producer.Interceptors, 1)
+	require.Len(t, clientConf.Consumer.Interceptors, 1)
+	assert.IsType(t, &producerInterceptor{}, clientConf.Producer.Interceptors[0])
+	assert.IsType(t, &consumerInterceptor{}, clientConf.Consumer.Interceptors[0])
+}
+
+func TestBeforeNewClient_KeepsAnOwnedConfig(t *testing.T) {
+	clientConf := newClientConfig(t, []string{"broker:9092"}, sarama.NewConfig())
+
+	assert.Same(t, clientConf, newClientConfig(t, []string{"broker:9092"}, clientConf))
+	assert.Len(t, clientConf.Producer.Interceptors, 1, "no second interceptor")
+	assert.Len(t, clientConf.Consumer.Interceptors, 1)
+}
+
+// TestBeforeNewClient_CopiedConfigGetsItsOwnState is the case from review: a
+// config copied from a live client's and passed to another NewClient must not
+// report the first client's broker or inherit what its Kafka version supports.
+func TestBeforeNewClient_CopiedConfigGetsItsOwnState(t *testing.T) {
+	first := newClientConfig(t, []string{"a:9092"}, sarama.NewConfig())
+	copied := *first
+	copied.Version = sarama.V0_10_2_0
+	second := newClientConfig(t, []string{"b:9093"}, &copied)
+
+	require.Len(t, second.Producer.Interceptors, 1)
+	require.Len(t, second.Consumer.Interceptors, 1)
+	p := second.Producer.Interceptors[0].(*producerInterceptor)
+	assert.Equal(t, "b:9093", p.endpoint)
+	assert.False(t, p.headersSupported, "Kafka 0.10 cannot carry headers")
+	assert.Equal(t, "b:9093", second.Consumer.Interceptors[0].(*consumerInterceptor).endpoint)
+
+	firstP := first.Producer.Interceptors[0].(*producerInterceptor)
+	assert.Equal(t, "a:9092", firstP.endpoint, "the first client is unchanged")
+	assert.True(t, firstP.headersSupported)
 }
 
 func TestBeforeNewClient_Disabled(t *testing.T) {
@@ -477,9 +510,9 @@ func TestProducerSpan_OmitsAsyncAttribute(t *testing.T) {
 
 			conf := sarama.NewConfig()
 			conf.Producer.Return.Successes = returnSuccesses
-			BeforeNewClient(hooktest.NewMockHookContext(conf), []string{"broker:9092"}, conf)
+			clientConf := newClientConfig(t, []string{"broker:9092"}, conf)
 
-			p := conf.Producer.Interceptors[0].(*producerInterceptor)
+			p := clientConf.Producer.Interceptors[0].(*producerInterceptor)
 			msg := &sarama.ProducerMessage{Topic: "orders", Value: sarama.StringEncoder("hello")}
 			p.OnSend(msg)
 			BeforeReturnSuccesses(hooktest.NewMockHookContext(), nil, []*sarama.ProducerMessage{msg})
@@ -627,8 +660,8 @@ func TestBeforeNewConsumerGroup_SharedConfigKeepsEachGroupName(t *testing.T) {
 	setupTest(t)
 
 	shared := sarama.NewConfig()
-	// The config may already have been through NewClient (e.g. reused).
-	BeforeNewClient(hooktest.NewMockHookContext(shared), []string{"broker:9092"}, shared)
+	// The config may also be used for a plain client.
+	clientConf := newClientConfig(t, []string{"broker:9092"}, shared)
 
 	g1 := newConsumerGroupConfig(t, []string{"broker:9092"}, "g1", shared)
 	g2 := newConsumerGroupConfig(t, []string{"broker:9092"}, "g2", shared)
@@ -636,9 +669,9 @@ func TestBeforeNewConsumerGroup_SharedConfigKeepsEachGroupName(t *testing.T) {
 	var names []string
 	consumeOnce(t, g1, &names)
 	consumeOnce(t, g2, &names)
-	// The original shared config's own interceptor must be group-less and
-	// untouched by either group hook.
-	consumeOnce(t, shared, &names)
+	// The plain client's interceptor must be group-less and untouched by
+	// either group hook.
+	consumeOnce(t, clientConf, &names)
 	assert.Equal(t, []string{"g1", "g2", ""}, names)
 
 	// Isolation also means separate interceptor instances and slices.
@@ -677,8 +710,7 @@ func newConsumerGroupFromClient(t *testing.T, groupID string, client sarama.Clie
 func TestBeforeNewConsumerGroupFromClient_SharedClientKeepsEachGroupName(t *testing.T) {
 	setupTest(t)
 
-	shared := sarama.NewConfig()
-	BeforeNewClient(hooktest.NewMockHookContext(shared), []string{"broker:9092"}, shared)
+	shared := newClientConfig(t, []string{"broker:9092"}, sarama.NewConfig())
 	client := &stubClient{conf: shared}
 
 	c1 := newConsumerGroupFromClient(t, "g1", client)
