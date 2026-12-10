@@ -56,6 +56,26 @@ func TestServerFromAddrs(t *testing.T) {
 	assert.Equal(t, Server{}, ServerFromAddrs(nil, ""))
 }
 
+// net.SplitHostPort does not check the range of the port, so ServerFromAddrs
+// has to keep a port outside 1-65535 out of server.port itself.
+func TestServerFromAddrsPortRange(t *testing.T) {
+	tests := []struct {
+		addr string
+		want Server
+	}{
+		{"ch.example:65535", Server{Address: "ch.example", Port: 65535}},
+		{"ch.example:65536", Server{Address: "ch.example"}},
+		{"ch.example:70000", Server{Address: "ch.example"}},
+		{"ch.example:0", Server{Address: "ch.example"}},
+		{"ch.example:native", Server{Address: "ch.example"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.addr, func(t *testing.T) {
+			assert.Equal(t, tt.want, ServerFromAddrs([]string{tt.addr}, ""))
+		})
+	}
+}
+
 func TestClientTraceAttrs(t *testing.T) {
 	got := ClientTraceAttrs(Request{
 		Operation: "INSERT",

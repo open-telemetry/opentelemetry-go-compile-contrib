@@ -21,6 +21,8 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
+type plainCtxKey struct{}
+
 var (
 	frontPort = flag.Int("front-port", 8080, "port for the front server")
 	backPort  = flag.Int("back-port", 8081, "port for the backend server")
@@ -35,6 +37,12 @@ func main() {
 		_, _ = io.WriteString(w, "ok")
 	})
 	backMux.HandleFunc("/back-plain", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})
+	backMux.HandleFunc("/back-plain-bg", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})
+	backMux.HandleFunc("/back-plain-val", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	})
 	backServer := &http.Server{
@@ -84,6 +92,10 @@ func main() {
 
 		_, _ = io.WriteString(w, "ok")
 	})
+	// Open response body on otelhttp keeps its CLIENT span in GLS on this
+	// goroutine. Plain client calls with context.Background() or a plain
+	// context.WithValue must still be traced by otelc.
+	frontMux.HandleFunc("/call-open-body", handleOpenBody(otelClient, plainClient, *backPort))
 	frontServer := &http.Server{
 		Addr:    fmt.Sprintf("127.0.0.1:%d", *frontPort),
 		Handler: frontMux,
@@ -100,4 +112,47 @@ func main() {
 
 	_ = backServer.Shutdown(context.Background())
 	_ = frontServer.Shutdown(context.Background())
+}
+
+func handleOpenBody(otelClient, plainClient *http.Client, backPort int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		otelReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet,
+			fmt.Sprintf("http://127.0.0.1:%d/back-otelhttp", backPort), nil)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		otelResp, err := otelClient.Do(otelReq)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer otelResp.Body.Close()
+
+		for _, tc := range []struct {
+			ctx  context.Context
+			path string
+		}{
+			{ctx: context.Background(), path: "/back-plain-bg"},
+			{ctx: context.WithValue(context.Background(), plainCtxKey{}, "v"), path: "/back-plain-val"},
+		} {
+			//nolint:contextcheck // Intentionally pass contexts without an explicit span to exercise GLS isolation.
+			plainReq, reqErr := http.NewRequestWithContext(tc.ctx, http.MethodGet,
+				fmt.Sprintf("http://127.0.0.1:%d%s", backPort, tc.path), nil)
+			if reqErr != nil {
+				http.Error(w, reqErr.Error(), http.StatusInternalServerError)
+				return
+			}
+			plainResp, doErr := plainClient.Do(plainReq)
+			if doErr != nil {
+				http.Error(w, doErr.Error(), http.StatusBadGateway)
+				return
+			}
+			_, _ = io.Copy(io.Discard, plainResp.Body)
+			_ = plainResp.Body.Close()
+		}
+
+		_, _ = io.Copy(io.Discard, otelResp.Body)
+		_, _ = io.WriteString(w, "ok")
+	}
 }

@@ -90,7 +90,21 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 		return
 	}
 	// This runs once per request; keep the disabled path free of logging.
-	if !serverEnabler.Enable() {
+	if !serverEnabler.Enable() || r == nil {
+		return
+	}
+
+	// Skip OTel exporter requests so an instrumented OTLP/HTTP receiver does
+	// not trace its own exports in a loop.
+	if httpsemconv.IsOTELExporterRequest(r) {
+		if l := logger; l.Enabled(r.Context(), slog.LevelDebug) {
+			l.DebugContext(
+				r.Context(),
+				"Skipping OTel exporter request",
+				"user_agent",
+				r.Header.Get("User-Agent"),
+			)
+		}
 		return
 	}
 

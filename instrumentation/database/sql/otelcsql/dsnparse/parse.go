@@ -10,14 +10,28 @@ import (
 	"sync"
 )
 
+// Transports a parser reports in DSNInfo.Transport. They are the
+// network.transport values of the semantic conventions.
+const (
+	TransportTCP  = "tcp"
+	TransportUDP  = "udp"
+	TransportUnix = "unix"
+	TransportPipe = "pipe"
+)
+
 // DSNInfo holds the parsed server address components and database name from a
 // data source name. Host is the bare host: IPv6 literals are stored without
 // their surrounding brackets, matching the `server.address` semantic
-// convention.
+// convention. For a Unix domain socket or a named pipe, Host is its path.
+//
+// Transport is the transport the DSN selects: TransportTCP, TransportUDP,
+// TransportUnix or TransportPipe. A parser that leaves it empty while setting
+// Host is read as TCP.
 type DSNInfo struct {
-	Host   string
-	Port   string
-	DBName string
+	Host      string
+	Port      string
+	DBName    string
+	Transport string
 }
 
 // Addr returns the host:port pair. When Port is empty only the host is
@@ -41,6 +55,26 @@ func (d DSNInfo) Addr() string {
 		return host
 	}
 	return net.JoinHostPort(host, d.Port)
+}
+
+// Endpoint returns the address the instrumentation records for the
+// connection. For TCP it is Addr. For any other transport it is the transport
+// name, "://" and the address: the socket or pipe path for TransportUnix and
+// TransportPipe, which have no port, and Addr for TransportUDP. The semconv
+// package reads the transport back from this form. Endpoint returns "" when
+// there is no host.
+func (d DSNInfo) Endpoint() string {
+	addr := d.Addr()
+	if addr == "" {
+		return ""
+	}
+	switch d.Transport {
+	case TransportUnix, TransportPipe:
+		return d.Transport + "://" + trimHostBrackets(d.Host)
+	case TransportUDP:
+		return d.Transport + "://" + addr
+	}
+	return addr
 }
 
 // trimHostBrackets removes the surrounding brackets from an IPv6 literal so
@@ -225,26 +259,128 @@ func LegacyParseDSN(driverName, dsn string) (string, error) {
 //	host='db.example.com' port=5432 dbname=prod user=alice
 func parsePostgresDSN(dsn string) DSNInfo {
 	if strings.Contains(dsn, "://") {
-		if u, err := nurl.Parse(dsn); err == nil &&
+		if u, err := nurl.Parse(firstHostOnly(dsn)); err == nil &&
 			(u.Scheme == "postgres" || u.Scheme == "postgresql") {
-			host := u.Hostname()
-			port := u.Port()
+			host, port := postgresURLEndpoint(u)
 			if port == "" {
 				port = "5432"
 			}
 			dbName := strings.TrimPrefix(u.Path, "/")
-			return DSNInfo{Host: host, Port: port, DBName: dbName}
+			info := DSNInfo{Port: port, DBName: dbName}
+			info.setPostgresHost(host, firstListItem(u.Query().Get("hostaddr")))
+			return info
 		}
 	}
-	return parseLibpqKV(dsn)
+	info, hostaddr := parseLibpqKV(dsn)
+	info.setPostgresHost(info.Host, hostaddr)
+	return info
+}
+
+// setPostgresHost sets Host and Transport the way libpq connects. When
+// hostaddr is set, libpq connects over TCP to that address and uses host only
+// to name the server for authentication, so a host that is a name is kept, and
+// an empty host or a socket path is replaced by hostaddr.
+func (d *DSNInfo) setPostgresHost(host, hostaddr string) {
+	d.Host, d.Transport = host, postgresTransport(host)
+	if hostaddr == "" {
+		return
+	}
+	if d.Transport != TransportTCP {
+		d.Host = hostaddr
+	}
+	d.Transport = TransportTCP
+}
+
+// postgresTransport returns the transport libpq uses for host. libpq reads a
+// host that is an absolute path as the directory of a Unix domain socket, and
+// one starting with "@" as an abstract socket name. On Windows an absolute
+// path may start with a drive letter. An empty host also selects a socket,
+// but its path is not in the DSN, so it reports no transport.
+func postgresTransport(host string) string {
+	switch {
+	case host == "":
+		return ""
+	case host[0] == '/' || host[0] == '@' || host[0] == '\\':
+		return TransportUnix
+	case len(host) > 2 && host[1] == ':' && (host[2] == '/' || host[2] == '\\'):
+		return TransportUnix
+	}
+	return TransportTCP
+}
+
+// firstHostOnly drops every host after the first from the authority of a
+// PostgreSQL URL. libpq allows a comma separated host list
+// (postgres://h1:5432,h2:5433/db), which net/url rejects, so the list has to be
+// cut before the URL is parsed. Commas inside brackets are not separators, and
+// the userinfo, path and query are left as they are. A client tries the hosts
+// in order, so the first one is the one reported, the same choice as
+// parseLibpqKV.
+func firstHostOnly(dsn string) string {
+	_, afterScheme, ok := strings.Cut(dsn, "://")
+	if !ok {
+		return dsn
+	}
+	start := len(dsn) - len(afterScheme)
+	end := start + len(afterScheme)
+	if i := strings.IndexAny(afterScheme, "/?#"); i >= 0 {
+		end = start + i
+	}
+	authority := dsn[start:end]
+	hostsFrom := 0
+	if i := strings.LastIndexByte(authority, '@'); i >= 0 {
+		hostsFrom = i + 1
+	}
+	depth := 0
+	for i := hostsFrom; i < len(authority); i++ {
+		switch authority[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+		case ',':
+			if depth <= 0 {
+				return dsn[:start+i] + dsn[end:]
+			}
+		}
+	}
+	return dsn
+}
+
+// postgresURLEndpoint returns the host and port of a PostgreSQL URL.
+//
+// libpq and pgx apply the query parameters after the URI components, so a host
+// or port given in the query (postgres:///db?host=h1&port=5433) overrides the
+// one in the authority. A list in the query reports its first entry.
+func postgresURLEndpoint(u *nurl.URL) (host, port string) {
+	host, port = u.Hostname(), u.Port()
+	q := u.Query()
+	// A key that is present replaces the authority even when its first entry
+	// is empty: an empty host means the socket directory, an empty port the
+	// default.
+	if q.Has("host") {
+		host = firstListItem(q.Get("host"))
+	}
+	if q.Has("port") {
+		port = firstListItem(q.Get("port"))
+	}
+	return host, port
+}
+
+// firstListItem returns the first entry of a comma separated libpq list.
+func firstListItem(list string) string {
+	first, _, _ := strings.Cut(list, ",")
+	return trimHostBrackets(strings.TrimSpace(first))
 }
 
 // parseLibpqKV parses the PostgreSQL libpq keyword=value connection string.
 // Values may be unquoted (terminated by whitespace) or single-quoted. A
 // backslash escapes the next character in both forms, and whitespace around the
-// equals sign is allowed, as in libpq.
-func parseLibpqKV(dsn string) DSNInfo {
-	info := DSNInfo{Host: "localhost", Port: "5432"}
+// equals sign is allowed, as in libpq. It also returns the first hostaddr.
+// Without host and hostaddr, the host is localhost.
+func parseLibpqKV(dsn string) (DSNInfo, string) {
+	info := DSNInfo{Port: "5432"}
+	var hostaddr string
+	hostSet := false
 	rest := dsn
 	for len(rest) > 0 {
 		rest = strings.TrimLeft(rest, " \t\n\r")
@@ -284,15 +420,26 @@ func parseLibpqKV(dsn string) DSNInfo {
 		}
 	nextKV:
 		switch key {
+		// The last occurrence of a keyword wins. An empty first host selects
+		// the unix socket directory, so no address is reported. An empty first
+		// port selects the default port.
 		case "host":
-			info.Host = trimHostBrackets(val)
+			info.Host, hostSet = firstListItem(val), true
+		case "hostaddr":
+			hostaddr = firstListItem(val)
 		case "port":
-			info.Port = val
+			info.Port = firstListItem(val)
+			if info.Port == "" {
+				info.Port = "5432"
+			}
 		case "dbname":
 			info.DBName = val
 		}
 	}
-	return info
+	if !hostSet && hostaddr == "" {
+		info.Host = "localhost"
+	}
+	return info, hostaddr
 }
 
 // libpqUnquotedValue reads an unquoted libpq value, which ends at the first
@@ -346,7 +493,7 @@ func parseMySQLDSN(dsn string) DSNInfo {
 	}
 	rest := dsn[addressStart:]
 
-	var addrStr, dbPart string
+	var split mysqlAddrSplit
 
 	// The driver looks for the address parentheses only before dbSep, so a
 	// parenthesis in a query value, as in user@/db?time_zone=(UTC), is not one.
@@ -354,22 +501,35 @@ func parseMySQLDSN(dsn string) DSNInfo {
 	if lp := strings.IndexByte(addrZone, '('); lp >= 0 {
 		// Standard parenthesised address: proto(host:port)/dbname
 		if rp := strings.IndexByte(rest[lp:], ')'); rp >= 0 {
-			addrStr = rest[lp+1 : lp+rp]
-			dbPart = rest[lp+rp+1:]
+			split = mysqlAddrSplit{proto: rest[:lp], addr: rest[lp+1 : lp+rp], db: rest[lp+rp+1:]}
 		}
 	} else {
-		split := mysqlSplitUnparenthesized(rest)
-		addrStr, dbPart = split.addr, split.db
+		split = mysqlSplitUnparenthesized(rest)
 	}
 
-	host, port := mysqlSplitAddr(addrStr)
-	dbName := mysqlDBName(dbPart)
-	return DSNInfo{Host: host, Port: port, DBName: dbName}
+	info := DSNInfo{DBName: mysqlDBName(split.db)}
+	switch split.proto {
+	case TransportUnix, TransportPipe:
+		// A socket or pipe path is the whole address. It has no port, and a
+		// ':' in it does not start one.
+		info.Host, info.Transport = split.addr, split.proto
+	default:
+		info.Host, info.Port = mysqlSplitAddr(split.addr)
+		info.Transport = TransportTCP
+		if split.proto == TransportUDP {
+			info.Transport = TransportUDP
+		}
+	}
+	if info.Host == "" {
+		info.Port, info.Transport = "", ""
+	}
+	return info
 }
 
-// mysqlAddrSplit holds the address and the database part of a MySQL DSN.
+// mysqlAddrSplit holds the protocol keyword, the address and the database part
+// of a MySQL DSN. proto is empty when the DSN names no protocol.
 type mysqlAddrSplit struct {
-	addr, db string
+	proto, addr, db string
 }
 
 // mysqlSplitUnparenthesized splits a MySQL address that has no parentheses
@@ -397,8 +557,12 @@ func mysqlSplitUnparenthesized(rest string) mysqlAddrSplit {
 	} else {
 		addrStr = rest
 	}
+	proto := ""
+	if colon := strings.IndexByte(addrStr, ':'); colon >= 0 && isMySQLProtocol(addrStr[:colon]) {
+		proto = addrStr[:colon]
+	}
 	addrStr = mysqlStripProtocol(addrStr)
-	return mysqlAddrSplit{addr: addrStr, db: dbPart}
+	return mysqlAddrSplit{proto: proto, addr: addrStr, db: dbPart}
 }
 
 // isMySQLUnixAddr reports whether a non-parenthesized MySQL address begins
@@ -490,7 +654,7 @@ func mysqlDBName(s string) string {
 // file-local, so Host and Port are not populated. DBName is set to the
 // filename (or ":memory:" for in-memory databases).
 func parseSQLiteDSN(dsn string) DSNInfo {
-	return DSNInfo{Host: "sqlite3", DBName: sqliteDBName(dsn)}
+	return DSNInfo{DBName: sqliteDBName(dsn)}
 }
 
 // sqliteDBName extracts the database name from a SQLite DSN. It handles
@@ -577,7 +741,8 @@ func sqlServerURLDatabase(u *nurl.URL) string {
 
 // parseSQLServerKV parses the ADO.NET semicolon-delimited key=value format.
 // The server value may carry the "tcp:" transport prefix, which is not part of
-// the address.
+// the address. go-mssqldb also reads "address", "network address" and "addr" as
+// the server key, so they are accepted here too.
 func parseSQLServerKV(dsn string) DSNInfo {
 	var host, port, dbName string
 	for _, pair := range strings.Split(dsn, ";") {
@@ -592,7 +757,7 @@ func parseSQLServerKV(dsn string) DSNInfo {
 		key = strings.ToLower(strings.TrimSpace(key))
 		val = strings.TrimSpace(val)
 		switch key {
-		case "server", "data source":
+		case "server", "data source", "address", "network address", "addr":
 			// Accept "host,port", "host\instance", and the combined
 			// "host\instance,port". The port is split off first because the
 			// instance name sits between the host and the comma, so a single

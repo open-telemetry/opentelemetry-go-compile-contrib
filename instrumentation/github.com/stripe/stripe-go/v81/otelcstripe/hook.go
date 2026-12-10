@@ -216,12 +216,17 @@ func AfterRequest(
 }
 
 // serverPort resolves the request's port, falling back to the scheme default so
-// server.port is reported even when the URL leaves it implicit.
+// server.port is reported even when the URL leaves it implicit. url.Parse does
+// not check the range of an explicit port, so one outside 1-65535 yields 0
+// rather than the scheme default, which would name a port the request does not
+// use.
 func serverPort(u *url.URL) int {
 	if p := u.Port(); p != "" {
-		if n, err := strconv.Atoi(p); err == nil {
-			return n
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil || n == 0 {
+			return 0
 		}
+		return int(n)
 	}
 	switch u.Scheme {
 	case "https":

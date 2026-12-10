@@ -226,3 +226,58 @@ func TestInstrumentationConstants(t *testing.T) {
 	)
 	assert.Equal(t, "redis", instrumentationKey)
 }
+
+func TestAfterNewRedisClientV9_ExplicitUnixNetwork(t *testing.T) {
+	// go-redis only infers "unix" from a leading slash, so a relative socket
+	// path or a Linux abstract socket needs Network set explicitly. Nothing
+	// listens on these, so the dial fails and the span is still recorded.
+	for _, addr := range []string{"otelc-redis-test.sock", "./otelc-redis-test.sock", "@otelc-redis-test"} {
+		t.Run(addr, func(t *testing.T) {
+			sr := newRecordingClient(t)
+			opt := failFastOptions()
+			opt.Network = "unix"
+			opt.Addr = addr
+			client := redis.NewClient(opt)
+			t.Cleanup(func() { _ = client.Close() })
+
+			afterNewRedisClientV9(hooktest.NewMockHookContext(), client)
+
+			spans := pingAndCollect(t, func(ctx context.Context) error {
+				return client.Ping(ctx).Err()
+			}, sr)
+			require.NotEmpty(t, spans)
+			for _, span := range spans {
+				attrs := make(map[string]any, len(span.Attributes))
+				for _, attr := range span.Attributes {
+					attrs[string(attr.Key)] = attr.Value.AsInterface()
+				}
+				assert.Equal(t, addr, attrs[string(semconv.ServerAddressKey)])
+				assert.NotContains(t, attrs, string(semconv.ServerPortKey))
+				assert.Equal(t, "unix", attrs[string(semconv.NetworkTransportKey)])
+			}
+		})
+	}
+}
+
+func TestAfterNewSentinelClientV9_ExplicitUnixNetwork(t *testing.T) {
+	sr := newRecordingClient(t)
+	opt := failFastOptions()
+	opt.Network = "unix"
+	opt.Addr = "sentinel.sock"
+	sentinel := redis.NewSentinelClient(opt)
+	t.Cleanup(func() { _ = sentinel.Close() })
+
+	afterNewSentinelClientV9(hooktest.NewMockHookContext(opt), sentinel)
+	spans := pingAndCollect(t, func(ctx context.Context) error {
+		return sentinel.Ping(ctx).Err()
+	}, sr)
+	require.NotEmpty(t, spans)
+	for _, span := range spans {
+		attrs := make(map[string]any, len(span.Attributes))
+		for _, attr := range span.Attributes {
+			attrs[string(attr.Key)] = attr.Value.AsInterface()
+		}
+		assert.Equal(t, "sentinel.sock", attrs[string(semconv.ServerAddressKey)])
+		assert.Equal(t, "unix", attrs[string(semconv.NetworkTransportKey)])
+	}
+}
