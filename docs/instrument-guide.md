@@ -63,7 +63,7 @@ Some instrumentation modules rely on rules from another instrumentation module t
 
 - **SDK bootstrap (`otel/init`)** -> `go.opentelemetry.io/otel/sdk/trace/otelctrace` and `go.opentelemetry.io/otel/trace/otelctrace` (ensures the GLS is populated in general)
 - **Log correlation (`otelclog`, `otelcslog`, `otelclogrus`, `otelczap`)** -> `go.opentelemetry.io/otel/sdk/trace/otelctrace` (ensures the GLS is populated for logging instrumentations)
-- **HTTP router enrichment (`otelcgin`, `otelcecho`)** -> `net/http/otelchttp/server` (creates the enclosing `net/http` server span that `gin` and `echo` enrich with `http.route`)
+- **HTTP router enrichment (`otelcgin`, `otelcecho`, `otelcchi`)** -> `net/http/otelchttp/server` (creates the enclosing `net/http` server span that `gin`, `echo`, and `chi` enrich with `http.route`)
 
 To make such modules self-contained so users only need to import the top-level instrumentation in their application's `otel.instrumentation.go`:
 
