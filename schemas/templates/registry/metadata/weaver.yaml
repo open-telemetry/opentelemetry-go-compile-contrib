@@ -1,0 +1,40 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Extracts span and metric telemetry definitions from schemas/otelc-contrib/
+# as JSON for populating `telemetry:` blocks in instrumentation/**/metadata.yaml.
+templates:
+  - pattern: telemetry.json.j2
+    filter: |
+      [.groups[]
+        | select(.lineage.provenance.registry_id == "otelc")
+        | select(.type == "span" or .type == "metric")
+        | {
+            id: .id,
+            type: .type,
+            span_kind: .span_kind,
+            metric_name: .metric_name,
+            instrument: .instrument,
+            unit: .unit,
+            attributes: [
+              (.attributes // [])[]
+              | {
+                  name: .name,
+                  type: (
+                    # Enum attributes resolve as {members: [...]}; infer scalar type from the first member.
+                    if (.type | type) == "object" then
+                      .type.members[0].value | type | if . == "number" then "int" else . end
+                    else
+                      # Strip template[...] before [] so template[string[]] -> string (guard ] inside template[).
+                      .type
+                      | (if startswith("template[") then ltrimstr("template[") | rtrimstr("]") else . end)
+                      | rtrimstr("[]")
+                    end
+                  ),
+                  # Flatten scalar and nested-array examples (e.g. string[] attributes) into a flat list.
+                  examples: (if .examples == null then null else [.examples] | flatten end)
+                }
+            ] | sort_by(.name)
+          }]
+    application_mode: single
+    file_name: telemetry.json

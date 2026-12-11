@@ -411,6 +411,7 @@ make test-integration
 When adding a new user-facing instrumentation, keep the repository documentation and schema registry in sync:
 
 - **Supported Instrumentations table**: Add the new target library, relative link to its instrumentation module, and emitted telemetry to the table in [README.md](../README.md#supported-instrumentations).
+- **Instrumentation metadata (`metadata.yaml`)**: Add a `metadata.yaml` alongside `otelc.yaml` in your instrumentation package directory (for split packages like `client`/`server` or `producer`/`consumer`, add one in each subpackage and link them with `group:`). Omit fields that are auto-inferred (`source_path`, `module`, `go_min_version`, `otelc_min_version`, `scope`, `library_link`, `stability`). Declare one `# weaver-group: <id>` comment per span/metric group emitted by the instrumentation (omit for zero-telemetry modules) and run `make generate` to populate the `telemetry:` block from `schemas/otelc-contrib/`.
 - **Telemetry contract & `pkg/otelcconv`**: Add a schema file under `schemas/otelc-contrib/groups/<library>.yaml` and update both the directory tree and the coverage table in [schemas/otelc-contrib/README.md](../schemas/otelc-contrib/README.md#instrumentation-coverage). For attributes not defined in upstream OpenTelemetry semantic conventions, declare them locally with `id:` in the schema file, run `make generate`, and use the Weaver-generated helpers/keys from `go.opentelemetry.io/otelc-contrib/pkg/otelcconv` instead of hardcoding attribute names in Go code. See [Adding telemetry for a new instrumentation](semantic-conventions.md#adding-telemetry-for-a-new-instrumentation) and [Generate Go Code for Local Attributes](semantic-conventions.md#generate-go-code-for-local-attributes) for details.
 - **GenAI compatibility matrix**: If the instrumentation targets a GenAI SDK, update [GenAI Compatibility Matrix](genai-compatibility-matrix.md).
 
@@ -419,6 +420,7 @@ When adding a new user-facing instrumentation, keep the repository documentation
 Check that your instrumentation package has the following elements:
 
 - A rule YAML under `instrumentation/<import_path>/.../otelc.yaml` with a correct `target` and version range.
+- A `metadata.yaml` alongside `otelc.yaml` with `# weaver-group:` comments (if it emits telemetry) and its `telemetry:` block generated via `make generate`.
 - Hook implementation under `instrumentation/<import_path>/...`.
 - Unit tests alongside the hooks for logic-level behavior.
 - Integration tests in `test/integration/` that execute an instrumented binary and validate spans/attributes.

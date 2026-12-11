@@ -112,11 +112,13 @@ This command:
 - Runs `weaver registry generate` (from the `otel/weaver` OCI image) with the templates in `schemas/templates/registry/go/`, vendored from `go.opentelemetry.io/otel`
 - Selects only the locally declared attributes, using weaver's lineage output
 - Writes and `gofmt`s `pkg/otelcconv/attribute_group.go`
+- Also runs `make generate/metadata` (using `schemas/templates/registry/metadata/` and `# weaver-group: <id>` comments in `instrumentation/**/metadata.yaml`) to populate `telemetry:` blocks in `instrumentation/**/metadata.yaml` (omitting it for zero-telemetry packages) and verify that every Weaver group is mapped
 
-CI regenerates the file and fails if it differs from the committed one, so run
-`make generate` and commit the result whenever you add or change an `id:`
-attribute. Attributes that upstream defines are imported from
-`go.opentelemetry.io/otel/semconv` and are never generated.
+CI regenerates both `pkg/otelcconv` and `instrumentation/**/metadata.yaml` and
+fails if any committed file differs, so run `make generate` and commit the
+result whenever you add or change an instrumentation, `id:` attribute, or
+schema group. Attributes that upstream defines are imported from
+`go.opentelemetry.io/otel/semconv` and are never generated into `pkg/otelcconv`.
 
 ### Generate Registry Diff
 

@@ -14,9 +14,10 @@ groups:
   # #990 the streaming reader is a single shared module under internal/streaming
   # that all three delegate to via a per-version streaming_bridge.go.)
   #
-  # The openai-go instrumentation is trace-only: it wraps the SDK HTTP transport
-  # and creates one client span per chat / completion / embedding call, with
-  # GenAI attributes. It records no metrics. Most attributes are standard
+  # The openai-go instrumentation wraps the SDK HTTP transport and creates one
+  # client span per chat / completion / embedding call, with GenAI attributes,
+  # and records the `gen_ai.client.operation.duration` histogram (also shared
+  # with anthropic-sdk-go). Most attributes are standard
   # upstream OpenTelemetry GenAI attributes (referenced with `ref:`). Four
   # attributes are not defined upstream and are declared locally with `id:`
   # below: `gen_ai.usage.total_tokens`, `gen_ai.request.is_stream`,
@@ -92,6 +93,22 @@ groups:
       - ref: gen_ai.usage.cache_read.input_tokens
       - ref: gen_ai.request.is_stream
       - ref: gen_ai.response.time_to_first_token
+      - ref: server.address
+      - ref: server.port
+      - ref: error.type
+
+  - id: metric.otelc.gen_ai.client.operation.duration
+    type: metric
+    metric_name: gen_ai.client.operation.duration
+    instrument: histogram
+    unit: s
+    stability: development
+    brief: GenAI operation duration.
+    attributes:
+      - ref: gen_ai.system
+      - ref: gen_ai.provider.name
+      - ref: gen_ai.operation.name
+      - ref: gen_ai.request.model
       - ref: server.address
       - ref: server.port
       - ref: error.type

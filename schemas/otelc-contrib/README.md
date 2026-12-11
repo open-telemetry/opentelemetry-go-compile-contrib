@@ -52,7 +52,7 @@ signals an undeclared instrumentation.
 
 | Instrumentation module                                             | Contract file        | Emits                                                                  |
 | ------------------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------- |
-| `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server metrics                                           |
+| `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server spans and metrics                                 |
 | `google.golang.org/grpc/{client,server}`                           | `grpc.yaml`          | RPC client + server metrics and spans                                  |
 | `github.com/aws/aws-sdk-go-v2`                                     | `aws.yaml`           | AWS SDK client spans (trace-only)                                      |
 | `database/sql`                                                     | `database-sql.yaml`  | DB client spans, rows spans                                            |
@@ -60,8 +60,8 @@ signals an undeclared instrumentation.
 | `github.com/segmentio/kafka-go/{producer,consumer}`                | `kafka.yaml`         | Messaging producer + consumer spans                                    |
 | `github.com/rabbitmq/amqp091-go`                                   | `rabbitmq.yaml`      | Messaging producer + consumer spans                                    |
 | `k8s.io/client-go`                                                 | `k8s.yaml`           | Informer spans                                                         |
-| `github.com/openai/openai-go` (v1/v2/v3)                           | `openai.yaml`        | GenAI client spans                                                     |
-| `github.com/anthropics/anthropic-sdk-go`                           | `anthropic.yaml`     | GenAI client spans                                                     |
+| `github.com/openai/openai-go` (v1/v2/v3)                           | `openai.yaml`        | GenAI client spans + operation-duration metric                         |
+| `github.com/anthropics/anthropic-sdk-go`                           | `anthropic.yaml`     | GenAI client spans + operation-duration metric                         |
 | `google.golang.org/genai`                                          | `gemini.yaml`        | GenAI client spans                                                     |
 | `go.mongodb.org/mongo-driver/mongo`                                | `mongo.yaml`         | DB client spans                                                        |
 | `go.mongodb.org/mongo-driver/v2/mongo`                             | `mongo.yaml`         | DB client spans, `db.client.operation.duration` histogram              |

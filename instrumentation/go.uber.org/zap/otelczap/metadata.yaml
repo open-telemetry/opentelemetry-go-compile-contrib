@@ -1,0 +1,11 @@
+name: instrumentation-go-uber-org-zap-otelczap
+display_name: Zap
+description: Compile-time trace context correlation (trace_id and span_id fields) for go.uber.org/zap.
+target_module: go.uber.org/zap
+instrumentation_type: wrapper
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/go.uber.org/zap/otelczap"

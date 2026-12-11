@@ -1,0 +1,11 @@
+name: instrumentation-log-slog-otelcslog
+display_name: log/slog
+description: Compile-time trace context correlation (trace_id and span_id) for Go standard library log/slog records.
+target_module: log/slog
+instrumentation_type: wrapper
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/log/slog/otelcslog"

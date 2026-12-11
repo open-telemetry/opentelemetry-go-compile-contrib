@@ -1,0 +1,14 @@
+name: instrumentation-github-com-gin-gonic-gin-otelcgin
+display_name: Gin
+description: Compile-time OpenTelemetry instrumentation for github.com/gin-gonic/gin that enriches enclosing net/http server
+  spans with http.route and error status.
+target_module: github.com/gin-gonic/gin
+instrumentation_type: wrapper
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gin-gonic/gin/otelcgin"
+semantic_conventions:
+  - HTTP_SERVER_SPANS
