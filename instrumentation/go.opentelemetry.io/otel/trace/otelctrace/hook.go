@@ -25,3 +25,19 @@ func afterSpanFromContext(ictx hook.HookContext, span trace.Span) {
 		}
 	}
 }
+
+// beforeNewSpan runs before the SDK's (*tracer).newSpan. For a span started
+// with trace.WithNewRoot, newSpan hands the sampler a context that holds an
+// empty span context. Without this hook, afterSpanFromContext would replace
+// that empty span with the goroutine's active span, and a ParentBased sampler
+// would sample the new trace as that span's child. On an unsampled goroutine,
+// the new root and everything under it would be dropped. Turning the fallback
+// off on newSpan's context gives the sampler the same root it sees without
+// otelc. The change stays inside newSpan: the context that Start returns is
+// unchanged, and the new span still becomes the goroutine's active span.
+func beforeNewSpan(ictx hook.HookContext, _ any, ctx context.Context, _ string, config *trace.SpanConfig) {
+	if config == nil || !config.NewRoot() {
+		return
+	}
+	ictx.SetParam(1, runtime.WithoutGLSFallback(ctx))
+}

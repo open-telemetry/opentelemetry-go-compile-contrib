@@ -9,3 +9,17 @@ hook_span_from_context:
     - inject_hooks:
         after: afterSpanFromContext
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace"
+
+# A span started with trace.WithNewRoot is a root to the sampler too, as it is
+# without otelc: the hook turns off the SpanFromContext fallback above for
+# the context the SDK passes to the sampler.
+hook_sdk_new_span:
+  target: go.opentelemetry.io/otel/sdk/trace
+  version: "v1.47.0"
+  where:
+    func: newSpan
+    recv: "*tracer"
+  do:
+    - inject_hooks:
+        before: beforeNewSpan
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace"

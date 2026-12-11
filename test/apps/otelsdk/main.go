@@ -210,6 +210,32 @@ func checkNoGLS() {
 		glsValid, bgValid, valValid, explicitGot.SpanID() == explicitSpan.SpanContext().SpanID())
 }
 
+// checkNewRoot verifies that a span started with trace.WithNewRoot is a root
+// to the sampler while the goroutine's active span is unsampled. Without
+// otelc, ParentBased sees no parent and lets its root sampler decide. With the
+// SpanFromContext fallback, it saw the unsampled active span instead and
+// dropped the new trace. Its children still nest under it through GLS.
+func checkNewRoot() {
+	remote := trace.ContextWithRemoteSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: trace.TraceID{1},
+		SpanID:  trace.SpanID{1},
+		Remote:  true,
+	}))
+	_, ambient := otel.Tracer("newroot").Start(remote, "newroot-ambient")
+	defer ambient.End()
+	active := trace.SpanFromContext(context.Background()).SpanContext()
+	ambientActive := active.SpanID() == ambient.SpanContext().SpanID() && !active.IsSampled()
+
+	_, root := otel.Tracer("newroot").Start(context.Background(), "newroot-span", trace.WithNewRoot())
+	_, child := otel.Tracer("newroot").Start(context.Background(), "newroot-child")
+	child.End()
+	root.End()
+
+	_, _ = fmt.Printf("OTEL_SDK_NEWROOT: ambient=%t sampled=%t newTrace=%t\n",
+		ambientActive, root.SpanContext().IsSampled(),
+		root.SpanContext().TraceID() != ambient.SpanContext().TraceID())
+}
+
 // requestedPaths returns the endpoints to exercise, controlled by the
 // OTELSDK_PATHS env var (comma-separated). It defaults to the original
 // scenario set. livecap and evict tune OTEL_GLS_MAX_SPANS /
@@ -220,7 +246,7 @@ func requestedPaths() []string {
 	if v := os.Getenv("OTELSDK_PATHS"); v != "" {
 		return strings.Split(v, ",")
 	}
-	return []string{"otel", "nogls", "worker", "compact"}
+	return []string{"otel", "nogls", "newroot", "worker", "compact"}
 }
 
 func exitDuringMetricCollection() {
@@ -276,6 +302,10 @@ func main() {
 	for _, path := range requestedPaths() {
 		if path == "nogls" {
 			checkNoGLS()
+			continue
+		}
+		if path == "newroot" {
+			checkNewRoot()
 			continue
 		}
 		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%s/%s", *port, path))
