@@ -152,6 +152,7 @@ func TestBeforeAfterPerformRequest_Success(t *testing.T) {
 	assert.Equal(t, "POST", attrs["http.request.method"])
 	assert.Equal(t, "/orders/_search", attrs["url.path"])
 	assert.Equal(t, "200", attrs["db.response.status_code"])
+	assert.NotContains(t, attrs, "error.type")
 }
 
 func TestBeforeAfterPerformRequest_GetDocNotFound(t *testing.T) {
@@ -174,6 +175,7 @@ func TestBeforeAfterPerformRequest_GetDocNotFound(t *testing.T) {
 	attrs := attrMap(got.Attributes())
 	assert.Equal(t, "get", attrs["db.operation.name"])
 	assert.Equal(t, "404", attrs["db.response.status_code"])
+	assert.NotContains(t, attrs, "error.type", "a missing document is not a failure")
 }
 
 func TestBeforeAfterPerformRequest_GetIndexNotFound(t *testing.T) {
@@ -193,7 +195,10 @@ func TestBeforeAfterPerformRequest_GetIndexNotFound(t *testing.T) {
 	require.Len(t, spans, 1)
 	got := spans[0]
 	assert.Equal(t, codes.Error, got.Status().Code)
-	assert.Equal(t, "404", attrMap(got.Attributes())["db.response.status_code"])
+	attrs := attrMap(got.Attributes())
+	assert.Equal(t, "404", attrs["db.response.status_code"])
+	// error.type matches db.response.status_code for a response from the cluster.
+	assert.Equal(t, "404", attrs["error.type"])
 	require.NotEmpty(t, got.Events(), "expected RecordError event")
 }
 
@@ -210,6 +215,7 @@ func TestBeforeAfterPerformRequest_NotFoundOutsideGet(t *testing.T) {
 	spans := sr.Ended()
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
+	assert.Equal(t, "404", attrMap(spans[0].Attributes())["error.type"])
 	require.NotEmpty(t, spans[0].Events(), "expected RecordError event")
 }
 
@@ -364,6 +370,7 @@ func TestBeforeAfterPerformRequest_HTTPStatusError(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, "bulk", spans[0].Name())
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
+	assert.Equal(t, "429", attrMap(spans[0].Attributes())["error.type"])
 }
 
 func TestBeforeAfterPerformRequest_PlainError(t *testing.T) {
@@ -380,6 +387,8 @@ func TestBeforeAfterPerformRequest_PlainError(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
 	assert.Equal(t, "connection refused", spans[0].Status().Description)
+	// Without a response there is no status code, so the error's type is used.
+	assert.Equal(t, "*errors.errorString", attrMap(spans[0].Attributes())["error.type"])
 }
 
 func TestBeforeAfterPerformRequest_IgnoredStatus(t *testing.T) {
@@ -400,6 +409,7 @@ func TestBeforeAfterPerformRequest_IgnoredStatus(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Unset, spans[0].Status().Code)
 	assert.Equal(t, "404", attrMap(spans[0].Attributes())["db.response.status_code"])
+	assert.NotContains(t, attrMap(spans[0].Attributes()), "error.type")
 }
 
 func TestBeforePerformRequest_Disabled(t *testing.T) {
