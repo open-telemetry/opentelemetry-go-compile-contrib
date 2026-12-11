@@ -152,6 +152,7 @@ func TestOtelObserver_ObserveQuery(t *testing.T) {
 	assert.Equal(t, "SELECT", attrMap["db.operation.name"])
 	assert.Equal(t, "my_keyspace", attrMap["db.namespace"])
 	assert.Equal(t, "SELECT * FROM users WHERE id = 1", attrMap["db.query.text"])
+	assert.NotContains(t, attrMap, "error.type")
 }
 
 func TestOtelObserver_ObserveQueryWithError(t *testing.T) {
@@ -178,6 +179,7 @@ func TestOtelObserver_ObserveQueryWithError(t *testing.T) {
 
 	assert.Equal(t, codes.Error, span.Status().Code)
 	assert.Equal(t, "cassandra connection error", span.Status().Description)
+	assert.Equal(t, "*errors.errorString", spanErrorType(span))
 }
 
 func TestOtelObserver_ObserveBatch(t *testing.T) {
@@ -248,6 +250,7 @@ func TestOtelObserver_ObserveBatchWithError(t *testing.T) {
 
 	assert.Equal(t, codes.Error, span.Status().Code)
 	assert.Equal(t, "batch execution failed", span.Status().Description)
+	assert.Equal(t, "*errors.errorString", spanErrorType(span))
 }
 
 func TestOtelObserver_ObserveConnect(t *testing.T) {
@@ -304,6 +307,7 @@ func TestOtelObserver_ObserveConnectWithError(t *testing.T) {
 
 	assert.Equal(t, codes.Error, span.Status().Code)
 	assert.Equal(t, "dial tcp: connection refused", span.Status().Description)
+	assert.Equal(t, "*errors.errorString", spanErrorType(span))
 }
 
 func TestParseOpName(t *testing.T) {
@@ -326,4 +330,14 @@ func TestParseOpName(t *testing.T) {
 			assert.Equal(t, tt.want, parseOpName(tt.stmt))
 		})
 	}
+}
+
+// spanErrorType returns the span's error.type attribute, or "" if unset.
+func spanErrorType(span sdktrace.ReadOnlySpan) string {
+	for _, attr := range span.Attributes() {
+		if string(attr.Key) == "error.type" {
+			return attr.Value.AsString()
+		}
+	}
+	return ""
 }
