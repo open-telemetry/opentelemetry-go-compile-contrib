@@ -779,3 +779,25 @@ func TestBeforeProcessDeltasInBatchV036_SharedInformerNotDoubleWrapped(t *testin
 
 	assert.Same(t, handler, mockCtx.GetParam(1), "a *sharedIndexInformer handler must not be wrapped again")
 }
+
+func TestBeforeProcessDeltasV036_NilHandlerAndEmptyLogger(t *testing.T) {
+	initOnce = sync.Once{}
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "k8s_client_go")
+	sr, _ := setupTestTracer(t)
+
+	store := cache.NewStore(cache.DeletionHandlingMetaNamespaceKeyFunc)
+
+	t.Run("processDeltas v036 keeps nil handler", func(t *testing.T) {
+		mockCtx := hooktest.NewMockHookContext("", nil, store, cache.Deltas{}, false, "keyFunc")
+		beforeProcessDeltasV036(mockCtx, "", nil, store, cache.Deltas{}, false, "keyFunc")
+		assert.Nil(t, mockCtx.GetParam(1))
+	})
+
+	t.Run("processDeltasInBatch v036 keeps nil handler", func(t *testing.T) {
+		mockCtx := hooktest.NewMockHookContext("", nil, store, []cache.Delta{}, false, "keyFunc")
+		beforeProcessDeltasInBatchV036(mockCtx, "", nil, store, []cache.Delta{}, false, "keyFunc")
+		assert.Nil(t, mockCtx.GetParam(1))
+	})
+
+	require.Len(t, sr.Started(), 2, "each invocation should start an objects.process span")
+}
