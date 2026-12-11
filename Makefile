@@ -400,7 +400,7 @@ test-unit/pkg: ## Run unit tests for pkg modules only
 
 # Notes on test-unit/instrumentation implementation:
 # - "database/sql" root package also needs field injection, so ./... cannot type-check
-#   client.go. Safe subpackages (dsnparse, semconv) are tested explicitly afterwards.
+#   client.go. Safe subpackages (dsnparse, rowsspan, semconv) are tested explicitly afterwards.
 # - Skips modules without test files to avoid empty test output.
 # - Uses go test -C to run tests without changing directories (cleaner, more reliable).
 # - Does NOT use gotestfmt because v2.5.0 has a bug that causes panics when go test
@@ -422,10 +422,10 @@ test-unit/instrumentation: ## Run unit tests for instrumentation modules only
 		go test -C "$$moddir" $(RACE_FLAG) -v -shuffle=on -timeout=5m -count=1 ./... 2>&1 | tee -a ./gotest-unit-instrumentation.log; \
 	done
 	# database/sql: root package references otelc-injected fields on database/sql
-	# types and cannot be built uninstrumented. dsnparse/semconv do not.
-	echo "Testing instrumentation/database/sql/otelcsql (dsnparse, semconv)..."
+	# types and cannot be built uninstrumented. dsnparse/rowsspan/semconv do not.
+	echo "Testing instrumentation/database/sql/otelcsql (dsnparse, rowsspan, semconv)..."
 	(cd instrumentation/database/sql/otelcsql && go mod tidy)
-	go test -C instrumentation/database/sql/otelcsql $(RACE_FLAG) -v -shuffle=on -timeout=5m -count=1 ./dsnparse/... ./semconv/... 2>&1 | tee -a ./gotest-unit-instrumentation.log
+	go test -C instrumentation/database/sql/otelcsql $(RACE_FLAG) -v -shuffle=on -timeout=5m -count=1 ./dsnparse/... ./rowsspan/... ./semconv/... 2>&1 | tee -a ./gotest-unit-instrumentation.log
 
 .ONESHELL:
 test-unit/helper: ## Run unit tests for test helper packages
@@ -474,9 +474,9 @@ test-unit/instrumentation/coverage: ## Run unit tests with coverage for instrume
 		go test -C "$$moddir" -v -shuffle=on -timeout=5m -count=1 ./... -coverprofile=coverage.txt -covermode=atomic 2>&1 | tee -a ./gotest-unit-instrumentation.log; \
 	done
 	# See test-unit/instrumentation: only packages that type-check without field injection.
-	echo "Testing instrumentation/database/sql/otelcsql (dsnparse, semconv) with coverage..."
+	echo "Testing instrumentation/database/sql/otelcsql (dsnparse, rowsspan, semconv) with coverage..."
 	(cd instrumentation/database/sql/otelcsql && go mod tidy)
-	go test -C instrumentation/database/sql/otelcsql -v -shuffle=on -timeout=5m -count=1 ./dsnparse/... ./semconv/... -coverprofile=coverage.txt -covermode=atomic 2>&1 | tee -a ./gotest-unit-instrumentation.log
+	go test -C instrumentation/database/sql/otelcsql -v -shuffle=on -timeout=5m -count=1 ./dsnparse/... ./rowsspan/... ./semconv/... -coverprofile=coverage.txt -covermode=atomic 2>&1 | tee -a ./gotest-unit-instrumentation.log
 	@echo "Merging coverage files into coverage-instrumentation.txt..."
 	@echo "mode: atomic" > coverage-instrumentation.txt
 	@find instrumentation -name "coverage.txt" -exec grep -h -v "^mode:" {} \; >> coverage-instrumentation.txt 2>/dev/null || true

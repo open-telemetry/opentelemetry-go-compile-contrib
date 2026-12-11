@@ -223,6 +223,15 @@ func BeforePublishWithDeferredConfirm(
 	}
 	ctx, span := startSpan(parentContext(ch), req, trace.SpanKindProducer)
 	msg.Headers = cloneTable(msg.Headers)
+	// A forwarded message still carries the previous hop's propagation
+	// headers. Inject only writes the fields the new context has, so a stale
+	// tracestate would otherwise travel with this send's traceparent.
+	// Fields allocates, so a message without headers skips it.
+	if len(msg.Headers) > 0 {
+		for _, f := range propagator.Fields() {
+			delete(msg.Headers, f)
+		}
+	}
 	propagator.Inject(ctx, amqprop.NewTableCarrier(&msg.Headers))
 	ictx.SetParam(publishMsgIndex, msg)
 	ictx.SetData(span)

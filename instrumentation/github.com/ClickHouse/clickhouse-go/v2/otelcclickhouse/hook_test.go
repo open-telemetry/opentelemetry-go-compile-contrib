@@ -65,6 +65,12 @@ func setup(t *testing.T) *tracetest.SpanRecorder {
 			}
 			return nil
 		},
+		func(r any) *any {
+			if fr, ok := r.(*fakeRows); ok {
+				return &fr.read
+			}
+			return nil
+		},
 	)
 	t.Cleanup(func() {
 		otel.SetTracerProvider(prevTP)
