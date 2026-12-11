@@ -7,8 +7,10 @@ package test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 
@@ -95,6 +97,22 @@ func TestDBClient(t *testing.T) {
 		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
 		require.Equal(t, "SELECT testdb", span.Name())
 		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+	})
+
+	t.Run("QueryCanceled", func(t *testing.T) {
+		// A canceled context closes the rows without Close, and Next returns
+		// false: the rows span ends there, with the error, and not at the
+		// Close the app defers for 500 ms.
+		f := testutil.NewTestFixture(t)
+
+		f.Run("dbclient", "-op=query-canceled")
+
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		rows := requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+		require.Equal(t, ptrace.StatusCodeError, rows.Status().Code())
+		require.NotEmpty(t, testutil.Attrs(rows)["error.type"])
+		require.Less(t, rows.EndTimestamp()-rows.StartTimestamp(), pcommon.Timestamp(250*time.Millisecond),
+			"the read ends when Next reports the cancel, not at the deferred Close")
 	})
 
 	t.Run("QueryNotRead", func(t *testing.T) {

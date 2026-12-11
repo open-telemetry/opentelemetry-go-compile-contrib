@@ -31,7 +31,7 @@ func startRowsRead(ictx hook.HookContext, rows *sql.Rows, err error) {
 	rows.OtelcRead = rowsspan.Start(st.ctx, tracer, "rows "+semconv.SpanName(st.req))
 }
 
-// beforeRowsNextInstrumentation passes the read of rows from a traced query to
+// beforeRowsNextInstrumentation passes rows from a traced query to
 // afterRowsNextInstrumentation.
 func beforeRowsNextInstrumentation(ictx hook.HookContext, rows *sql.Rows) {
 	if rows == nil {
@@ -39,17 +39,25 @@ func beforeRowsNextInstrumentation(ictx hook.HookContext, rows *sql.Rows) {
 	}
 	if r, ok := rows.OtelcRead.(*rowsspan.Read); ok {
 		r.Next()
-		ictx.SetData(r)
+		ictx.SetData(rows)
 	}
 }
 
-// afterRowsNextInstrumentation counts a row each time Next returns true.
+// afterRowsNextInstrumentation counts a row each time Next returns true. When
+// Next returns false with an error, it ends the read: a canceled context
+// closes the rows through the private close, so Close never runs, and a
+// deferred Close would end the span late. Without an error, false is the end
+// of a result set, and Close ends the read after the last one.
 func afterRowsNextInstrumentation(ictx hook.HookContext, ok bool) {
-	if !ok {
+	rows, traced := ictx.GetData().(*sql.Rows)
+	if !traced {
 		return
 	}
-	if r, traced := ictx.GetData().(*rowsspan.Read); traced {
+	r := rows.OtelcRead.(*rowsspan.Read)
+	if ok {
 		r.Row()
+	} else if err := rows.Err(); err != nil {
+		r.End(err)
 	}
 }
 
