@@ -11,6 +11,17 @@ k8s_hook_processdeltas:
         after: afterProcessDeltas
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/k8s.io/client-go/otelcclientgo"
 
+k8s_hook_processdeltas_v036:
+  target: k8s.io/client-go/tools/cache
+  version: "v0.36.0,v0.38.0"
+  where:
+    func: processDeltas
+  do:
+    - inject_hooks:
+        before: beforeProcessDeltasV036
+        after: afterProcessDeltas
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/k8s.io/client-go/otelcclientgo"
+
 k8s_hook_processdeltasinbatch:
   target: k8s.io/client-go/tools/cache
   version: v0.35.0,v0.36.0
@@ -22,9 +33,20 @@ k8s_hook_processdeltasinbatch:
         after: afterProcessDeltasInBatch
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/k8s.io/client-go/otelcclientgo"
 
+k8s_hook_processdeltasinbatch_v036:
+  target: k8s.io/client-go/tools/cache
+  version: "v0.36.0,v0.38.0"
+  where:
+    func: processDeltasInBatch
+  do:
+    - inject_hooks:
+        before: beforeProcessDeltasInBatchV036
+        after: afterProcessDeltasInBatch
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/k8s.io/client-go/otelcclientgo"
+
 k8s_hook_addeventhandlerwithoptions:
   target: k8s.io/client-go/tools/cache
-  version: "v0.34.0,v0.36.0"
+  version: "v0.34.0,v0.38.0"
   where:
     func: AddEventHandlerWithOptions
     recv: "*sharedIndexInformer"

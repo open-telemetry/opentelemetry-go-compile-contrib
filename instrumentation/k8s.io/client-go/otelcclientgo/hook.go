@@ -48,11 +48,11 @@ func initInstrumentation() {
 	})
 }
 
-func beforeProcessDeltas(
+func startProcessDeltasSpan(
 	ictx hook.HookContext,
+	handlerParamIdx int,
 	handler cache.ResourceEventHandler,
-	_ cache.Store,
-	deltas cache.Deltas,
+	deltaCount int,
 	isInInitialList bool,
 ) {
 	if !runtime.Ready() {
@@ -65,7 +65,7 @@ func beforeProcessDeltas(
 	initInstrumentation()
 
 	objsInfo := semconv.K8SObjectsInfo{
-		Count:           len(deltas),
+		Count:           deltaCount,
 		IsInInitialList: isInInitialList,
 	}
 	attrs := semconv.K8SObjectsInfoTraceAttrs(objsInfo)
@@ -87,13 +87,43 @@ func beforeProcessDeltas(
 	// ...) passes the real user handler straight into processDeltas though,
 	// and never goes through AddEventHandlerWithOptions at all, so it still
 	// needs wrapping here to get any k8s.informer.<kind>.* spans.
-	if _, isSharedInformer := handler.(cache.SharedInformer); !isSharedInformer {
-		if _, alreadyWrapped := handler.(*k8SOtelEventHandler); !alreadyWrapped {
-			ictx.SetParam(0, newK8SOtelEventHandler(handler, ctx))
+	if handler != nil {
+		if _, isSharedInformer := handler.(cache.SharedInformer); !isSharedInformer {
+			if _, alreadyWrapped := handler.(*k8SOtelEventHandler); !alreadyWrapped {
+				ictx.SetParam(handlerParamIdx, newK8SOtelEventHandler(handler, ctx))
+			}
 		}
 	}
 
 	ictx.SetKeyData("span", span)
+}
+
+func beforeProcessDeltas(
+	ictx hook.HookContext,
+	handler cache.ResourceEventHandler,
+	_ cache.Store,
+	deltas cache.Deltas,
+	isInInitialList bool,
+) {
+	startProcessDeltasSpan(ictx, 0, handler, len(deltas), isInInitialList)
+}
+
+// beforeProcessDeltasV036 matches processDeltas in k8s.io/client-go v0.36.0+,
+// which prepends logger (klog.Logger) and appends keyFunc (cache.KeyFunc).
+// Accepting those unused arguments as any preserves single-module
+// compatibility with the go.mod minimum client-go version.
+//
+//nolint:revive // matches k8s.io/client-go v0.36.0+ processDeltas parameter count.
+func beforeProcessDeltasV036(
+	ictx hook.HookContext,
+	_ any,
+	handler cache.ResourceEventHandler,
+	_ cache.Store,
+	deltas cache.Deltas,
+	isInInitialList bool,
+	_ any,
+) {
+	startProcessDeltasSpan(ictx, 1, handler, len(deltas), isInInitialList)
 }
 
 func afterProcessDeltas(ictx hook.HookContext, err error) {
@@ -121,37 +151,23 @@ func beforeProcessDeltasInBatch(
 	deltas []cache.Delta,
 	isInInitialList bool,
 ) {
-	if !runtime.Ready() {
-		return
-	}
-	if !k8SEnabler.Enable() {
-		logger.Debug("K8S client-go instrumentation disabled")
-		return
-	}
-	initInstrumentation()
+	startProcessDeltasSpan(ictx, 0, handler, len(deltas), isInInitialList)
+}
 
-	objsInfo := semconv.K8SObjectsInfo{
-		Count:           len(deltas),
-		IsInInitialList: isInInitialList,
-	}
-	attrs := semconv.K8SObjectsInfoTraceAttrs(objsInfo)
-
-	// See beforeProcessDeltas: this span covers cache-mutation dispatch
-	// only, and handler is wrapped here only for non-shared informers.
-	spanName := "k8s.informer.objects.process"
-	ctx, span := tracer.Start(context.Background(),
-		spanName,
-		trace.WithSpanKind(trace.SpanKindInternal),
-		trace.WithAttributes(attrs...),
-	)
-
-	if _, isSharedInformer := handler.(cache.SharedInformer); !isSharedInformer {
-		if _, alreadyWrapped := handler.(*k8SOtelEventHandler); !alreadyWrapped {
-			ictx.SetParam(0, newK8SOtelEventHandler(handler, ctx))
-		}
-	}
-
-	ictx.SetKeyData("span", span)
+// beforeProcessDeltasInBatchV036 matches processDeltasInBatch in
+// k8s.io/client-go v0.36.0+, which prepends logger and appends keyFunc.
+//
+//nolint:revive // matches k8s.io/client-go v0.36.0+ processDeltasInBatch parameter count.
+func beforeProcessDeltasInBatchV036(
+	ictx hook.HookContext,
+	_ any,
+	handler cache.ResourceEventHandler,
+	_ cache.Store,
+	deltas []cache.Delta,
+	isInInitialList bool,
+	_ any,
+) {
+	startProcessDeltasSpan(ictx, 1, handler, len(deltas), isInInitialList)
 }
 
 func afterProcessDeltasInBatch(ictx hook.HookContext, err error) {
