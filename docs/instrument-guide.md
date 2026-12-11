@@ -68,7 +68,7 @@ Some instrumentation modules rely on rules from another instrumentation module t
 To make such modules self-contained so users only need to import the top-level instrumentation in their application's `otel.instrumentation.go`:
 
 1. Add a nested `otel.instrumentation.go` (`//go:build tools`, `package tools`) inside the instrumentation module blank-importing the required instrumentation module(s). `otelc` reads nested tool files and loads those rules automatically.
-2. Add a `stub.go` in the module's regular package blank-importing the same instrumentation module(s) so `go mod tidy` retains them in `go.mod` (`//go:build tools` files alone are ignored by `go mod tidy`).
+2. Add a `stub.go` in the module's regular package blank-importing the same instrumentation module(s) so downstream applications importing this module pull those transitive dependencies into their module graph (`//go:build tools` `package tools` files are only evaluated inside their own module, not by downstream `go mod tidy`).
 3. Run `make crosslink` and `go mod tidy` in the module.
 
 > [!NOTE]
