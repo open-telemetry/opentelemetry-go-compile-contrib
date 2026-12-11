@@ -940,3 +940,75 @@ func TestClientStatsHandler_HandleRPC_UsesStatsEndTime(t *testing.T) {
 		)
 	})
 }
+
+func TestServerAddr(t *testing.T) {
+	remote := &net.TCPAddr{IP: net.ParseIP("10.0.0.7"), Port: 4000}
+	peerAddr := &net.TCPAddr{IP: net.ParseIP("10.0.0.8"), Port: 5000}
+	peerCtx := peer.NewContext(t.Context(), &peer.Peer{Addr: peerAddr})
+
+	assert.Equal(t, "10.0.0.7:4000", serverAddr(peerCtx, &stats.OutHeader{RemoteAddr: remote}),
+		"the address on OutHeader wins over the context peer")
+	assert.Equal(t, "10.0.0.8:5000", serverAddr(peerCtx, &stats.OutHeader{}),
+		"the context peer is used when OutHeader has no RemoteAddr")
+	assert.Empty(t, serverAddr(t.Context(), &stats.OutHeader{}))
+	assert.Empty(t, serverAddr(peer.NewContext(t.Context(), &peer.Peer{}), &stats.OutHeader{}))
+	assert.Empty(t, serverAddr(peer.NewContext(t.Context(), nil), nil))
+}
+
+func TestClientStatsHandler_HandleRPC_OutHeaderPeerAndRemoteAddr(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "grpc")
+	initInstrumentation()
+
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	oldTP := otel.GetTracerProvider()
+	oldTracer := tracer
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		_ = tp.Shutdown(context.Background())
+		otel.SetTracerProvider(oldTP)
+		tracer = oldTracer
+	})
+	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))
+
+	handler := newClientStatsHandler()
+
+	t.Run("nil peer address does not panic", func(t *testing.T) {
+		exporter.Reset()
+		ctx := peer.NewContext(
+			handler.TagRPC(t.Context(), &stats.RPCTagInfo{FullMethodName: "/test.Service/Method"}),
+			&peer.Peer{},
+		)
+
+		require.NotPanics(t, func() {
+			handler.HandleRPC(ctx, &stats.OutHeader{})
+		})
+		handler.HandleRPC(ctx, &stats.End{})
+
+		spans := exporter.GetSpans()
+		require.Len(t, spans, 1)
+		for _, attr := range spans[0].Attributes {
+			assert.NotEqual(t, "server.address", string(attr.Key))
+			assert.NotEqual(t, "server.port", string(attr.Key))
+		}
+	})
+
+	t.Run("uses OutHeader.RemoteAddr when context peer is absent", func(t *testing.T) {
+		exporter.Reset()
+		ctx := handler.TagRPC(t.Context(), &stats.RPCTagInfo{FullMethodName: "/test.Service/Method"})
+
+		handler.HandleRPC(ctx, &stats.OutHeader{
+			RemoteAddr: &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8443},
+		})
+		handler.HandleRPC(ctx, &stats.End{})
+
+		spans := exporter.GetSpans()
+		require.Len(t, spans, 1)
+		attrs := make(map[string]any, len(spans[0].Attributes))
+		for _, attr := range spans[0].Attributes {
+			attrs[string(attr.Key)] = attr.Value.AsInterface()
+		}
+		assert.Equal(t, "192.0.2.10", attrs["server.address"])
+		assert.Equal(t, int64(8443), attrs["server.port"])
+	})
+}

@@ -282,10 +282,11 @@ func (h *clientStatsHandler) HandleRPC(ctx context.Context, rs stats.RPCStats) {
 			clientResponseSize.RecordSet(ctx, int64(rs.Length), gctx.metricAttrSet)
 		}
 	case *stats.OutHeader:
-		// Add server address attributes
+		// Add server address attributes. OutHeader carries RemoteAddr from
+		// transport, which works even when peer.FromContext has no address.
 		if span.IsRecording() {
-			if p, ok := peer.FromContext(ctx); ok {
-				span.SetAttributes(grpcsemconv.ServerAddrAttrs(p.Addr.String())...)
+			if addr := serverAddr(ctx, rs); addr != "" {
+				span.SetAttributes(grpcsemconv.ServerAddrAttrs(addr)...)
 			}
 		}
 	case *stats.End:
@@ -335,6 +336,18 @@ func (h *clientStatsHandler) HandleRPC(ctx context.Context, rs stats.RPCStats) {
 			clientResponsesPerRPC.Inst().Record(ctx, atomic.LoadInt64(&gctx.inMessages), recordOpts...)
 		}
 	}
+}
+
+// serverAddr returns the address of the target server. The address on the
+// event is preferred, and the peer on the context is the fallback.
+func serverAddr(ctx context.Context, rs *stats.OutHeader) string {
+	if rs != nil && rs.RemoteAddr != nil {
+		return rs.RemoteAddr.String()
+	}
+	if p, ok := peer.FromContext(ctx); ok && p != nil && p.Addr != nil {
+		return p.Addr.String()
+	}
+	return ""
 }
 
 // TagConn is called when a new connection is established
