@@ -12,7 +12,7 @@ schemas/otelc-contrib/
 │   ├── http.yaml            # net/http client & server metrics
 │   ├── aws.yaml             # aws-sdk-go-v2 client spans (trace-only)
 │   ├── grpc.yaml            # google.golang.org/grpc client & server metrics + spans
-│   ├── database-sql.yaml    # database/sql client spans
+│   ├── database-sql.yaml    # database/sql client and rows spans
 │   ├── redis.yaml           # redis/go-redis (v9) client spans
 │   ├── kafka.yaml           # segmentio/kafka-go producer & consumer spans
 │   ├── rabbitmq.yaml        # rabbitmq/amqp091-go producer & consumer spans
@@ -24,8 +24,10 @@ schemas/otelc-contrib/
 │   ├── elasticsearch.yaml   # olivere/elastic (v7) client spans
 │   ├── opensearch.yaml      # opensearch-project/opensearch-go (v5) client spans
 │   ├── cassandra.yaml       # apache/cassandra-gocql-driver (v2) client spans
-│   ├── clickhouse.yaml      # ClickHouse/clickhouse-go (v2) native API client spans
+│   ├── clickhouse.yaml      # ClickHouse/clickhouse-go (v2) native API client and rows spans
+│   ├── pgx.yaml             # jackc/pgx (v5) client spans
 │   ├── gin.yaml             # gin-gonic/gin server-span enrichment
+│   ├── chi.yaml             # go-chi/chi/v5 server-span enrichment
 │   ├── fiber.yaml           # gofiber/fiber (v2) server spans
 │   ├── echo.yaml            # labstack/echo/v4 server-span enrichment
 │   ├── linodego.yaml        # linode/linodego (v2) client spans + operation-duration metric
@@ -53,7 +55,7 @@ signals an undeclared instrumentation.
 | `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server metrics                                           |
 | `google.golang.org/grpc/{client,server}`                           | `grpc.yaml`          | RPC client + server metrics and spans                                  |
 | `github.com/aws/aws-sdk-go-v2`                                     | `aws.yaml`           | AWS SDK client spans (trace-only)                                      |
-| `database/sql`                                                     | `database-sql.yaml`  | DB client spans                                                        |
+| `database/sql`                                                     | `database-sql.yaml`  | DB client spans, rows spans                                            |
 | `github.com/redis/go-redis/v9`                                     | `redis.yaml`         | DB client spans                                                        |
 | `github.com/segmentio/kafka-go/{producer,consumer}`                | `kafka.yaml`         | Messaging producer + consumer spans                                    |
 | `github.com/rabbitmq/amqp091-go`                                   | `rabbitmq.yaml`      | Messaging producer + consumer spans                                    |
@@ -66,8 +68,10 @@ signals an undeclared instrumentation.
 | `github.com/olivere/elastic/v7`                                    | `elasticsearch.yaml` | DB client spans                                                        |
 | `github.com/opensearch-project/opensearch-go/v5`                   | `opensearch.yaml`    | DB client spans                                                        |
 | `github.com/apache/cassandra-gocql-driver/v2`                      | `cassandra.yaml`     | Cassandra CQL client spans                                             |
-| `github.com/ClickHouse/clickhouse-go/v2`                           | `clickhouse.yaml`    | DB client spans (native API)                                           |
+| `github.com/ClickHouse/clickhouse-go/v2`                           | `clickhouse.yaml`    | DB client spans, rows spans (native API)                               |
+| `github.com/jackc/pgx/v5`                                          | `pgx.yaml`           | DB client spans                                                        |
 | `github.com/gin-gonic/gin`                                         | `gin.yaml`           | `http.route` on the enclosing `net/http` server span                   |
+| `github.com/go-chi/chi/v5`                                         | `chi.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/gofiber/fiber/v2`                                      | `fiber.yaml`         | HTTP server spans                                                      |
 | `github.com/labstack/echo/v4`                                      | `echo.yaml`          | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/linode/linodego/v2`                                    | `linodego.yaml`      | HTTP client spans + operation-duration metric                          |

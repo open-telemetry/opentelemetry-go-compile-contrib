@@ -108,8 +108,9 @@ func KafkaRequestTraceAttrs(req KafkaRequest) []attribute.KeyValue {
 			attrs = append(attrs, semconv.ServerAddress(endpoint))
 		} else {
 			attrs = append(attrs, semconv.ServerAddress(host))
-			if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
-				attrs = append(attrs, semconv.ServerPort(port))
+			// net.SplitHostPort does not check the range of the port.
+			if port, convErr := strconv.ParseUint(portStr, 10, 16); convErr == nil && port > 0 {
+				attrs = append(attrs, semconv.ServerPort(int(port)))
 			}
 		}
 	}

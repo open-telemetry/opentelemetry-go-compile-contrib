@@ -20,7 +20,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic"
-	instrumentationKey  = "ANTHROPIC"
+	instrumentationKey  = "anthropic"
 	// sdkOpenTelemetryEnv is the environment variable checked by
 	// anthropic-sdk-go v1.81.0+ to toggle its built-in OpenTelemetry tracing.
 	sdkOpenTelemetryEnv = "ANTHROPIC_OPEN_TELEMETRY"

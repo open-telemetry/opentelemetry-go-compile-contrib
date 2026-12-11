@@ -23,20 +23,42 @@ type DatabaseSqlRequest struct {
 	DbName     string
 }
 
-// OperationName returns the uppercased first token of a SQL statement for use
-// as db.operation.name. Leading comments are skipped. Empty, whitespace-only
-// or comment-only input returns "".
+// OperationName returns the uppercased first keyword of a SQL statement for use
+// as db.operation.name. Leading comments and opening parentheses are skipped,
+// so "(SELECT 1) UNION (SELECT 2)" is a SELECT. The keyword ends at the first
+// character that is not a letter, digit or underscore, which keeps the
+// terminating semicolon of "COMMIT;" and an adjacent comment or operator out of
+// the name. A statement that does not start with a keyword, such as an ODBC
+// "{call proc()}", yields its first whitespace separated token. Empty,
+// whitespace-only or comment-only input returns "".
 func OperationName(query string) string {
 	trimmed := skipLeadingComments(query)
+	for {
+		unwrapped := skipLeadingComments(strings.TrimLeft(trimmed, "("))
+		if unwrapped == trimmed {
+			break
+		}
+		trimmed = unwrapped
+	}
 	if trimmed == "" {
 		return ""
 	}
-	// Only the first token is wanted, so cut at the first space rather than
-	// splitting the whole statement into a slice of every token in it.
-	if i := strings.IndexFunc(trimmed, unicode.IsSpace); i != -1 {
-		trimmed = trimmed[:i]
+	end := strings.IndexFunc(trimmed, func(r rune) bool {
+		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	switch end {
+	case -1:
+		// The whole statement is one keyword.
+		end = len(trimmed)
+	case 0:
+		// Not a keyword. Only the first token is wanted, so cut at the first
+		// space rather than splitting the whole statement into a slice.
+		end = strings.IndexFunc(trimmed, unicode.IsSpace)
+		if end == -1 {
+			end = len(trimmed)
+		}
 	}
-	return strings.ToUpper(trimmed)
+	return strings.ToUpper(trimmed[:end])
 }
 
 // skipLeadingComments trims leading whitespace and any "--" line comments and
@@ -67,31 +89,62 @@ func skipLeadingComments(query string) string {
 }
 
 func DbClientRequestTraceAttrs(req DatabaseSqlRequest) []attribute.KeyValue {
-	host, portStr, err := net.SplitHostPort(req.Endpoint)
-	if err != nil {
-		host = req.Endpoint
-	}
-
-	// Five attributes are always set, and at most two more are appended below
-	// (the port and the database system), so size the slice for all seven up
-	// front and skip the regrowth.
+	// Three attributes are always set, and at most four more are appended
+	// below (address, transport, port and the database system), so size the
+	// slice for all seven up front and skip the regrowth.
 	attrs := make([]attribute.KeyValue, 0, 7)
 	attrs = append(attrs,
 		semconv.DBOperationName(req.OpType),
 		semconv.DBNamespace(req.DbName),
-		semconv.ServerAddress(host),
-		semconv.NetworkTransportTCP,
 		semconv.DBQueryText(req.Sql),
 	)
+	attrs = appendServerAttrs(attrs, req.Endpoint)
+	attrs = append(attrs, dbSystemName(req.DriverName))
 
-	if err == nil {
-		if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
-			attrs = append(attrs, semconv.ServerPort(port))
+	return attrs
+}
+
+// UnknownServerAddress is the endpoint recorded for a database that has a
+// server when the DSN parser finds no address for it.
+const UnknownServerAddress = "unknown"
+
+// appendServerAttrs appends server.address, network.transport and server.port
+// for an endpoint in the form dsnparse.DSNInfo.Endpoint returns: "host:port"
+// or "host" for TCP, "udp://host:port" for UDP, and "unix://path" or
+// "pipe://path" for a Unix domain socket or a named pipe. A socket or pipe
+// gets no server.port, as the semantic conventions say only server.address
+// makes sense for them. An empty endpoint is an in-process database such as
+// SQLite, which has no server, so nothing is appended. UnknownServerAddress
+// gets no transport, since nothing is known about the connection.
+func appendServerAttrs(attrs []attribute.KeyValue, endpoint string) []attribute.KeyValue {
+	switch endpoint {
+	case "":
+		return attrs
+	case UnknownServerAddress:
+		return append(attrs, semconv.ServerAddress(endpoint))
+	}
+
+	transport := semconv.NetworkTransportTCP
+	if scheme, addr, ok := strings.Cut(endpoint, "://"); ok {
+		switch scheme {
+		case "unix":
+			return append(attrs, semconv.ServerAddress(addr), semconv.NetworkTransportUnix)
+		case "pipe":
+			return append(attrs, semconv.ServerAddress(addr), semconv.NetworkTransportPipe)
+		case "udp":
+			transport = semconv.NetworkTransportUDP
+			endpoint = addr
 		}
 	}
 
-	attrs = append(attrs, dbSystemName(req.DriverName))
-
+	host, portStr, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		host, portStr = endpoint, ""
+	}
+	attrs = append(attrs, semconv.ServerAddress(host), transport)
+	if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
+		attrs = append(attrs, semconv.ServerPort(port))
+	}
 	return attrs
 }
 

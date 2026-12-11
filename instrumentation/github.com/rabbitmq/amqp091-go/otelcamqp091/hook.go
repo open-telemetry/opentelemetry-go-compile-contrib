@@ -26,7 +26,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/rabbitmq/amqp091-go/otelcamqp091"
-	instrumentationKey  = "AMQP"
+	instrumentationKey  = "amqp"
 
 	// publishMsgIndex is Publishing in PublishWithDeferredConfirm
 	// (receiver is 0). A signature change fails the instrumented build.
@@ -223,6 +223,15 @@ func BeforePublishWithDeferredConfirm(
 	}
 	ctx, span := startSpan(parentContext(ch), req, trace.SpanKindProducer)
 	msg.Headers = cloneTable(msg.Headers)
+	// A forwarded message still carries the previous hop's propagation
+	// headers. Inject only writes the fields the new context has, so a stale
+	// tracestate would otherwise travel with this send's traceparent.
+	// Fields allocates, so a message without headers skips it.
+	if len(msg.Headers) > 0 {
+		for _, f := range propagator.Fields() {
+			delete(msg.Headers, f)
+		}
+	}
 	propagator.Inject(ctx, amqprop.NewTableCarrier(&msg.Headers))
 	ictx.SetParam(publishMsgIndex, msg)
 	ictx.SetData(span)

@@ -24,7 +24,7 @@ import (
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/" +
 		"instrumentation/github.com/segmentio/kafka-go/otelckafka"
-	instrumentationKey = "KAFKA"
+	instrumentationKey = "kafka"
 )
 
 // kafkaEnablerImpl controls whether the kafka-go consumer instrumentation is enabled.

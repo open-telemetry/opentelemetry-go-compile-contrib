@@ -1,0 +1,13 @@
+version: "v1.2.0"
+
+chi_route_http_hook:
+  target: github.com/go-chi/chi/v5
+  version: v5.0.0
+  where:
+    func: routeHTTP
+    recv: "*Mux"
+  do:
+    - inject_hooks:
+        before: BeforeRouteHTTP
+        after: AfterRouteHTTP
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/go-chi/chi/v5/otelcchi"
