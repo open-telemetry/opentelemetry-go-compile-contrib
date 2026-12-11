@@ -16,6 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
+	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc-contrib/instrumentation/github.com/redis/go-redis/v9/otelcredis/semconv"
@@ -195,10 +196,12 @@ func getRedisV9Statement(cmd redis.Cmder) string {
 // recordRedisError records a sanitized error on the span so that Redis
 // unknown-command replies that echo command arguments (see
 // https://github.com/redis/redis/blob/c9d29f6a918c335bc1778d9f68e521c1bbb36a0f/src/server.c#L3828-L3835)
-// do not leak redacted values.
+// do not leak redacted values. error.type is taken from err itself, as the
+// sanitized copy is a plain error whose type says nothing about the failure.
 func recordRedisError(span trace.Span, err error) {
 	sanitized := sanitizeRedisError(err)
 	span.RecordError(sanitized)
+	span.SetAttributes(otelsemconv.ErrorType(err))
 	span.SetStatus(codes.Error, sanitized.Error())
 }
 

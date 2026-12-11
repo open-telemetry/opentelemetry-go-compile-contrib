@@ -118,6 +118,7 @@ func TestBeforeAfterPublish_InjectsHeadersAndEndsSpan(t *testing.T) {
 	require.Equal(t, "order.created", attrs["messaging.rabbitmq.destination.routing_key"])
 	_, hasAddr := attrs["server.address"]
 	require.False(t, hasAddr, "server.address is not available at the hook")
+	require.NotContains(t, attrs, "error.type")
 }
 
 func TestAfterPublish_RecordsError(t *testing.T) {
@@ -126,12 +127,13 @@ func TestAfterPublish_RecordsError(t *testing.T) {
 	msg := amqp.Publishing{Body: []byte("hello")}
 	ictx := hooktest.NewMockHookContext((*amqp.Channel)(nil), "", "orders", false, false, msg)
 	BeforePublishWithDeferredConfirm(ictx, nil, "", "orders", false, false, msg)
-	AfterPublishWithDeferredConfirm(ictx, nil, errors.New("channel closed"))
+	AfterPublishWithDeferredConfirm(ictx, nil, amqp.ErrClosed)
 
 	spans := sr.Ended()
 	require.Len(t, spans, 1)
 	require.Equal(t, "(default) send", spans[0].Name())
 	require.Equal(t, codes.Error, spans[0].Status().Code)
+	require.Equal(t, "*amqp091.Error", spanAttrs(spans[0])["error.type"])
 }
 
 func TestPublish_DisabledSkipsSpan(t *testing.T) {
@@ -452,6 +454,7 @@ func TestWrapDeliveries_NackErrorSetsStatus(t *testing.T) {
 	spans := sr.Ended()
 	require.Len(t, spans, 1)
 	require.Equal(t, codes.Error, spans[0].Status().Code)
+	require.Equal(t, "*errors.errorString", spanAttrs(spans[0])["error.type"])
 }
 
 func TestBeforeGet_StoresChannel(t *testing.T) {

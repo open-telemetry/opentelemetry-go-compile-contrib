@@ -203,6 +203,7 @@ func TestAfterWriteMessages_RecordsError(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
 	assert.Contains(t, spans[0].Status().Description, "broker unavailable")
+	assert.Equal(t, "*errors.errorString", spanAttrs(spans[0])["error.type"])
 }
 
 func TestWriteMessages_Disabled(t *testing.T) {
@@ -237,7 +238,7 @@ func TestAfterWriteMessages_PartialFailure(t *testing.T) {
 	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
 
 	// Simulate a partial failure: the first message succeeds, the second fails.
-	writeErrs := kafka.WriteErrors{nil, errors.New("write failed")}
+	writeErrs := kafka.WriteErrors{nil, kafka.MessageSizeTooLarge}
 	AfterWriteMessages(ictx, writeErrs)
 
 	spans := sr.Ended()
@@ -245,10 +246,13 @@ func TestAfterWriteMessages_PartialFailure(t *testing.T) {
 
 	// First span should not be marked as Error (message succeeded).
 	assert.Equal(t, codes.Unset, spans[0].Status().Code)
+	assert.NotContains(t, spanAttrs(spans[0]), "error.type")
 
-	// Second span should be marked as Error.
+	// Second span should be marked as Error, with the type of that message's
+	// error rather than of the kafka.WriteErrors that carries it.
 	assert.Equal(t, codes.Error, spans[1].Status().Code)
-	assert.Contains(t, spans[1].Status().Description, "write failed")
+	assert.Contains(t, spans[1].Status().Description, "Message Size Too Large")
+	assert.Equal(t, "github.com/segmentio/kafka-go.Error", spanAttrs(spans[1])["error.type"])
 }
 
 // TestAfterWriteMessages_AlwaysEndsSpans verifies that AfterWriteMessages ends

@@ -28,6 +28,7 @@ groups:
       - ref: messaging.destination.name
       - ref: messaging.rabbitmq.destination.routing_key
       - ref: messaging.message.body.size
+      - ref: error.type
 
   - id: span.otelc.messaging.rabbitmq.consumer
     type: span
@@ -42,3 +43,4 @@ groups:
       - ref: messaging.destination.subscription.name
       - ref: messaging.rabbitmq.destination.routing_key
       - ref: messaging.message.body.size
+      - ref: error.type

@@ -159,6 +159,7 @@ func TestReadMessage_RecordsError(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
 	assert.Contains(t, spans[0].Status().Description, "read timeout")
+	assert.Equal(t, "*errors.errorString", spanAttrs(spans[0])["error.type"])
 
 	// On error there is no valid partition/offset, so those attrs are omitted.
 	m := spanAttrs(spans[0])
@@ -304,6 +305,7 @@ func TestFetchMessage_RecordsError(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
 	assert.Contains(t, spans[0].Status().Description, "fetch timeout")
+	assert.Equal(t, "*errors.errorString", spanAttrs(spans[0])["error.type"])
 
 	m := spanAttrs(spans[0])
 	_, hasPartition := m["messaging.destination.partition.id"]
