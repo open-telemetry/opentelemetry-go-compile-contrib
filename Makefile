@@ -21,6 +21,7 @@ TOOLS_DIR = .tools
 GO_VERSION = 1.26
 INTEGRATION_TEST_RUN ?= .
 E2E_TEST_RUN ?= .
+LATESTLIBBUILD_TEST_RUN ?= .
 OTELC_VERSION ?=
 PKG_COVERAGE_THRESHOLD ?= 70
 RACE ?= 0
@@ -516,7 +517,7 @@ test-integration: build $(OTELC)
 test-latestlibbuild: build $(OTELC) ## Run LatestLibBuild tests
 	@echo "Running LatestLibBuild tests..."
 	set -euo pipefail
-	go -C "test" test -json -v -shuffle=on -timeout=20m -count=1 -tags latestlibbuild ./latestlibbuild/... 2>&1 | tee ./gotest-latestlibbuild.log
+	go -C "test" test -json -v -shuffle=on -timeout=20m -count=1 -tags latestlibbuild -run '$(value LATESTLIBBUILD_TEST_RUN)' ./latestlibbuild/... 2>&1 | tee ./gotest-latestlibbuild.log
 
 .ONESHELL:
 test-latestlibrun: build $(OTELC) ## Run LatestLibRun tests (bump apps to @latest then run integration and e2e suites)
