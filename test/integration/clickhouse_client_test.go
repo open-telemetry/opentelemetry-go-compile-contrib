@@ -38,8 +38,13 @@ func TestClickHouseClient(t *testing.T) {
 		"-database=testdb", "-user=otelc", "-password=otelc", "-rows=500")
 	require.Contains(t, output, "ClickHouse operations completed successfully")
 
-	spans := clickhouseSpans(f.Traces())
-	for _, s := range spans {
+	all := clickhouseSpans(f.Traces())
+	var spans []ptrace.Span
+	for _, s := range all {
+		if s.Kind() == ptrace.SpanKindInternal {
+			continue // the rows span, checked below
+		}
+		spans = append(spans, s)
 		require.Equal(t, ptrace.SpanKindClient, s.Kind(), "span %q", s.Name())
 		testutil.RequireAttribute(t, s, "db.system.name", "clickhouse")
 		testutil.RequireAttribute(t, s, "db.namespace", "testdb")
@@ -74,6 +79,10 @@ func TestClickHouseClient(t *testing.T) {
 
 	query := requireOneSpan(t, spans, hasQuery("SELECT id FROM events WHERE id < ?"))
 	require.Equal(t, "SELECT testdb", query.Name())
+	// Reading the three rows of the Query gets a rows span under it; Select
+	// and QueryRow read theirs inside their own span.
+	rows := requireRowsSpan(t, f.Traces(), query, "rows SELECT testdb", 3)
+	require.Equal(t, ptrace.StatusCodeUnset, rows.Status().Code())
 
 	failed := requireOneSpan(t, spans, hasQuery("SELECT * FROM missing_table"))
 	require.Equal(t, ptrace.StatusCodeError, failed.Status().Code())
@@ -82,6 +91,7 @@ func TestClickHouseClient(t *testing.T) {
 	testutil.RequireAttribute(t, failed, "db.response.status_code", "60")
 
 	require.Len(t, spans, 8, "one span per native call and per batch Send")
+	require.Len(t, all, 9, "and one rows span")
 }
 
 func startClickHouseContainer(t *testing.T) (string, int) {

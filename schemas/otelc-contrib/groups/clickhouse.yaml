@@ -9,7 +9,8 @@ groups:
   # The instrumentation is trace-only: it creates one client span per call on a
   # native driver.Conn (Query, QueryRow, Select, Exec, AsyncInsert, Ping,
   # PrepareBatch) and one per Send of a batch prepared on it, never one per
-  # appended row, and records no metrics. Connections opened through
+  # appended row, and one rows span per result of a native Query that the
+  # caller reads (see rows.go), and records no metrics. Connections opened through
   # database/sql (clickhouse.OpenDB) are covered by database-sql.yaml instead.
   # Every attribute is standard upstream OpenTelemetry database telemetry,
   # referenced with `ref:`. `db.system.name` is always `clickhouse`.
@@ -33,3 +34,23 @@ groups:
       - ref: error.type
       - ref: server.address
       - ref: server.port
+
+  # The Query span ends when the first block of the result arrives. The rows
+  # span covers reading the rest: it starts when Query returns, ends when the
+  # rows are closed (by Close, or by Next at the end of the result), and is a
+  # child of the Query span. It is named "rows {Query span name}". Rows closed
+  # without a call to Next get none, and Select and QueryRow, which read their
+  # rows inside their own span, get none either. `error.type` and
+  # `db.response.status_code` are set as on the client span when reading the
+  # rows fails.
+  - id: span.otelc.db.clickhouse.rows
+    type: span
+    span_kind: internal
+    stability: development
+    brief: clickhouse-go rows span, one per result of a native Query that the caller reads.
+    attributes:
+      - ref: db.response.returned_rows
+        requirement_level: required
+        brief: The number of times Next returned true.
+      - ref: db.response.status_code
+      - ref: error.type
