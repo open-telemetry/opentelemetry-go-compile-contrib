@@ -41,7 +41,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/opensearch-project/opensearch-go/v5/otelcopensearch"
-	instrumentationKey  = "OPENSEARCH"
+	instrumentationKey  = "opensearch"
 
 	// reqParamIndex is Request's only argument. HookContext parameter indexes
 	// include the receiver at 0, so req is at 1. otelc matches BeforeRequest's
@@ -189,14 +189,15 @@ func openSearchErrorType(err error, status int) string {
 
 // portOf returns the explicit port in u, or 0 when the URL uses a default
 // scheme port (or has no host). Semantics follow the HTTP server.address
-// conventions: default ports are omitted, not materialized.
+// conventions: default ports are omitted, not materialized. url.Parse does not
+// check the range of the port, so one outside 1-65535 also yields 0.
 func portOf(u *url.URL) int {
 	if u == nil {
 		return 0
 	}
 	if p := u.Port(); p != "" {
-		if n, err := strconv.Atoi(p); err == nil {
-			return n
+		if n, err := strconv.ParseUint(p, 10, 16); err == nil {
+			return int(n)
 		}
 	}
 	return 0

@@ -13,7 +13,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/redis/go-redis/v9/otelcredis"
-	instrumentationKey  = "REDIS"
+	instrumentationKey  = "redis"
 )
 
 // redisClientEnabler controls whether client instrumentation is enabled
@@ -32,7 +32,8 @@ func afterNewRedisClientV9(ictx hook.HookContext, client *redis.Client) {
 	if client == nil {
 		return
 	}
-	client.AddHook(newOtelRedisHook(client.Options().Addr))
+	opts := client.Options()
+	client.AddHook(newOtelRedisHook(opts.Addr, opts.Network))
 }
 
 func afterNewFailOverRedisClientV9(call hook.HookContext, client *redis.Client) {
@@ -40,33 +41,34 @@ func afterNewFailOverRedisClientV9(call hook.HookContext, client *redis.Client) 
 		return
 	}
 	// The hook cannot determine which pooled connection a command uses.
-	client.AddHook(newOtelRedisHook(""))
+	client.AddHook(newOtelRedisHook("", ""))
 }
 
 func afterNewSentinelClientV9(call hook.HookContext, client *redis.SentinelClient) {
 	if client == nil {
 		return
 	}
-	var addr string
+	var addr, network string
 	if call != nil {
 		if opt, ok := call.GetParam(0).(*redis.Options); ok && opt != nil {
-			addr = opt.Addr
+			addr, network = opt.Addr, opt.Network
 		}
 	}
-	client.AddHook(newOtelRedisHook(addr))
+	client.AddHook(newOtelRedisHook(addr, network))
 }
 
 func afterClientConnV9(call hook.HookContext, conn *redis.Conn) {
 	if conn == nil {
 		return
 	}
-	var addr string
+	var addr, network string
 	if call != nil {
 		if parent, ok := call.GetParam(0).(*redis.Client); ok && parent != nil {
-			addr = parent.Options().Addr
+			opts := parent.Options()
+			addr, network = opts.Addr, opts.Network
 		}
 	}
-	conn.AddHook(newOtelRedisHook(addr))
+	conn.AddHook(newOtelRedisHook(addr, network))
 }
 
 func afterClientWithTimeoutV9(ctx hook.HookContext, client *redis.Client) {

@@ -153,9 +153,13 @@ func FuzzParseMySQLDSNPassword(f *testing.F) {
 		address string
 		want    DSNInfo
 	}{
-		{"tcp(db.example.com:3306)", DSNInfo{Host: "db.example.com", Port: "3306", DBName: "app"}},
-		{"unix(/tmp/mysql.sock)", DSNInfo{Host: "/tmp/mysql.sock", DBName: "app"}},
-		{"db.example.com:3306", DSNInfo{Host: "db.example.com", Port: "3306", DBName: "app"}},
+		{"tcp(db.example.com:3306)", DSNInfo{
+			Host: "db.example.com", Port: "3306", DBName: "app", Transport: TransportTCP,
+		}},
+		{"unix(/tmp/mysql.sock)", DSNInfo{Host: "/tmp/mysql.sock", DBName: "app", Transport: TransportUnix}},
+		{"db.example.com:3306", DSNInfo{
+			Host: "db.example.com", Port: "3306", DBName: "app", Transport: TransportTCP,
+		}},
 	}
 
 	f.Fuzz(func(t *testing.T, password string) {

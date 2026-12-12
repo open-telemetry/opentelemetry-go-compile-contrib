@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"sync"
 	"testing"
 
@@ -35,6 +36,30 @@ func setupTestTracer(t *testing.T) *tracetest.SpanRecorder {
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	return sr
+}
+
+// url.Parse accepts any run of digits as the port, so portOf has to bound it to
+// the TCP range itself.
+func TestPortOf(t *testing.T) {
+	tests := []struct {
+		rawURL string
+		want   int
+	}{
+		{"https://search.example", 0},
+		{"https://search.example:9200", 9200},
+		{"https://search.example:65535", 65535},
+		{"https://search.example:65536", 0},
+		{"https://search.example:70000", 0},
+		{"https://search.example:0", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.rawURL, func(t *testing.T) {
+			u, err := url.Parse(tt.rawURL)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, portOf(u))
+		})
+	}
+	assert.Equal(t, 0, portOf(nil))
 }
 
 func TestOpenSearchEnabler(t *testing.T) {

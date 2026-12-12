@@ -18,7 +18,7 @@ const (
 
 	// instrumentationKey names this instrumentation for the runtime
 	// OTEL_GO_ENABLED_INSTRUMENTATIONS / OTEL_GO_DISABLED_INSTRUMENTATIONS lists.
-	instrumentationKey = "FIBER"
+	instrumentationKey = "fiber"
 )
 
 var (

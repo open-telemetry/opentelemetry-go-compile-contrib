@@ -25,7 +25,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/apache/cassandra-gocql-driver/v2/otelcgocql"
-	instrumentationKey  = "GOCQL"
+	instrumentationKey  = "gocql"
 )
 
 type gocqlEnabler struct{}

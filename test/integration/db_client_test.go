@@ -7,8 +7,10 @@ package test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 
@@ -74,7 +76,7 @@ func TestDBClient(t *testing.T) {
 
 		f.Run("dbclient", "-op=query")
 
-		span := f.RequireSingleSpan()
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
 		require.Equal(t, "SELECT testdb", span.Name())
 		testutil.RequireDBClientSemconv(t, span,
 			"SELECT",
@@ -82,6 +84,55 @@ func TestDBClient(t *testing.T) {
 			"unknown", 0,
 			"testdb",
 		)
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+		require.Len(t, testutil.AllSpans(f.Traces()), 2, "the query span and its rows span")
+	})
+
+	t.Run("QueryRow", func(t *testing.T) {
+		// QueryRowContext runs QueryContext, and Row.Scan reads the row.
+		f := testutil.NewTestFixture(t)
+
+		f.Run("dbclient", "-op=query-row")
+
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		require.Equal(t, "SELECT testdb", span.Name())
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+	})
+
+	t.Run("QueryCanceled", func(t *testing.T) {
+		// A canceled context closes the rows without Close, and Next returns
+		// false: the rows span ends there, with the error, and not at the
+		// Close the app defers for 500 ms.
+		f := testutil.NewTestFixture(t)
+
+		f.Run("dbclient", "-op=query-canceled")
+
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		rows := requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+		require.Equal(t, ptrace.StatusCodeError, rows.Status().Code())
+		require.NotEmpty(t, testutil.Attrs(rows)["error.type"])
+		require.Less(t, rows.EndTimestamp()-rows.StartTimestamp(), pcommon.Timestamp(250*time.Millisecond),
+			"the read ends when Next reports the cancel, not at the deferred Close")
+	})
+
+	t.Run("QueryNotRead", func(t *testing.T) {
+		// Rows closed without a call to Next get no rows span.
+		f := testutil.NewTestFixture(t)
+
+		f.Run("dbclient", "-op=commented-query")
+
+		span := f.RequireSingleSpan()
+		require.Equal(t, "SELECT testdb", span.Name())
+	})
+
+	t.Run("QueryRowsDisabled", func(t *testing.T) {
+		// Disabling the database/sql instrumentation also stops rows spans.
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "database")
+
+		f.Run("dbclient", "-op=query")
+
+		require.Empty(t, testutil.AllSpans(f.Traces()))
 	})
 
 	t.Run("QueryWithBatchSpanProcessor", func(t *testing.T) {
@@ -92,8 +143,9 @@ func TestDBClient(t *testing.T) {
 
 		f.Run("dbclient", "-op=query")
 
-		span := f.RequireSingleSpan()
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
 		require.Equal(t, "SELECT testdb", span.Name())
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
 	})
 
 	t.Run("QueryWithBatchSpanProcessorAndOSExit", func(t *testing.T) {
@@ -104,8 +156,9 @@ func TestDBClient(t *testing.T) {
 
 		f.Run("dbclient", "-op=query", "-exit")
 
-		span := f.RequireSingleSpan()
+		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
 		require.Equal(t, "SELECT testdb", span.Name())
+		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
 	})
 
 	t.Run("QueryWithLeadingComment", func(t *testing.T) {
@@ -270,6 +323,8 @@ func TestDBClient(t *testing.T) {
 		// The span status must be Error to reflect the failed BeginTx.
 		require.Equal(t, ptrace.StatusCodeError, span.Status().Code(),
 			"failed BeginTx span must have Error status")
+		require.NotEmpty(t, testutil.Attrs(span)["error.type"],
+			"failed BeginTx span must record error.type")
 	})
 
 	t.Run("All", func(t *testing.T) {
@@ -358,8 +413,11 @@ func TestDBClient(t *testing.T) {
 			driverName string
 			dsn        string
 			wantAddr   string
-			wantPort   int64
+			wantPort   int64 // 0: server.port must be absent
 			wantDb     string
+			// transport is the expected network.transport. Empty means
+			// the attribute must be absent.
+			transport string
 		}{
 			{
 				name:       "MySQL standard tcp",
@@ -368,6 +426,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "127.0.0.1",
 				wantPort:   3306,
 				wantDb:     "inventory",
+				transport:  "tcp",
 			},
 			{
 				name:       "Postgres URL format with port",
@@ -376,6 +435,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "localhost",
 				wantPort:   5432,
 				wantDb:     "reporting",
+				transport:  "tcp",
 			},
 			{
 				name:       "Postgres URL format default port",
@@ -384,6 +444,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "localhost",
 				wantPort:   5432,
 				wantDb:     "reporting",
+				transport:  "tcp",
 			},
 			{
 				name:       "SQL Server URL format",
@@ -392,6 +453,7 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "localhost",
 				wantPort:   1433,
 				wantDb:     "master",
+				transport:  "tcp",
 			},
 			{
 				// Regression test for #1131: the address/database separator
@@ -406,12 +468,44 @@ func TestDBClient(t *testing.T) {
 				wantAddr:   "/tmp/mysql.sock",
 				wantPort:   0,
 				wantDb:     "inventory",
+				transport:  "unix",
 			},
 			{
+				// A socket gets no server.port: libpq only uses the port to
+				// name the socket file.
+				name:       "Postgres unix socket directory",
+				driverName: "postgres",
+				dsn:        "host=/var/run/postgresql dbname=reporting",
+				wantAddr:   "/var/run/postgresql",
+				wantPort:   0,
+				wantDb:     "reporting",
+				transport:  "unix",
+			},
+			{
+				name:       "MySQL named pipe",
+				driverName: "mysql",
+				dsn:        `user:pass@pipe(\\.\pipe\MySQL)/inventory`,
+				wantAddr:   `\\.\pipe\MySQL`,
+				wantPort:   0,
+				wantDb:     "inventory",
+				transport:  "pipe",
+			},
+			{
+				name:       "MySQL udp",
+				driverName: "mysql",
+				dsn:        "user:pass@udp(127.0.0.1:3306)/inventory",
+				wantAddr:   "127.0.0.1",
+				wantPort:   3306,
+				wantDb:     "inventory",
+				transport:  "udp",
+			},
+			{
+				// SQLite runs inside the application: there is no server,
+				// so no server.address and no network.transport.
 				name:       "SQLite3 local file",
 				driverName: "sqlite3",
 				dsn:        "file:test.db?cache=shared",
-				wantAddr:   "sqlite3",
+				wantAddr:   "",
 				wantPort:   0,
 				wantDb:     "test.db",
 			},
@@ -433,7 +527,30 @@ func TestDBClient(t *testing.T) {
 					tt.wantAddr, tt.wantPort,
 					tt.wantDb,
 				)
+				if tt.wantPort == 0 {
+					testutil.RequireNoAttribute(t, span, string(semconv.ServerPortKey))
+				}
+				if tt.transport == "" {
+					testutil.RequireNoAttribute(t, span, string(semconv.NetworkTransportKey))
+				} else {
+					testutil.RequireAttribute(t, span, string(semconv.NetworkTransportKey), tt.transport)
+				}
 			})
 		}
 	})
+}
+
+// requireRowsSpan finds the rows span of query and checks that it is an
+// internal child of query that starts when query ends, named name, with
+// db.response.returned_rows set to rows.
+func requireRowsSpan(t *testing.T, td ptrace.Traces, query ptrace.Span, name string, rows int64) ptrace.Span {
+	t.Helper()
+	s := testutil.RequireSpan(t, td, testutil.HasName(name))
+	require.Equal(t, ptrace.SpanKindInternal, s.Kind())
+	require.Equal(t, query.TraceID(), s.TraceID())
+	require.Equal(t, query.SpanID(), s.ParentSpanID(), "the rows span is a child of the query span")
+	require.GreaterOrEqual(t, s.StartTimestamp(), query.EndTimestamp(), "the read starts when the query returns")
+	require.GreaterOrEqual(t, s.EndTimestamp(), s.StartTimestamp())
+	testutil.RequireAttribute(t, s, string(semconv.DBResponseReturnedRowsKey), rows)
+	return s
 }
