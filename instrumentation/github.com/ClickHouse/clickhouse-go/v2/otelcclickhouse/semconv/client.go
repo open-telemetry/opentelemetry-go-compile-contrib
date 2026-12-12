@@ -76,6 +76,36 @@ func ClientTraceAttrs(req Request) []attribute.KeyValue {
 	return attrs
 }
 
+// ClientMetricAttrs returns the attributes of a db.client.operation.duration
+// measurement of req, other than db.system.name, which the instrument adds.
+// They are those of the span without db.query.text: the raw query would give
+// the metric unbounded cardinality.
+func ClientMetricAttrs(req Request) []attribute.KeyValue {
+	// At most four, plus room for db.system.name and the two error attributes
+	// that the caller appends, so that neither append grows the slice.
+	const maxAttrs = 7
+	attrs := make([]attribute.KeyValue, 0, maxAttrs)
+	if req.Operation != "" {
+		attrs = append(attrs, semconv.DBOperationName(req.Operation))
+	}
+	if req.Namespace != "" {
+		attrs = append(attrs, semconv.DBNamespace(req.Namespace))
+	}
+	if req.Address != "" {
+		attrs = append(attrs, semconv.ServerAddress(req.Address))
+	}
+	if req.Port > 0 {
+		attrs = append(attrs, semconv.ServerPort(req.Port))
+	}
+	return attrs
+}
+
+// OperationDurationBuckets are the bucket boundaries, in seconds, that the
+// database semantic conventions recommend for db.client.operation.duration.
+func OperationDurationBuckets() []float64 {
+	return []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}
+}
+
 // SpanName returns "{operation} {namespace}", or the part that is known, or
 // "clickhouse" when neither is.
 func SpanName(operation, namespace string) string {

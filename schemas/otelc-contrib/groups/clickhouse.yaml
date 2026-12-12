@@ -4,13 +4,15 @@ groups:
   #
   # Source of truth for this file:
   #   instrumentation/github.com/ClickHouse/clickhouse-go/v2/hook.go            (span lifecycle)
-  #   instrumentation/github.com/ClickHouse/clickhouse-go/v2/semconv/client.go  (ClientTraceAttrs, ErrorAttrs)
+  #   instrumentation/github.com/ClickHouse/clickhouse-go/v2/metrics.go         (db.client.operation.duration)
+  #   instrumentation/github.com/ClickHouse/clickhouse-go/v2/semconv/client.go  (ClientTraceAttrs, ClientMetricAttrs, ErrorAttrs)
   #
-  # The instrumentation is trace-only: it creates one client span per call on a
-  # native driver.Conn (Query, QueryRow, Select, Exec, AsyncInsert, Ping,
+  # The instrumentation creates one client span per call on a native
+  # driver.Conn (Query, QueryRow, Select, Exec, AsyncInsert, Ping,
   # PrepareBatch) and one per Send of a batch prepared on it, never one per
   # appended row, and one rows span per result of a native Query that the
-  # caller reads (see rows.go), and records no metrics. Connections opened through
+  # caller reads (see rows.go). Query and Select also record
+  # db.client.operation.duration. Connections opened through
   # database/sql (clickhouse.OpenDB) are covered by database-sql.yaml instead.
   # Every attribute is standard upstream OpenTelemetry database telemetry,
   # referenced with `ref:`. `db.system.name` is always `clickhouse`.
@@ -54,3 +56,26 @@ groups:
         brief: The number of times Next returned true.
       - ref: db.response.status_code
       - ref: error.type
+
+  # Recorded for every native Query and Select call the instrumentation
+  # handles, whether or not its span is sampled. A Query measurement ends when
+  # Query returns, before the caller reads the rows; a Select measurement
+  # covers the whole call, and the Query that Select makes is not measured
+  # again. The attributes are those of the client span without db.query.text,
+  # to keep the cardinality bounded. Bucket boundaries are the ones the
+  # database semantic conventions recommend.
+  - id: metric.otelc.db.clickhouse.client.operation.duration
+    type: metric
+    metric_name: db.client.operation.duration
+    instrument: histogram
+    unit: s
+    stability: development
+    brief: Duration of native clickhouse-go Query and Select calls.
+    attributes:
+      - ref: db.system.name
+      - ref: db.operation.name
+      - ref: db.namespace
+      - ref: db.response.status_code
+      - ref: error.type
+      - ref: server.address
+      - ref: server.port
