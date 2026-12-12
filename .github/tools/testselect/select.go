@@ -110,7 +110,7 @@ func isShared(file string) bool {
 		".github/workflows/test-e2e.yaml",
 		".github/workflows/test-latestlibbuild.yaml",
 	}
-	sharedPrefixes := []string{"pkg/", "test/testutil/", "test/shared/", ".github/tools/testselect/"}
+	sharedPrefixes := []string{"pkg/", "test/testutil/", "test/shared/", ".tools/", ".github/tools/testselect/"}
 	return slices.Contains(sharedFiles, file) ||
 		slices.ContainsFunc(sharedPrefixes, func(p string) bool { return strings.HasPrefix(file, p) })
 }

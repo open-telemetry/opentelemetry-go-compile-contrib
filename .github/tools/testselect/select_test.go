@@ -132,6 +132,11 @@ func TestSelectTests(t *testing.T) {
 			changed: []string{"README.md", "pkg/runtime/runtime.go"},
 			want:    Selection{RunAll: true, Integration: ".", E2E: ".", LatestLibBuild: "."},
 		},
+		{
+			name:    "tools module change runs everything",
+			changed: []string{".tools/go.mod", ".tools/go.sum"},
+			want:    Selection{RunAll: true, Integration: ".", E2E: ".", LatestLibBuild: "."},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
