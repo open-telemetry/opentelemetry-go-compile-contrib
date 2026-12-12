@@ -290,6 +290,11 @@ func TestRedisClientRequestTraceAttrs_Network(t *testing.T) {
 		{"tcp network", RedisRequest{Endpoint: "localhost:6379", Network: "tcp"}, "localhost", 6379, "tcp"},
 		{"tcp4 network", RedisRequest{Endpoint: "127.0.0.1:6379", Network: "tcp4"}, "127.0.0.1", 6379, "tcp"},
 		{"tcp without network", RedisRequest{Endpoint: "localhost:6379"}, "localhost", 6379, "tcp"},
+		{"highest port", RedisRequest{Endpoint: "localhost:65535"}, "localhost", 65535, "tcp"},
+		{"port above 65535", RedisRequest{Endpoint: "localhost:65536"}, "localhost", 0, "tcp"},
+		{"port far out of range", RedisRequest{Endpoint: "localhost:99999"}, "localhost", 0, "tcp"},
+		{"port zero", RedisRequest{Endpoint: "localhost:0"}, "localhost", 0, "tcp"},
+		{"non-numeric port", RedisRequest{Endpoint: "localhost:redis"}, "localhost", 0, "tcp"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
