@@ -581,7 +581,7 @@ func beforeTxCommitInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 }
 
 func afterTxCommitInstrumentation(ictx hook.HookContext, err error) {
-	markTxDone(ictx, err)
+	markTxDone(ictx)
 	instrumentEnd(ictx, err)
 }
 
@@ -597,14 +597,13 @@ func beforeTxRollbackInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 	instrumentStart(ictx, txContext(tx), "ROLLBACK", tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName)
 }
 
-// markTxDone records on the Tx that a Commit or Rollback finished it. It is
+// markTxDone records on the Tx that Commit or Rollback was called on it. It is
 // called by the after hooks of both, whose receiver is their first parameter.
-// A call that returned an error is not recorded: Commit can fail on a
-// cancelled context before the Tx is finished.
-func markTxDone(ictx hook.HookContext, err error) {
-	if err != nil {
-		return
-	}
+// database/sql finishes the Tx whatever the call returns: it sets its done flag
+// before calling the driver, so a driver error still leaves the Tx done, and a
+// Commit that fails on a cancelled context is followed by the rollback that
+// database/sql does itself. A later Rollback sends nothing to the database.
+func markTxDone(ictx hook.HookContext) {
 	if tx, ok := ictx.GetParam(0).(*sql.Tx); ok && tx != nil {
 		tx.OtelDone.Store(true)
 	}
@@ -622,11 +621,10 @@ func txContext(tx *sql.Tx) context.Context {
 }
 
 func afterTxRollbackInstrumentation(ictx hook.HookContext, err error) {
-	markTxDone(ictx, err)
-	// Rollback returns ErrTxDone when the transaction is already finished and
-	// markTxDone did not see it, for example after database/sql rolled back
-	// because the BeginTx context was cancelled. The call does nothing, so it
-	// is not a failure of the span.
+	markTxDone(ictx)
+	// Rollback returns ErrTxDone when the transaction is already finished, for
+	// example after database/sql rolled back because the BeginTx context was
+	// cancelled. The call does nothing, so it is not a failure of the span.
 	if errors.Is(err, sql.ErrTxDone) {
 		err = nil
 	}

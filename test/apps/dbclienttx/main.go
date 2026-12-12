@@ -90,7 +90,9 @@ func main() {
 	case "cancel-rollback":
 		cancel()
 		if err = waitForTxDone(tx); err == nil {
-			err = expectTxDone(tx.Rollback())
+			if err = expectTxDone(tx.Rollback()); err == nil {
+				err = expectTxDone(tx.Rollback())
+			}
 		}
 	default:
 		log.Fatalf("unknown end: %s", *end)
