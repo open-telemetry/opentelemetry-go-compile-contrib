@@ -35,6 +35,8 @@ func afterSpanFromContext(ictx hook.HookContext, span trace.Span) {
 // off on newSpan's context gives the sampler the same root it sees without
 // otelc. The change stays inside newSpan: the context that Start returns is
 // unchanged, and the new span still becomes the goroutine's active span.
+//
+//nolint:revive // a hook takes the hooked method's receiver before its context
 func beforeNewSpan(ictx hook.HookContext, _ any, ctx context.Context, _ string, config *trace.SpanConfig) {
 	if config == nil || !config.NewRoot() {
 		return
