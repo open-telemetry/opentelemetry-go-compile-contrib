@@ -93,6 +93,14 @@ func TestOtelSDKSpanFromContext(t *testing.T) {
 	require.Contains(t, output, "OTEL_SDK_COMPACT: admitted=true",
 		"ended spans below the active span should not consume the GLS limit")
 
+	require.Contains(t, output, "OTEL_SDK_NEWROOT: ambient=true sampled=true newTrace=true",
+		"a WithNewRoot span must be sampled as a root, not as a child of the unsampled active span")
+	newRoot := testutil.RequireSpan(t, f.Traces(), testutil.HasName("newroot-span"))
+	require.True(t, newRoot.ParentSpanID().IsEmpty(), "the WithNewRoot span must have no parent")
+	newRootChild := testutil.RequireSpan(t, f.Traces(), testutil.HasName("newroot-child"))
+	require.Equal(t, newRoot.SpanID(), newRootChild.ParentSpanID(),
+		"a span started under the new root must still be its child through GLS")
+
 	workerSpan := testutil.RequireSpan(t, f.Traces(), testutil.HasName("worker-span"))
 	require.True(t, workerSpan.ParentSpanID().IsEmpty(),
 		"a reused worker must not keep an ended span as its parent")
@@ -104,6 +112,8 @@ func TestOtelSDKSpanFromContext(t *testing.T) {
 		"an active non-recording span should propagate through GLS")
 	require.Contains(t, output, "OTEL_SDK_WORKER: stale span=false",
 		"an ended non-recording span should be removed from GLS")
+	require.Contains(t, output, "OTEL_SDK_NEWROOT: ambient=true sampled=false newTrace=true",
+		"the root sampler, here always_off, must decide for a WithNewRoot span")
 
 	// The next two scenarios reuse the same build (see testutil.Build above)
 	// and only vary environment at run time, so they must not spawn their own
