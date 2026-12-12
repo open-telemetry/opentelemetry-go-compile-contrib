@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 )
@@ -263,4 +264,35 @@ func RequireOpenSearchClientSemconv(
 	RequireAttribute(t, span, string(semconv.HTTPRequestMethodKey), method)
 	RequireAttribute(t, span, string(semconv.URLPathKey), urlPath)
 	RequireAttribute(t, span, string(semconv.DBResponseStatusCodeKey), strconv.FormatInt(statusCode, 10))
+}
+
+// RequireSaramaProducerSemconv verifies that an IBM/sarama producer span
+// follows the messaging semantic conventions.
+// Reference: https://opentelemetry.io/docs/specs/semconv/messaging/kafka/
+func RequireSaramaProducerSemconv(t *testing.T, span ptrace.Span, topic, endpoint string) {
+	t.Helper()
+	RequireAttribute(t, span, string(semconv.MessagingSystemKey), "kafka")
+	RequireAttribute(t, span, string(semconv.MessagingOperationNameKey), "send")
+	RequireAttribute(t, span, string(semconv.MessagingOperationTypeKey), "send")
+	RequireAttribute(t, span, string(semconv.MessagingDestinationNameKey), topic)
+	RequireAttributeAbsent(t, span, "messaging.kafka.async")
+	host, portText, err := net.SplitHostPort(endpoint)
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portText)
+	require.NoError(t, err)
+	RequireAttribute(t, span, string(semconv.ServerAddressKey), host)
+	RequireAttribute(t, span, string(semconv.ServerPortKey), int64(port))
+}
+
+// RequireSaramaConsumerSemconv verifies that an IBM/sarama consumer span
+// follows the messaging semantic conventions.
+// Reference: https://opentelemetry.io/docs/specs/semconv/messaging/kafka/
+func RequireSaramaConsumerSemconv(t *testing.T, span ptrace.Span, topic, partition string, offset int64) {
+	t.Helper()
+	RequireAttribute(t, span, string(semconv.MessagingSystemKey), "kafka")
+	RequireAttribute(t, span, string(semconv.MessagingOperationNameKey), "receive")
+	RequireAttribute(t, span, string(semconv.MessagingOperationTypeKey), "receive")
+	RequireAttribute(t, span, string(semconv.MessagingDestinationNameKey), topic)
+	RequireAttribute(t, span, string(semconv.MessagingDestinationPartitionIDKey), partition)
+	RequireAttribute(t, span, string(semconv.MessagingKafkaOffsetKey), offset)
 }
