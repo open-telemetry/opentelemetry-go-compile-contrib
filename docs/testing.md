@@ -32,10 +32,10 @@ The `database/sql` instrumentation injects fields into stdlib types via `add_str
 For `database/sql`, `make test-unit` / `make test-unit/instrumentation` still run the packages that do not touch injected fields:
 
 ```bash
-go test ./dsnparse/... ./semconv/...
+go test ./dsnparse/... ./rowsspan/... ./semconv/...
 ```
 
-Keep new unit tests for DSN parsing, semconv helpers, and other pure logic in those subpackages. Hook paths that require injected fields stay covered by integration tests under `test/integration/`.
+Keep new unit tests for DSN parsing, semconv helpers, the rows span, and other pure logic in those subpackages. Hook paths that require injected fields stay covered by integration tests under `test/integration/`.
 
 ### Fuzz targets
 

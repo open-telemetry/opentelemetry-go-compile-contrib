@@ -106,7 +106,7 @@ func TestInstrumentationConstants(t *testing.T) {
 		"go.opentelemetry.io/otelc-contrib/instrumentation/github.com/linode/linodego/v2/otelclinodego",
 		instrumentationName,
 	)
-	assert.Equal(t, "LINODEGO", instrumentationKey)
+	assert.Equal(t, "linodego", instrumentationKey)
 }
 
 func TestBeforeAfterDoRequest_Success(t *testing.T) {

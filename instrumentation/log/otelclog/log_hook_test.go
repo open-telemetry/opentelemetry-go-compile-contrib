@@ -28,17 +28,17 @@ func TestLogEnabler_Enable(t *testing.T) {
 		},
 		{
 			name:        "explicitly enabled",
-			enabledList: "logs/log,logs/slog",
+			enabledList: "log,slog",
 			expected:    true,
 		},
 		{
 			name:        "not in enabled list",
-			enabledList: "logs/slog",
+			enabledList: "slog",
 			expected:    false,
 		},
 		{
 			name:         "explicitly disabled",
-			disabledList: "logs/log",
+			disabledList: "log",
 			expected:     false,
 		},
 	}
@@ -60,7 +60,7 @@ func TestLogEnabler_Enable(t *testing.T) {
 }
 
 func TestBeforeLogOutput_Disabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logs/log")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "log")
 
 	ictx := hooktest.NewMockHookContext()
 	appendOutput := func(b []byte) []byte { return b }

@@ -13,6 +13,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"time"
 
 	"go.opentelemetry.io/otelc-contrib/test/shared/testdb"
 )
@@ -23,7 +24,7 @@ var (
 	op         = flag.String(
 		"op",
 		"all",
-		"The operation to perform: ping, exec, query, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
+		"The operation to perform: ping, exec, query, query-row, query-canceled, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
 	)
 	exit = flag.Bool("exit", false, "End with os.Exit(0) instead of returning from main")
 )
@@ -58,6 +59,10 @@ func main() {
 		doExec(ctx, db)
 	case "query":
 		doQuery(ctx, db)
+	case "query-row":
+		doQueryRow(ctx, db)
+	case "query-canceled":
+		doQueryCanceled(ctx, db)
 	case "commented-query":
 		doCommentedQuery(ctx, db)
 	case "tx":
@@ -128,6 +133,43 @@ func doQuery(ctx context.Context, db *sql.DB) {
 		slog.Info("query result", "id", id, "name", name)
 	}
 	slog.Info("query succeeded")
+}
+
+// canceledCloseDelay is how long doQueryCanceled waits, after Next reports
+// the cancel, before its deferred Close.
+const canceledCloseDelay = 500 * time.Millisecond
+
+// doQueryCanceled cancels the context while reading. database/sql closes the
+// rows itself, so Next returns false and Close runs only when deferred.
+func doQueryCanceled(ctx context.Context, db *sql.DB) {
+	ctx, cancel := context.WithCancel(ctx)
+	rows, err := db.QueryContext(ctx, "SELECT id, name FROM users WHERE name = ?", "alice")
+	if err != nil {
+		log.Fatalf("failed to query: %v", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		log.Fatalf("no row: %v", rows.Err())
+	}
+	cancel()
+	for i := 0; rows.Err() == nil && i < 1000; i++ {
+		time.Sleep(time.Millisecond)
+	}
+	if rows.Next() {
+		log.Fatal("read a row after the cancel")
+	}
+	slog.Info("query canceled", "err", rows.Err())
+	time.Sleep(canceledCloseDelay)
+}
+
+func doQueryRow(ctx context.Context, db *sql.DB) {
+	var id int
+	var name string
+	if err := db.QueryRowContext(ctx, "SELECT id, name FROM users WHERE name = ?", "alice").
+		Scan(&id, &name); err != nil {
+		log.Fatalf("failed to query row: %v", err)
+	}
+	slog.Info("query row succeeded", "id", id, "name", name)
 }
 
 // commentedQuery starts with a comment line, the way sqlc writes every query it

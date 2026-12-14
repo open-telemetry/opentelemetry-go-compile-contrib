@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	instrumentationKey = "MONGODB_V2"
+	instrumentationKey = "mongodb"
 )
 
 type mongoEnabler struct{}

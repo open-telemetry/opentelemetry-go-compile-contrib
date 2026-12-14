@@ -66,6 +66,17 @@ add_new_field_conn:
           - name: DSN
             type: string
 
+# Holds the read state of rows returned by a traced query, see rows.go.
+add_new_field_rows:
+  target: database/sql
+  where:
+    struct: Rows
+  do:
+    - add_struct_fields:
+        new_field:
+          - name: OtelcRead
+            type: any
+
 hook_open:
   target: database/sql
   where:
@@ -293,4 +304,27 @@ hook_stmt_query_context:
     - inject_hooks:
         before: beforeStmtQueryContextInstrumentation
         after: afterStmtQueryContextInstrumentation
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
+
+# Next and Close give the rows of a traced query a rows span; see rows.go.
+hook_rows_next:
+  target: database/sql
+  where:
+    func: Next
+    recv: "*Rows"
+  do:
+    - inject_hooks:
+        before: beforeRowsNextInstrumentation
+        after: afterRowsNextInstrumentation
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
+
+hook_rows_close:
+  target: database/sql
+  where:
+    func: Close
+    recv: "*Rows"
+  do:
+    - inject_hooks:
+        before: beforeRowsCloseInstrumentation
+        after: afterRowsCloseInstrumentation
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"

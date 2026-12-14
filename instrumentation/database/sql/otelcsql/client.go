@@ -24,7 +24,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
-	instrumentationKey  = "DATABASE"
+	instrumentationKey  = "database"
 	ctxParamIndex       = 1
 )
 
@@ -83,10 +83,21 @@ type queryState struct {
 	req       semconv.DatabaseSqlRequest
 }
 
+// inProcessDriver reports whether driverName is a database that runs inside the
+// application, such as SQLite. It has no server, so an empty address is the
+// expected result rather than one the DSN parser failed to find.
+func inProcessDriver(driverName string) bool {
+	switch driverName {
+	case "sqlite3", "sqlite":
+		return true
+	}
+	return false
+}
+
 func beforeOpenInstrumentation(ictx hook.HookContext, driverName, dataSourceName string) {
 	info := ParseDSN(driverName, dataSourceName)
-	addr := info.Addr()
-	if addr == "" {
+	addr := info.Endpoint()
+	if addr == "" && !inProcessDriver(driverName) {
 		// Surface the omission rather than silently emitting server.address:
 		// "unknown". The DSN is intentionally not logged as it may carry
 		// credentials. The logger is still nil when sql.Open runs during
@@ -95,7 +106,7 @@ func beforeOpenInstrumentation(ictx hook.HookContext, driverName, dataSourceName
 		if dataSourceName != "" && logger != nil {
 			logger.Warn("could not determine server.address from DSN", "driver", driverName)
 		}
-		addr = "unknown"
+		addr = semconv.UnknownServerAddress
 	}
 	dbName := info.DBName
 	// A registered parser already knows the DSN's credential boundaries; the
@@ -186,13 +197,13 @@ func beforeOpenDBInstrumentation(ictx hook.HookContext, c driver.Connector) {
 	}
 
 	info := ParseDSN(driverName, dsn)
-	addr := info.Addr()
-	if addr == "" {
+	addr := info.Endpoint()
+	if addr == "" && !inProcessDriver(driverName) {
 		// See beforeOpenInstrumentation.
 		if dsn != "" && logger != nil {
 			logger.Warn("could not determine server.address from DSN", "driver", driverName)
 		}
-		addr = "unknown"
+		addr = semconv.UnknownServerAddress
 	}
 	dbName := info.DBName
 	if dbName == "" && dsn != "" && !dsnparse.HasParser(driverName) {
@@ -292,6 +303,7 @@ func beforeQueryContextInstrumentation(
 
 func afterQueryContextInstrumentation(ictx hook.HookContext, rows *sql.Rows, err error) {
 	instrumentEnd(ictx, err)
+	startRowsRead(ictx, rows, err)
 }
 
 func beforeTxInstrumentation(ictx hook.HookContext, db *sql.DB, ctx context.Context, opts *sql.TxOptions) {
@@ -470,6 +482,7 @@ func beforeConnQueryContextInstrumentation(
 
 func afterConnQueryContextInstrumentation(ictx hook.HookContext, rows *sql.Rows, err error) {
 	instrumentEnd(ictx, err)
+	startRowsRead(ictx, rows, err)
 }
 
 func beforeConnTxInstrumentation(ictx hook.HookContext, conn *sql.Conn, ctx context.Context, opts *sql.TxOptions) {
@@ -582,6 +595,7 @@ func beforeTxQueryContextInstrumentation(
 
 func afterTxQueryContextInstrumentation(ictx hook.HookContext, rows *sql.Rows, err error) {
 	instrumentEnd(ictx, err)
+	startRowsRead(ictx, rows, err)
 }
 
 func beforeTxCommitInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
@@ -669,6 +683,7 @@ func beforeStmtQueryContextInstrumentation(
 
 func afterStmtQueryContextInstrumentation(ictx hook.HookContext, rows *sql.Rows, err error) {
 	instrumentEnd(ictx, err)
+	startRowsRead(ictx, rows, err)
 }
 
 func suppressSQLDriver(ictx hook.HookContext, ctx context.Context) context.Context {

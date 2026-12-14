@@ -20,7 +20,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/k8s.io/client-go/otelcclientgo"
-	instrumentationKey  = "K8S_CLIENT_GO"
+	instrumentationKey  = "k8s_client_go"
 )
 
 var (

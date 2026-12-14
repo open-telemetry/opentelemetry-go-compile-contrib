@@ -28,23 +28,23 @@ func TestLogEnabler_Enable(t *testing.T) {
 		},
 		{
 			name:        "explicitly enabled",
-			enabledList: "logs/slog,logs/log",
+			enabledList: "slog,log",
 			expected:    true,
 		},
 		{
 			name:        "not in enabled list",
-			enabledList: "logs/log",
+			enabledList: "log",
 			expected:    false,
 		},
 		{
 			name:         "explicitly disabled",
-			disabledList: "logs/slog",
+			disabledList: "slog",
 			expected:     false,
 		},
 		{
 			name:         "enabled then disabled",
-			enabledList:  "logs/slog,logs/log",
-			disabledList: "logs/slog",
+			enabledList:  "slog,log",
+			disabledList: "slog",
 			expected:     false,
 		},
 	}
@@ -66,7 +66,7 @@ func TestLogEnabler_Enable(t *testing.T) {
 }
 
 func TestAfterSlogNewRecord_Disabled(t *testing.T) {
-	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "logs/slog")
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "slog")
 
 	ictx := hooktest.NewMockHookContext()
 	r := slog.NewRecord(time.Now(), slog.LevelInfo, "test", 0)

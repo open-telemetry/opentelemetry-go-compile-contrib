@@ -125,7 +125,7 @@ enabled before doing any work.
 Declare an `instrumentationKey` and an enabler in the instrumentation package:
 
 ```go
-const instrumentationKey = "GRPC"
+const instrumentationKey = "grpc"
 
 type grpcServerEnabler struct{}
 
@@ -149,11 +149,18 @@ func BeforeNewServer(ictx hook.HookContext, opts ...grpc.ServerOption) {
 
 Notes:
 
-- The key is matched case-insensitively, so `instrumentationKey = "GRPC"` is written as
-  `grpc` in the environment variable.
+- A key is lowercase, with no version and no slash. It names a library, not a major version, so
+  every module that instruments the same library shares one key: the `mongo-driver` v1 and v2
+  modules are both `mongodb`, and the `openai-go` v1, v2 and v3 modules are all `openai`. Use
+  underscores for a name that has several words, as in `k8s_client_go`.
+- The user types the key in the environment variable. Matching is case-insensitive, so `GRPC`
+  and `grpc` mean the same thing.
 - Packages that instrument two sides of the same library share one key. `grpc/client` and
-  `grpc/server` are both `GRPC`; `kafka-go/producer` and `kafka-go/consumer` are both
-  `KAFKA`.
+  `grpc/server` are both `grpc`; `kafka-go/producer` and `kafka-go/consumer` are both
+  `kafka`.
+- When a key is renamed, keep the old spelling working by adding it to
+  `legacyInstrumentationNames` in `pkg/runtime/instrumentation_names.go`, and remove it one
+  release later. A spelling that differs only by case needs no entry.
 - Gate paired before/after hooks at the same point, so any bookkeeping they share (depth
   counters, `ictx.SetData` values) stays balanced when the instrumentation is disabled.
 - When a before/after pair shares one `hook.HookContext` (one call in, one call out), have

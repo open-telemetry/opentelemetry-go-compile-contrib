@@ -534,7 +534,8 @@ func TestParseDSN_SQLite(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, driver := range []string{"sqlite3", "sqlite"} {
 				got := ParseDSN(driver, tt.dsn)
-				assert.Equal(t, "sqlite3", got.Host, "driver=%s Host should always be sqlite3", driver)
+				assert.Empty(t, got.Host, "driver=%s SQLite has no server", driver)
+				assert.Empty(t, got.Port, "driver=%s SQLite has no server", driver)
 				assert.Equal(t, tt.wantDB, got.DBName, "driver=%s DBName", driver)
 			}
 		})
@@ -829,6 +830,72 @@ func TestDSNInfo_Addr(t *testing.T) {
 	}
 }
 
+func TestDSNInfo_Endpoint(t *testing.T) {
+	tests := []struct {
+		info DSNInfo
+		want string
+	}{
+		{DSNInfo{Host: "db", Port: "5432", Transport: TransportTCP}, "db:5432"},
+		// A parser that sets no transport is read as TCP.
+		{DSNInfo{Host: "db", Port: "5432"}, "db:5432"},
+		{DSNInfo{Host: "::1", Port: "3306"}, "[::1]:3306"},
+		{DSNInfo{Host: "127.0.0.1", Port: "3306", Transport: TransportUDP}, "udp://127.0.0.1:3306"},
+		// A socket or pipe has no port, even when the parser filled one in.
+		{DSNInfo{Host: "/var/run/postgresql", Port: "5432", Transport: TransportUnix}, "unix:///var/run/postgresql"},
+		{DSNInfo{Host: `\\.\pipe\MySQL`, Transport: TransportPipe}, `pipe://\\.\pipe\MySQL`},
+		{DSNInfo{Port: "5432", Transport: TransportUnix}, ""},
+		{DSNInfo{}, ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, tt.info.Endpoint(), "%+v", tt.info)
+	}
+}
+
+func TestParseDSN_Transport(t *testing.T) {
+	tests := []struct {
+		driver, dsn  string
+		wantEndpoint string
+		wantPort     string
+		wantDB       string
+	}{
+		{"postgres", "host=db.example.com port=6432 dbname=app", "db.example.com:6432", "6432", "app"},
+		{"postgres", "postgres://db.example.com/app", "db.example.com:5432", "5432", "app"},
+		{"postgres", "host=/var/run/postgresql dbname=app", "unix:///var/run/postgresql", "5432", "app"},
+		{"postgres", "postgres:///app?host=/var/run/postgresql", "unix:///var/run/postgresql", "5432", "app"},
+		{"postgres", "host=@/var/run/postgresql dbname=app", "unix://@/var/run/postgresql", "5432", "app"},
+		// libpq connects over TCP to hostaddr, and uses host only to name the
+		// server.
+		{"postgres", "hostaddr=127.0.0.1 host=/tmp dbname=app", "127.0.0.1:5432", "5432", "app"},
+		{"postgres", "hostaddr=127.0.0.1 port=5433 dbname=app", "127.0.0.1:5433", "5433", "app"},
+		{"postgres", "host=db.example.com hostaddr=10.0.0.5 dbname=app", "db.example.com:5432", "5432", "app"},
+		{"postgres", "postgres:///app?host=/tmp&hostaddr=127.0.0.1", "127.0.0.1:5432", "5432", "app"},
+		{"postgres", "postgres://db.example.com/app?hostaddr=10.0.0.5", "db.example.com:5432", "5432", "app"},
+		{"postgres", "host='' dbname=app", "", "5432", "app"},
+		{"postgres", "dbname=app", "localhost:5432", "5432", "app"},
+		{"postgres", "host=C:/temp dbname=app", "unix://C:/temp", "5432", "app"},
+		// libpq reads a backslash in a value as an escape.
+		{"postgres", `host=C:\\temp dbname=app`, `unix://C:\temp`, "5432", "app"},
+		{"mysql", "user:pw@tcp(db.example.com:3306)/app", "db.example.com:3306", "3306", "app"},
+		{"mysql", "user:pw@udp(127.0.0.1:3306)/app", "udp://127.0.0.1:3306", "3306", "app"},
+		{"mysql", "user:pw@unix(/tmp/mysql.sock)/app", "unix:///tmp/mysql.sock", "", "app"},
+		{"mysql", "user:pw@unix(./mysql.sock)/app", "unix://./mysql.sock", "", "app"},
+		{"mysql", "user:pw@unix(mysql.sock)/app", "unix://mysql.sock", "", "app"},
+		{"mysql", "user:pw@unix(/tmp/db:1/mysql.sock)/app", "unix:///tmp/db:1/mysql.sock", "", "app"},
+		{"mysql", `user:pw@pipe(\\.\pipe\MySQL)/app`, `pipe://\\.\pipe\MySQL`, "", "app"},
+		{"mysql", "unix:/tmp/mysql.sock/app?tls=a/b", "unix:///tmp/mysql.sock", "", "app"},
+		{"mysql", "user:pass@tcp:3306/app", "localhost:3306", "3306", "app"},
+		{"sqlite3", "file:test.db?cache=shared", "", "", "test.db"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.driver+" "+tt.dsn, func(t *testing.T) {
+			got := ParseDSN(tt.driver, tt.dsn)
+			assert.Equal(t, tt.wantEndpoint, got.Endpoint())
+			assert.Equal(t, tt.wantPort, got.Port)
+			assert.Equal(t, tt.wantDB, got.DBName)
+		})
+	}
+}
+
 func TestParseDbName(t *testing.T) {
 	tests := []struct {
 		name string
@@ -878,7 +945,7 @@ func TestParseDSN_SQLitePreviouslyFailing(t *testing.T) {
 	// DBName="" because ParseDbName found no '/' in the string.
 	got := ParseDSN("sqlite3", "file:test.db?cache=shared")
 	assert.Equal(t, "test.db", got.DBName, "DBName must be the filename, not empty")
-	assert.Equal(t, "sqlite3", got.Host)
+	assert.Empty(t, got.Host)
 }
 
 func TestParseDSN_PostgresLibpqPreviouslyFailing(t *testing.T) {

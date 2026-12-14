@@ -11,11 +11,15 @@ import (
 )
 
 // This file is added to package clickhouse at compile time. The hooks receive
-// the unexported *clickhouse, *batch and *httpBatch receivers as `any` and
-// cannot read their fields, so it hands the hook package two accessors.
+// the unexported *clickhouse, *batch, *httpBatch and *rows receivers as `any`
+// and cannot read their fields, so it hands the hook package three accessors.
 
 //go:linkname otelcSetAccessors go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse.setAccessors
-func otelcSetAccessors(options func(any) *Options, batchContext func(any) context.Context)
+func otelcSetAccessors(
+	options func(any) *Options,
+	batchContext func(any) context.Context,
+	rowsRead func(any) *any,
+)
 
 func init() {
 	otelcSetAccessors(
@@ -35,6 +39,13 @@ func init() {
 				if b != nil {
 					return b.ctx
 				}
+			}
+			return nil
+		},
+		// OtelcRead is the field otelc.yaml adds to rows.
+		func(r any) *any {
+			if r, ok := r.(*rows); ok && r != nil {
+				return &r.OtelcRead
 			}
 			return nil
 		},

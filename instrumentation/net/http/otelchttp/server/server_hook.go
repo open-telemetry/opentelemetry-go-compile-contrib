@@ -27,7 +27,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp"
-	instrumentationKey  = "NETHTTP"
+	instrumentationKey  = "nethttp"
 	responseWriterIndex = 1
 	requestIndex        = 2
 )

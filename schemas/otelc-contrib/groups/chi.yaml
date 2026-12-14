@@ -1,0 +1,30 @@
+groups:
+  # ---------------------------------------------------------------------------
+  # go-chi/chi/v5 instrumentation emission contract.
+  #
+  # Source of truth for this file:
+  #   instrumentation/github.com/go-chi/chi/v5/otelcchi/hook.go (BeforeRouteHTTP / AfterRouteHTTP)
+  #
+  # The chi instrumentation creates no spans and records no metrics of its own.
+  # A chi application is served through `net/http`, so the server span already
+  # exists by the time chi's router runs (see `groups/http.yaml` for the
+  # `net/http` contract). This instrumentation only *enriches* that existing
+  # `net/http` server span once per request after chi's router has matched a
+  # route:
+  #
+  #   - it renames the span from `<METHOD>` to `<METHOD> <route pattern>`
+  #   - it sets `http.route` to the matched route pattern
+  #
+  # Nothing is set when no route matches (e.g. a 404 or 405, including inside
+  # mounted subrouters) or when the span is not recording. `http.route` below is
+  # the instrumentation's whole attribute surface and references the upstream
+  # semantic convention with `ref:`.
+  # ---------------------------------------------------------------------------
+
+  - id: registry.otelc.chi
+    type: attribute_group
+    display_name: otelc chi attributes
+    brief: >
+      Attributes the chi instrumentation adds to the enclosing `net/http` server span once chi's router has matched a route.
+    attributes:
+      - ref: http.route

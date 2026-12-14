@@ -24,23 +24,37 @@ func TestMongoEnabler(t *testing.T) {
 		{
 			name: "enabled explicitly",
 			setupEnv: func(t *testing.T) {
-				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "MONGODB_V2")
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb")
 			},
 			expected: true,
 		},
 		{
 			name: "disabled explicitly",
 			setupEnv: func(t *testing.T) {
-				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "MONGODB_V2")
+				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "mongodb")
 			},
 			expected: false,
 		},
 		{
 			name: "not in enabled list",
 			setupEnv: func(t *testing.T) {
-				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "REDIS")
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "redis")
 			},
 			expected: false,
+		},
+		{
+			name: "disabled by the old v2 spelling",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "MONGODB_V2")
+			},
+			expected: false,
+		},
+		{
+			name: "enabled by the old v2 spelling",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb_v2")
+			},
+			expected: true,
 		},
 		{
 			name: "default enabled when no env set",
@@ -52,14 +66,14 @@ func TestMongoEnabler(t *testing.T) {
 		{
 			name: "enabled with multiple instrumentations",
 			setupEnv: func(t *testing.T) {
-				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "REDIS,MONGODB_V2,GRPC")
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "redis,mongodb,grpc")
 			},
 			expected: true,
 		},
 		{
 			name: "disabled with multiple instrumentations",
 			setupEnv: func(t *testing.T) {
-				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "MONGODB_V2,GRPC")
+				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "mongodb,grpc")
 			},
 			expected: false,
 		},
@@ -121,7 +135,7 @@ func TestChainMonitors(t *testing.T) {
 
 func TestBeforeConnect(t *testing.T) {
 	t.Run("injects monitor when opts is empty", func(t *testing.T) {
-		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "MONGODB_V2")
+		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb")
 
 		mockCtx := hooktest.NewMockHookContext()
 
@@ -134,7 +148,7 @@ func TestBeforeConnect(t *testing.T) {
 	})
 
 	t.Run("injects a single trailing monitor when none of the provided options has one", func(t *testing.T) {
-		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "MONGODB_V2")
+		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb")
 
 		optA := options.Client()
 		optB := options.Client()
@@ -151,7 +165,7 @@ func TestBeforeConnect(t *testing.T) {
 	})
 
 	t.Run("chains an existing monitor with the otel monitor instead of replacing it", func(t *testing.T) {
-		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "MONGODB_V2")
+		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb")
 
 		var userStarted, userSucceeded, userFailed bool
 		existing := &event.CommandMonitor{
@@ -191,7 +205,7 @@ func TestBeforeConnect(t *testing.T) {
 			// the last non-nil value of each field across the slice. Injecting into a
 			// later, still-nil struct used to let the OTel monitor win the merge over a
 			// user's own CommandMonitor set on an earlier struct, dropping it entirely.
-			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "MONGODB_V2")
+			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb")
 
 			var userStarted bool
 			existing := &event.CommandMonitor{
@@ -216,7 +230,7 @@ func TestBeforeConnect(t *testing.T) {
 	t.Run(
 		"carries a caller's custom HTTPClient through injection instead of losing it to options.Client()'s default",
 		func(t *testing.T) {
-			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "MONGODB_V2")
+			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb")
 
 			customClient := &http.Client{}
 			base := options.Client().SetHTTPClient(customClient)
@@ -233,7 +247,7 @@ func TestBeforeConnect(t *testing.T) {
 	)
 
 	t.Run("does nothing when instrumentation is disabled", func(t *testing.T) {
-		t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "MONGODB_V2")
+		t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "mongodb")
 
 		mockCtx := hooktest.NewMockHookContext()
 
@@ -243,7 +257,7 @@ func TestBeforeConnect(t *testing.T) {
 	})
 
 	t.Run("does not panic on nil options", func(t *testing.T) {
-		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "MONGODB_V2")
+		t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mongodb")
 
 		mockCtx := hooktest.NewMockHookContext()
 

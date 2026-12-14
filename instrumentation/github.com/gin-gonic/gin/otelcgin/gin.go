@@ -12,7 +12,7 @@ import (
 // Gin only enriches the span created by the net/http server instrumentation,
 // so it carries its own key: disabling gin drops the route enrichment while
 // leaving HTTP server spans in place.
-const instrumentationKey = "GIN"
+const instrumentationKey = "gin"
 
 var logger = runtime.Logger()
 

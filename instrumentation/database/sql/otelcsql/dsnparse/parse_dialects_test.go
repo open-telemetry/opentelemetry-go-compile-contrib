@@ -571,7 +571,7 @@ func TestLegacyParseDSN(t *testing.T) {
 			wantAddr: "dbhost:1521",
 		},
 		{
-			name:     "host only address without port",
+			name:     "sqlite has no address and falls back to driver name",
 			driver:   "sqlite3",
 			dsn:      ":memory:",
 			wantAddr: "sqlite3",

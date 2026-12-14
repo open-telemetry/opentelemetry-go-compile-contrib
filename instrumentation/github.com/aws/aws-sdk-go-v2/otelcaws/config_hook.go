@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	instrumentationKey = "AWS_SDK_V2"
+	instrumentationKey = "aws"
 )
 
 type awsEnabler struct{}

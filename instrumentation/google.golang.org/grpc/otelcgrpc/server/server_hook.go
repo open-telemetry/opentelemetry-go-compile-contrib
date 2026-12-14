@@ -29,7 +29,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc"
-	instrumentationKey  = "GRPC"
+	instrumentationKey  = "grpc"
 	optionsParamIndex   = 0
 )
 

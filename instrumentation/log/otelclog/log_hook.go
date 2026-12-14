@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	instrumentationKey = "logs/log"
+	instrumentationKey = "log"
 	traceIDKey         = "trace_id"
 	spanIDKey          = "span_id"
 	traceIDMarker      = " " + traceIDKey + "="

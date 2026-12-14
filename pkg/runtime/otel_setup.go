@@ -85,7 +85,12 @@ func SetupOTelSDK() {
 //  3. Then OTEL_GO_DISABLED_INSTRUMENTATIONS is applied to disable specific ones
 //  4. If neither is set, all instrumentations are enabled by default
 //
-// The instrumentationName should be lowercase (e.g., "nethttp", "grpc").
+// The instrumentationName is the lowercase key an instrumentation declares,
+// one per library and without a version or a slash (e.g., "nethttp", "grpc",
+// "mongodb"). Names in the environment variables are matched case-insensitively.
+// The spellings used before the keys were unified ("logs/logrus", "logs/log",
+// "logs/slog", "logs/zap", "mongodb_v2" and "aws_sdk_v2") are still accepted
+// there and mean the current key.
 //
 // The three env vars above are still read via os.Getenv on every call; what's
 // cached is the parsed list -> map[string]struct{} conversion, so repeated
@@ -149,13 +154,15 @@ func buildConfigCache(sdkDisabled, enabledList, disabledList string) *configCach
 	return c
 }
 
-// parseInstrumentationList parses a comma-separated list of instrumentation names.
+// parseInstrumentationList parses a comma-separated list of instrumentation
+// names. Names are lowercased, and spellings from before the keys were unified
+// are translated to the current key.
 func parseInstrumentationList(list string) []string {
 	var result []string
 	for item := range strings.SplitSeq(list, ",") {
 		trimmed := strings.TrimSpace(strings.ToLower(item))
 		if trimmed != "" {
-			result = append(result, trimmed)
+			result = append(result, canonicalInstrumentationName(trimmed))
 		}
 	}
 	return result

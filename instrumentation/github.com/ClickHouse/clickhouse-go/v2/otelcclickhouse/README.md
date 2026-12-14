@@ -31,8 +31,15 @@ span, under the context passed to `PrepareBatch`.
 
 `Select` calls `Query` in recent releases; only the `Select` span is recorded.
 
-The span of `Query` ends when `Query` returns, before the caller reads the rows,
-as for `database/sql`.
+The span of `Query` ends when `Query` returns, with the first block of the
+result, before the caller reads the rows. Reading them gets an INTERNAL span
+`rows {operation} {database}`, a child of the `Query` span, from the return of
+`Query` to the close of the rows (by `Close`, or by `Next` at the end of the
+result), with `db.response.returned_rows`, the number of times `Next` returned
+true. When reading fails, for example on a server exception in a later block,
+it records the error like a failed call. Rows closed without a call to `Next`
+get no rows span; `Select` and `QueryRow` read their rows inside their own
+span and get none either.
 
 Not instrumented: `Batch.Flush`, `Batch.Abort`, `QueryFormat`, `InsertFormat`,
 and conn lifecycle (`Open`, `Close`).

@@ -31,6 +31,12 @@ OTEL_GO_ENABLED_INSTRUMENTATIONS=nethttp,grpc ./myapp
 OTEL_GO_DISABLED_INSTRUMENTATIONS=nethttp ./myapp
 ```
 
+Each name covers one library, whatever its version or module. `mongodb` turns off both the v1 and v2 drivers, and `openai` covers every `openai-go` major version. The names are:
+
+`amqp`, `anthropic`, `aws`, `clickhouse`, `database`, `echo`, `elastic`, `fiber`, `gemini`, `gin`, `gocql`, `grpc`, `k8s_client_go`, `kafka`, `linodego`, `log`, `logrus`, `mongodb`, `nethttp`, `openai`, `opensearch`, `redis`, `slog`, `stripe`, `zap`.
+
+The spellings used before the names were unified are still accepted for now: `logs/log`, `logs/slog`, `logs/zap`, `logs/logrus`, `mongodb_v2` and `aws_sdk_v2`. Upper case spellings such as `REDIS` or `K8S_CLIENT_GO` keep working because matching ignores case.
+
 > [!NOTE]
 > These variables only gate instrumentations already compiled into the binary. To control what is compiled in, use `otel.instrumentation.go` (see [Usage in README](../README.md#usage)).
 

@@ -41,7 +41,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/opensearch-project/opensearch-go/v5/otelcopensearch"
-	instrumentationKey  = "OPENSEARCH"
+	instrumentationKey  = "opensearch"
 
 	// reqParamIndex is Request's only argument. HookContext parameter indexes
 	// include the receiver at 0, so req is at 1. otelc matches BeforeRequest's

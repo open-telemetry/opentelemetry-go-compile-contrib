@@ -47,7 +47,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/olivere/elastic/v7/otelcelastic"
-	instrumentationKey  = "ELASTIC"
+	instrumentationKey  = "elastic"
 
 	// ctxParamIndex is PerformRequest's context argument (receiver is 0).
 	// otelc matches BeforePerformRequest's remaining params to the target

@@ -120,6 +120,35 @@ func TestBeforeWriteMessages_DoesNotModifyCallerMessages(t *testing.T) {
 	assert.NotEmpty(t, hc.Get("traceparent"))
 }
 
+// A forwarded message carries the previous hop's trace headers. The send must
+// replace all of them, not leave the old trace's tracestate next to its own
+// traceparent.
+func TestBeforeWriteMessages_ReplacesForwardedTraceHeaders(t *testing.T) {
+	sr := setupTest(t)
+
+	w := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders"}
+	forwarded := []kafka.Header{
+		{Key: "app", Value: []byte("x")},
+		{Key: "traceparent", Value: []byte("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")},
+		{Key: "tracestate", Value: []byte("vendor=old-hop")},
+	}
+	msgs := []kafka.Message{{Value: []byte("a"), Headers: forwarded}}
+
+	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
+	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+
+	written, ok := ictx.GetParam(messagesParamIndex).([]kafka.Message)
+	require.True(t, ok)
+	spans := sr.Started()
+	require.Len(t, spans, 1)
+	hc := kafkaprop.NewHeaderCarrier(&written[0].Headers)
+	assert.Contains(t, hc.Get("traceparent"), spans[0].SpanContext().SpanID().String())
+	assert.Empty(t, hc.Get("tracestate"), "the previous hop's tracestate must not survive")
+	assert.Equal(t, "x", hc.Get("app"), "other headers must be kept")
+	assert.Len(t, written[0].Headers, 2, "app and the new traceparent only")
+	assert.Equal(t, "vendor=old-hop", string(msgs[0].Headers[2].Value), "caller's message unchanged")
+}
+
 // Messages built from one base header slice share its backing array. Each
 // message must still get the trace context of its own span.
 func TestBeforeWriteMessages_SharedHeaderBackingArray(t *testing.T) {

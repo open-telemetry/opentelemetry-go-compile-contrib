@@ -5,9 +5,13 @@ package streaming
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -930,4 +934,101 @@ func assertUsageAbsent(t *testing.T, attrs []attribute.KeyValue) {
 	assertAttributeAbsent(t, attrs, "gen_ai.usage.input_tokens")
 	assertAttributeAbsent(t, attrs, "gen_ai.usage.output_tokens")
 	assertAttributeAbsent(t, attrs, "gen_ai.usage.total_tokens")
+}
+
+// indexedChunkReader hands back one small SSE chunk per Read call, each
+// naming a distinct choice index, so a concurrent reader keeps writing new
+// keys into capturedStreams across many Read calls instead of finishing in
+// one shot.
+type indexedChunkReader struct {
+	chunks [][]byte
+	next   int
+}
+
+func newIndexedChunkReader(n int) *indexedChunkReader {
+	chunks := make([][]byte, n)
+	for i := range chunks {
+		chunks[i] = fmt.Appendf(nil,
+			"data: {\"choices\":[{\"index\":%d,\"delta\":{\"content\":\"x\"}}]}\n\n", i)
+	}
+	return &indexedChunkReader{chunks: chunks}
+}
+
+func (r *indexedChunkReader) Read(p []byte) (int, error) {
+	if r.next >= len(r.chunks) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.chunks[r.next])
+	r.next++
+	return n, nil
+}
+
+func (r *indexedChunkReader) Close() error { return nil }
+
+// A caller may Close a StreamingReader from a goroutine other than the one
+// blocked in Read, e.g. to abort a stuck stream on a timeout, the same way
+// closing an *http.Response.Body unblocks a concurrent Read on it. Read and
+// Close both parse and mutate the reader's internal state (lineBuffer,
+// reasons, capturedStreams, ...), so this must be race-free and must never
+// end the span more than once. Run under `go test -race` to verify; this
+// loops for a time budget rather than a fixed count because the offending
+// window is narrow and needs many attempts to reliably land.
+func TestStreamingReader_ConcurrentReadCloseIsRaceFree(t *testing.T) {
+	sr := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	deadline := time.Now().Add(2 * time.Second)
+	attempts := 0
+	for time.Now().Before(deadline) {
+		attempts++
+
+		_, span := tp.Tracer("test").Start(t.Context(), "concurrent-read-close")
+
+		var doneCalls atomic.Int32
+		body := newIndexedChunkReader(32)
+		reader := NewStreamingReader(body, span, time.Now(), OpChat, true, ContentCaptureLimit,
+			func() { doneCalls.Add(1) })
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			buf := make([]byte, 128)
+			for {
+				if _, err := reader.Read(buf); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_ = reader.Close()
+		}()
+		close(start)
+		wg.Wait()
+
+		require.Len(t, sr.Ended(), attempts, "span must end exactly once even when Close races a concurrent Read")
+		require.EqualValues(t, 1, doneCalls.Load(), "onDone must run exactly once")
+	}
+	t.Logf("ran %d concurrent Read/Close iterations", attempts)
+}
+
+// The race test above only means something if every Read hands the parser a
+// whole SSE chunk. With a buffer smaller than a chunk the fixture drops the
+// tail, no newline reaches the parser and capturedStreams stays empty.
+func TestIndexedChunkReader_DeliversWholeChunks(t *testing.T) {
+	body := newIndexedChunkReader(32)
+	buf := make([]byte, 128)
+	for i := 0; ; i++ {
+		n, err := body.Read(buf)
+		if err != nil {
+			require.Equal(t, 32, i, "all chunks must be delivered")
+			return
+		}
+		require.Equal(t, string(body.chunks[i]), string(buf[:n]), "chunk %d must arrive whole", i)
+	}
 }

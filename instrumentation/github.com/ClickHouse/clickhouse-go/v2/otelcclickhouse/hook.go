@@ -7,7 +7,8 @@
 // A driver.Conn returned by clickhouse.Open does not go through
 // database/sql. Each call on it (Query, QueryRow, Select, Exec, AsyncInsert,
 // Ping, PrepareBatch) and each Send of a batch it prepared gets one CLIENT
-// span, whose parent is the span in the call's context.
+// span, whose parent is the span in the call's context. Reading the rows a
+// Query returned gets a rows span too, see rows.go.
 package clickhouse
 
 import (
@@ -29,7 +30,7 @@ import (
 
 const (
 	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse"
-	instrumentationKey  = "CLICKHOUSE"
+	instrumentationKey  = "clickhouse"
 
 	// ctxParamIndex is the index of the context parameter of the hooked
 	// *clickhouse methods; index 0 is the receiver.
@@ -42,6 +43,9 @@ func enabled() bool { return runtime.Instrumented(instrumentationKey) }
 type receiverAccessors struct {
 	options      func(conn any) *ch.Options
 	batchContext func(batch any) context.Context
+	// rowsRead returns the address of the OtelcRead field that otelc.yaml
+	// adds to *rows, or nil for any other value.
+	rowsRead func(rows any) *any
 }
 
 // accessors is set once, at init, by accessors.go, which is added to package
@@ -51,15 +55,23 @@ type receiverAccessors struct {
 var accessors = receiverAccessors{
 	options:      func(any) *ch.Options { return nil },
 	batchContext: func(any) context.Context { return nil },
+	rowsRead:     func(any) *any { return nil },
 }
 
 // setAccessors is called through go:linkname by accessors.go.
-func setAccessors(options func(any) *ch.Options, batchContext func(any) context.Context) {
+func setAccessors(
+	options func(any) *ch.Options,
+	batchContext func(any) context.Context,
+	rowsRead func(any) *any,
+) {
 	if options != nil {
 		accessors.options = options
 	}
 	if batchContext != nil {
 		accessors.batchContext = batchContext
+	}
+	if rowsRead != nil {
+		accessors.rowsRead = rowsRead
 	}
 }
 
@@ -89,12 +101,35 @@ func BeforeQuery(ictx hook.HookContext, conn any, ctx context.Context, query str
 	if ctx != nil && ctx.Value(inSelectKey{}) != nil {
 		return
 	}
-	start(ctx, ictx, conn, query)
+	if !enabled() {
+		return
+	}
+	server := serverOf(conn)
+	op := chsemconv.OperationName(query)
+	spanCtx, span := startSpan(ctx, op, query, server)
+	ictx.SetData(&queryCall{ctx: spanCtx, span: span, name: chsemconv.SpanName(op, server.Namespace)})
+}
+
+// queryCall is what BeforeQuery hands to AfterQuery.
+type queryCall struct {
+	// ctx holds span.
+	ctx  context.Context
+	span trace.Span
+	name string
 }
 
 // AfterQuery ends the Query span. The span ends when Query returns, before
-// the caller reads the rows.
-func AfterQuery(ictx hook.HookContext, _ driver.Rows, err error) { finish(ictx, err) }
+// the caller reads the rows; reading them gets a rows span, see rows.go.
+func AfterQuery(ictx hook.HookContext, rows driver.Rows, err error) {
+	q, ok := ictx.GetData().(*queryCall)
+	if !ok || q.span == nil {
+		return
+	}
+	endSpan(q.span, err)
+	if err == nil && rows != nil && q.span.SpanContext().IsSampled() {
+		startRowsRead(q.ctx, rows, "rows "+q.name)
+	}
+}
 
 // BeforeQueryRow runs before (*clickhouse).QueryRow.
 //
@@ -245,14 +280,24 @@ func finish(ictx hook.HookContext, err error) {
 	if !ok || span == nil {
 		return
 	}
+	endSpan(span, err)
+}
+
+// endSpan ends span, recording err if it is not nil.
+func endSpan(span trace.Span, err error) {
 	if err != nil {
-		var code int32
-		if exc, isExc := errors.AsType[*ch.Exception](err); isExc {
-			code = exc.Code
-		}
-		span.SetAttributes(chsemconv.ErrorAttrs(code)...)
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		recordError(span, err)
 	}
 	span.End()
+}
+
+// recordError records err on span, with the code of a server exception.
+func recordError(span trace.Span, err error) {
+	var code int32
+	if exc, isExc := errors.AsType[*ch.Exception](err); isExc {
+		code = exc.Code
+	}
+	span.SetAttributes(chsemconv.ErrorAttrs(code)...)
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
 }
