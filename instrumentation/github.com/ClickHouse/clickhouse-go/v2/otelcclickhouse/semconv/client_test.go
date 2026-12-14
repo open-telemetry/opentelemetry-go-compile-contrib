@@ -94,6 +94,22 @@ func TestClientTraceAttrs(t *testing.T) {
 	assert.Equal(t, []attribute.KeyValue{semconv.DBSystemNameClickHouse}, ClientTraceAttrs(Request{}))
 }
 
+func TestClientMetricAttrs(t *testing.T) {
+	got := ClientMetricAttrs(Request{
+		Operation: "SELECT",
+		Query:     "SELECT * FROM t WHERE id = 42",
+		Server:    Server{Address: "ch.example", Port: 9000, Namespace: "db"},
+	})
+	assert.ElementsMatch(t, []attribute.KeyValue{
+		semconv.DBOperationName("SELECT"),
+		semconv.DBNamespace("db"),
+		semconv.ServerAddress("ch.example"),
+		semconv.ServerPort(9000),
+	}, got, "db.query.text is left out of the metric")
+
+	assert.Empty(t, ClientMetricAttrs(Request{Query: "SELECT 1"}))
+}
+
 func TestErrorAttrs(t *testing.T) {
 	assert.Equal(t, []attribute.KeyValue{semconv.ErrorTypeOther}, ErrorAttrs(0))
 	assert.Equal(t, []attribute.KeyValue{
