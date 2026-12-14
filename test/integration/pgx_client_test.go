@@ -96,8 +96,15 @@ func startPostgresContainer(t *testing.T) (string, int) {
 			"POSTGRES_USER":     "otelc",
 			"POSTGRES_PASSWORD": "otelc",
 		}),
+		// On first start the image initialises the database with a temporary
+		// server, then restarts it, so an open port alone can still answer
+		// with "the database system is starting up". The ready line is logged
+		// once by the temporary server and once by the real one.
 		testcontainers.WithWaitStrategy(
-			wait.ForListeningPort("5432/tcp").WithStartupTimeout(60*time.Second),
+			wait.ForAll(
+				wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+				wait.ForListeningPort("5432/tcp"),
+			).WithDeadline(60*time.Second),
 		),
 	)
 	testcontainers.CleanupContainer(t, ctr)
