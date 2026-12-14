@@ -12,9 +12,9 @@ groups:
   # PrepareBatch) and one per Send of a batch prepared on it, never one per
   # appended row, and one rows span per result of a native Query that the
   # caller reads (see rows.go). Query and Select also record
-  # db.client.operation.duration, declared in database.yaml. Connections
-  # opened through database/sql (clickhouse.OpenDB) are covered by
-  # database-sql.yaml instead.
+  # db.client.operation.duration, declared once in database.yaml because
+  # mongo.yaml emits it too. Connections opened through database/sql
+  # (clickhouse.OpenDB) are covered by database-sql.yaml instead.
   # Every attribute is standard upstream OpenTelemetry database telemetry,
   # referenced with `ref:`. `db.system.name` is always `clickhouse`.
   # `db.query.text` is absent on PING. `db.namespace` is emitted when the conn
@@ -57,6 +57,3 @@ groups:
         brief: The number of times Next returned true.
       - ref: db.response.status_code
       - ref: error.type
-
-  # Query and Select also record db.client.operation.duration. It is declared
-  # once, in database.yaml, because mongo.yaml emits it too.

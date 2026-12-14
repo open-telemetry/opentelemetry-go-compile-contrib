@@ -12,6 +12,8 @@ groups:
   # default options. The v1 monitor emits spans and supports database/dup for
   # legacy attributes. The v2 monitor emits spans and command duration
   # metrics. Both monitors omit command text with the injected defaults.
+  # The v2 command duration metric, db.client.operation.duration, is declared
+  # once in database.yaml because clickhouse.yaml emits it too.
   # ---------------------------------------------------------------------------
 
   - id: span.otelc.db.mongodb.client
@@ -49,6 +51,3 @@ groups:
       - ref: network.peer.address
       - ref: network.peer.port
       - ref: network.transport
-
-  # The v2 monitor also records db.client.operation.duration. It is declared
-  # once, in database.yaml, because clickhouse.yaml emits it too.
