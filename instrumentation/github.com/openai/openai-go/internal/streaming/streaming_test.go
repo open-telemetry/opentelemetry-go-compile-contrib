@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 	"unicode/utf8"
 
@@ -64,7 +65,7 @@ func TestStreamingReader_OnDone(t *testing.T) {
 	body := io.NopCloser(bytes.NewReader([]byte(streamData)))
 
 	called := false
-	reader := NewStreamingReader(body, span, time.Now(), OpChat, false, 0, func() {
+	reader := NewStreamingReader(body, span, time.Now(), OpChat, false, 0, func(attribute.KeyValue) {
 		called = true
 	})
 
@@ -988,7 +989,7 @@ func TestStreamingReader_ConcurrentReadCloseIsRaceFree(t *testing.T) {
 		var doneCalls atomic.Int32
 		body := newIndexedChunkReader(32)
 		reader := NewStreamingReader(body, span, time.Now(), OpChat, true, ContentCaptureLimit,
-			func() { doneCalls.Add(1) })
+			func(attribute.KeyValue) { doneCalls.Add(1) })
 
 		start := make(chan struct{})
 		var wg sync.WaitGroup
@@ -1030,5 +1031,92 @@ func TestIndexedChunkReader_DeliversWholeChunks(t *testing.T) {
 			return
 		}
 		require.Equal(t, string(body.chunks[i]), string(buf[:n]), "chunk %d must arrive whole", i)
+	}
+}
+
+func TestResponsesStreamSkipsOversizedLine(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+	// A large tool result can span several Reads. Its bytes must reach the
+	// SDK and telemetry must resume at the next complete event.
+	data := "data: {\"type\":\"response.output_item.done\",\"item\":{\"output\":\"" +
+		strings.Repeat("x", 5<<20) + "\"}}\n\n" +
+		"data:{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_123\"}}\n\n"
+	reader := NewStreamingReader(io.NopCloser(strings.NewReader(data)), span, time.Now(), OpResponses, false, 0)
+	var received strings.Builder
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := reader.Read(buf)
+		received.Write(buf[:n])
+		require.LessOrEqual(t, reader.lineBuffer.Len(), 4<<20)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+	}
+	require.NoError(t, reader.Close())
+	require.Equal(t, data, received.String())
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := attribute.NewSet(spans[0].Attributes()...)
+	id, ok := attrs.Value("gen_ai.response.id")
+	require.True(t, ok)
+	assert.Equal(t, "resp_123", id.AsString())
+	assert.Equal(t, codes.Unset, spans[0].Status().Code)
+}
+
+func TestResponsesStreamOversizedTerminalLeavesStatusUnset(t *testing.T) {
+	data := "event: response.completed\ndata: " +
+		`{"type":"response.completed","response":{"id":"resp_123","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"` +
+		strings.Repeat("x", 5<<20) + `"}]}]}}` + "\n\n"
+
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		close   bool
+		want    codes.Code
+	}{
+		{name: "EOF", want: codes.Unset},
+		{name: "Close", close: true, want: codes.Unset},
+		{name: "transport error", readErr: io.ErrUnexpectedEOF, want: codes.Error},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+
+			var body io.Reader = strings.NewReader(data)
+			if tc.readErr != nil {
+				body = io.MultiReader(body, iotest.ErrReader(tc.readErr))
+			}
+			var errorType attribute.KeyValue
+			reader := NewStreamingReader(io.NopCloser(body), span, time.Now(), OpResponses, false, 0,
+				func(value attribute.KeyValue) { errorType = value })
+			var received strings.Builder
+			if tc.close {
+				_, err := io.CopyN(&received, reader, int64(len(data)))
+				require.NoError(t, err)
+				require.Empty(t, recorder.Ended())
+			} else {
+				_, err := io.Copy(&received, reader)
+				require.ErrorIs(t, err, tc.readErr)
+			}
+			require.NoError(t, reader.Close())
+			require.Equal(t, data, received.String())
+
+			spans := recorder.Ended()
+			require.Len(t, spans, 1)
+			assert.Equal(t, tc.want, spans[0].Status().Code)
+			assertAttributeAbsent(t, spans[0].Attributes(), "gen_ai.response.id")
+			if tc.readErr == nil {
+				assertAttributeAbsent(t, spans[0].Attributes(), "error.type")
+				assert.False(t, errorType.Valid())
+			} else {
+				assertAttribute(t, spans[0].Attributes(), "error.type", errorType.Value.AsString())
+				assert.NotEqual(t, "stream_aborted", errorType.Value.AsString())
+			}
+		})
 	}
 }

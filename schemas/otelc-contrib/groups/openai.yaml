@@ -3,9 +3,9 @@ groups:
   # openai/openai-go instrumentation emission contract.
   #
   # Source of truth for this file:
-  #   instrumentation/github.com/openai/openai-go/v3/middleware.go  (span + attrs)
+  #   instrumentation/github.com/openai/openai-go/v3/otelcopenai/middleware.go  (span + attrs)
   #   instrumentation/github.com/openai/openai-go/internal/streaming/streaming.go (streaming attrs)
-  #   instrumentation/github.com/openai/openai-go/v3/semconv/genai.go (gen_ai.system only)
+  #   instrumentation/github.com/openai/openai-go/v3/otelcopenai/semconv/genai.go (gen_ai.system only)
   #
   # The other attribute keys come from upstream semconv v1.37.0 and from
   # pkg/otelcconv, which is generated from the `id:` attributes below.
@@ -14,9 +14,11 @@ groups:
   # #990 the streaming reader is a single shared module under internal/streaming
   # that all three delegate to via a per-version streaming_bridge.go.)
   #
-  # The openai-go instrumentation is trace-only: it wraps the SDK HTTP transport
-  # and creates one client span per chat / completion / embedding call, with
-  # GenAI attributes. It records no metrics. Most attributes are standard
+  # The openai-go instrumentation wraps the SDK HTTP transport and records a
+  # GenAI client span and operation duration for chat, completion, embedding,
+  # and Responses creation calls. Responses creation uses the chat operation
+  # name for both JSON and SSE. Text content capture is opt-in.
+  # Most attributes are standard
   # upstream OpenTelemetry GenAI attributes (referenced with `ref:`). Four
   # attributes are not defined upstream and are declared locally with `id:`
   # below: `gen_ai.usage.total_tokens`, `gen_ai.request.is_stream`,
@@ -28,9 +30,10 @@ groups:
   # in that provider's own group (see `registry.otelc.gen_ai.anthropic`).
   #
   # Note on `gen_ai.usage.cache_read.input_tokens`: OpenAI reports cached prompt
-  # tokens under `usage.prompt_tokens_details.cached_tokens` and already counts
-  # them inside `prompt_tokens`, so the attribute is a breakdown of
-  # `gen_ai.usage.input_tokens` and is not added to it. Anthropic reports cache
+  # tokens under `usage.prompt_tokens_details.cached_tokens` for chat and
+  # completions and `usage.input_tokens_details.cached_tokens` for Responses.
+  # Both APIs include cached tokens in their input token totals. The cache
+  # attribute reports a subset of `gen_ai.usage.input_tokens`. Anthropic reports cache
   # reads outside its `input_tokens`, so that instrumentation folds them in
   # instead. Recorded only when the request actually hit the cache.
   # ---------------------------------------------------------------------------
@@ -72,7 +75,7 @@ groups:
     type: span
     span_kind: client
     stability: development
-    brief: OpenAI client span, one per chat / completion / embedding call.
+    brief: OpenAI client span, one per chat, completion, embedding, or Responses creation call.
     attributes:
       - ref: gen_ai.system
       - ref: gen_ai.provider.name
