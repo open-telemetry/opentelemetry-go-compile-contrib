@@ -75,3 +75,28 @@ func TestAfterSpanFromContext(t *testing.T) {
 		assert.Equal(t, explicitSpan, ictx.GetReturnVal(0))
 	})
 }
+
+func TestBeforeNewSpan(t *testing.T) {
+	newSpan := func(opts ...trace.SpanStartOption) context.Context {
+		config := trace.NewSpanStartConfig(opts...)
+		ictx := hooktest.NewMockHookContext(nil, context.Background(), "span", &config)
+		beforeNewSpan(ictx, nil, context.Background(), "span", &config)
+		ctx, ok := ictx.GetParam(1).(context.Context)
+		assert.True(t, ok)
+		return ctx
+	}
+
+	t.Run("turns off the GLS fallback for a new root", func(t *testing.T) {
+		assert.True(t, runtime.IsGLSFallbackDisabled(newSpan(trace.WithNewRoot())))
+	})
+
+	t.Run("keeps the GLS fallback for other spans", func(t *testing.T) {
+		assert.False(t, runtime.IsGLSFallbackDisabled(newSpan()))
+	})
+
+	t.Run("ignores a nil config", func(t *testing.T) {
+		ictx := hooktest.NewMockHookContext(nil, context.Background(), "span", nil)
+		beforeNewSpan(ictx, nil, context.Background(), "span", nil)
+		assert.False(t, runtime.IsGLSFallbackDisabled(ictx.GetParam(1).(context.Context)))
+	})
+}
