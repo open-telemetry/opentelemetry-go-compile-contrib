@@ -1,4 +1,5 @@
 # weaver-group: span.otelc.db.sql.client
+# weaver-group: span.otelc.db.sql.rows
 name: instrumentation-database-sql-otelcsql
 display_name: database/sql
 description: Compile-time OpenTelemetry instrumentation for Go standard library database/sql queries and connections.
@@ -60,3 +61,18 @@ telemetry:
               - 80
               - 8080
               - 443
+      - kind: internal
+        attributes:
+          - name: db.response.returned_rows
+            type: int
+            examples:
+              - 10
+              - 30
+              - 1000
+          - name: error.type
+            type: string
+            examples:
+              - timeout
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - "500"

@@ -749,8 +749,8 @@ generate: fetch-upstream-semconv generate/metadata
 generate/metadata: ## Generate telemetry: blocks in instrumentation/**/metadata.yaml from schemas/otelc-contrib/
 generate/metadata: fetch-upstream-semconv $(GEN_METADATA) $(YAMLFMT)
 	@scripts/semconv/generate.sh $(OCI_BIN) $(WEAVER_IMAGE) "$(OTELC_REGISTRY_DIR)" \
-		"$(CURDIR)/schemas/templates/registry" metadata "$(CURDIR)" "$(GEN_METADATA)"
-	@$(YAMLFMT) -conf .tools/yamlfmt -dstar 'instrumentation/**/metadata.yaml'
+		"$(CURDIR)/schemas/templates/registry" metadata "$(CURDIR)" "$(GEN_METADATA)" && \
+	$(YAMLFMT) -conf .tools/yamlfmt -dstar 'instrumentation/**/metadata.yaml'
 
 semantic-conventions/diff: ## Generate diff between current version and latest (non-blocking informational check)
 semantic-conventions/diff: weaver-install

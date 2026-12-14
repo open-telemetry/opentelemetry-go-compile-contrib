@@ -1,4 +1,5 @@
 # weaver-group: span.otelc.db.clickhouse.client
+# weaver-group: span.otelc.db.clickhouse.rows
 name: instrumentation-github-com-clickhouse-clickhouse-go-v2-otelcclickhouse
 display_name: clickhouse-go v2
 description: Compile-time OpenTelemetry instrumentation for github.com/ClickHouse/clickhouse-go/v2 native API queries and
@@ -63,3 +64,25 @@ telemetry:
               - 80
               - 8080
               - 443
+      - kind: internal
+        attributes:
+          - name: db.response.returned_rows
+            type: int
+            examples:
+              - 10
+              - 30
+              - 1000
+          - name: db.response.status_code
+            type: string
+            examples:
+              - "102"
+              - ORA-17002
+              - 08P01
+              - "404"
+          - name: error.type
+            type: string
+            examples:
+              - timeout
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - "500"
