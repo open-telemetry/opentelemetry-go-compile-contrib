@@ -64,8 +64,9 @@ func tcpServerAttrs(endpoint string) []attribute.KeyValue {
 	}
 	attrs := []attribute.KeyValue{semconv.ServerAddress(host)}
 	if err == nil {
-		if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
-			attrs = append(attrs, semconv.ServerPort(port))
+		// net.SplitHostPort does not check the range of the port.
+		if port, convErr := strconv.ParseUint(portStr, 10, 16); convErr == nil && port > 0 {
+			attrs = append(attrs, semconv.ServerPort(int(port)))
 		}
 	}
 	return attrs
