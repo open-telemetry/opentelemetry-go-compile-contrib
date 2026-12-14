@@ -10,7 +10,6 @@ name: instrumentation-go-opentelemetry-io-otel-init
 display_name: OpenTelemetry SDK Init & Runtime Metrics
 description: Compile-time OpenTelemetry SDK bootstrap and Go runtime metrics collection.
 group: go.opentelemetry.io/otel
-target_module: go.opentelemetry.io/otel
 instrumentation_type: sdk_component
 installation:
   methods:
