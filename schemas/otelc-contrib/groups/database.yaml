@@ -1,0 +1,41 @@
+groups:
+  # ---------------------------------------------------------------------------
+  # Shared database metrics emission contract.
+  #
+  # Weaver reports a DuplicateMetricName for every local declaration of an
+  # upstream metric, and lint-schema-filter.jq allows exactly one otelc
+  # declaration next to the upstream one. A metric that several
+  # instrumentations emit is therefore declared once here, with the union of
+  # the attributes they set, instead of once per instrumentation file.
+  #
+  # db.client.operation.duration is emitted by:
+  #   go.mongodb.org/mongo-driver/v2/mongo (mongo.yaml): the injected otelmongo
+  #     monitor, one measurement per command. It sets db.namespace on success,
+  #     error.type on failure, and the network.peer.* / network.transport
+  #     attributes.
+  #   github.com/ClickHouse/clickhouse-go/v2 (clickhouse.yaml): one measurement
+  #     per native Query and Select call, whether or not its span is sampled.
+  #     A Query measurement ends when Query returns, before the caller reads
+  #     the rows; a Select measurement covers the whole call, and the Query
+  #     that Select makes is not measured again. It sets the client span
+  #     attributes without db.query.text, to keep the cardinality bounded.
+  # ---------------------------------------------------------------------------
+
+  - id: metric.otelc.db.client.operation.duration
+    type: metric
+    metric_name: db.client.operation.duration
+    instrument: histogram
+    unit: s
+    stability: development
+    brief: Duration of database client operations (MongoDB v2 commands, native clickhouse-go Query and Select calls).
+    attributes:
+      - ref: db.system.name
+      - ref: db.operation.name
+      - ref: db.namespace
+      - ref: db.response.status_code
+      - ref: error.type
+      - ref: server.address
+      - ref: server.port
+      - ref: network.peer.address
+      - ref: network.peer.port
+      - ref: network.transport

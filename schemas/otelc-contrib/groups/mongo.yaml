@@ -50,19 +50,5 @@ groups:
       - ref: network.peer.port
       - ref: network.transport
 
-  - id: metric.otelc.db.mongodb.client.operation.duration.v2
-    type: metric
-    metric_name: db.client.operation.duration
-    instrument: histogram
-    unit: s
-    stability: development
-    brief: Duration of MongoDB v2 commands, recorded by the injected otelmongo monitor.
-    attributes:
-      - ref: db.system.name
-      - ref: db.operation.name
-      # The monitor adds the namespace on success and error.type on failure.
-      - ref: db.namespace
-      - ref: error.type
-      - ref: network.peer.address
-      - ref: network.peer.port
-      - ref: network.transport
+  # The v2 monitor also records db.client.operation.duration. It is declared
+  # once, in database.yaml, because clickhouse.yaml emits it too.
