@@ -3,18 +3,22 @@ groups:
   # database/sql instrumentation emission contract.
   #
   # Source of truth for this file:
-  #   instrumentation/database/sql/client.go        (span lifecycle)
-  #   instrumentation/database/sql/semconv/db.go     (DbClientRequestTraceAttrs)
+  #   instrumentation/database/sql/otelcsql/client.go        (span and metric lifecycle)
+  #   instrumentation/database/sql/otelcsql/semconv/db.go    (DbClientRequestTraceAttrs, DBClientOperationMetricAttrs)
   #
-  #   instrumentation/database/sql/rows.go           (rows span hooks)
-  #   instrumentation/database/sql/rows_read.go      (rows span lifecycle)
-  #   instrumentation/database/sql/rowsspan/         (rows span lifecycle)
+  #   instrumentation/database/sql/otelcsql/rows.go          (rows span hooks)
+  #   instrumentation/database/sql/otelcsql/rows_read.go     (rows span lifecycle)
+  #   instrumentation/database/sql/otelcsql/rowsspan/        (rows span lifecycle)
   #
-  # The database/sql instrumentation is trace-only: it creates one client span
-  # per database operation, and one rows span per result of a traced query
-  # that the caller reads, and records no metrics. Every attribute is standard
+  # The database/sql instrumentation creates one client span and records one
+  # `db.client.operation.duration` histogram observation per database operation,
+  # plus one rows span per result of a traced query that the caller reads.
+  # `db.client.operation.duration` is declared once in database.yaml because
+  # mongo.yaml and clickhouse.yaml emit it too. Every attribute is standard
   # upstream OpenTelemetry database telemetry, referenced with `ref:`.
   # `server.port` is emitted only when the endpoint carries a parseable port.
+  # `db.query.text` is omitted from metric attributes to keep metric
+  # cardinality bounded.
   # ---------------------------------------------------------------------------
 
   - id: span.otelc.db.sql.client

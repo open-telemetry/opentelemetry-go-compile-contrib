@@ -4,13 +4,17 @@
 package semconv
 
 import (
+	"context"
 	"net"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/semconv/v1.37.0/dbconv"
 )
 
 type DatabaseSqlRequest struct {
@@ -98,25 +102,96 @@ func DbClientRequestTraceAttrs(req DatabaseSqlRequest) []attribute.KeyValue {
 		semconv.DBNamespace(req.DbName),
 		semconv.DBQueryText(req.Sql),
 	)
-	attrs = appendServerAttrs(attrs, req.Endpoint)
+	attrs = appendServerAttrs(attrs, req.Endpoint, true)
 	attrs = append(attrs, dbSystemName(req.DriverName))
 
 	return attrs
+}
+
+// maxMetricAttrs is the maximum number of attributes emitted on
+// db.client.operation.duration: db.system.name, db.operation.name, db.namespace,
+// server.address, server.port, and error.type.
+const maxMetricAttrs = 6
+
+// operationDurationBucketBoundaries returns the recommended explicit bucket
+// boundaries (in seconds) for db.client.operation.duration.
+func operationDurationBucketBoundaries() []float64 {
+	return []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}
+}
+
+// ClientMetrics holds database/sql client metric instruments.
+type ClientMetrics struct {
+	operationDuration dbconv.ClientOperationDuration
+}
+
+// NewClientMetrics creates database/sql client metrics using meter.
+// A nil meter yields no-op metrics.
+func NewClientMetrics(meter metric.Meter) ClientMetrics {
+	if meter == nil {
+		return ClientMetrics{}
+	}
+	duration, err := dbconv.NewClientOperationDuration(
+		meter,
+		metric.WithExplicitBucketBoundaries(operationDurationBucketBoundaries()...),
+	)
+	if err != nil {
+		otel.Handle(err)
+		return ClientMetrics{}
+	}
+	return ClientMetrics{operationDuration: duration}
+}
+
+// DBClientOperationMetricAttrs returns low-cardinality attributes for the
+// db.client.operation.duration histogram. High-cardinality fields such as
+// db.query.text and raw DSNs are omitted.
+func DBClientOperationMetricAttrs(req DatabaseSqlRequest, err error) []attribute.KeyValue {
+	attrs := make([]attribute.KeyValue, 0, maxMetricAttrs)
+	attrs = append(attrs, dbSystemName(req.DriverName))
+	if req.OpType != "" {
+		attrs = append(attrs, semconv.DBOperationName(req.OpType))
+	}
+	if req.DbName != "" {
+		attrs = append(attrs, semconv.DBNamespace(req.DbName))
+	}
+	attrs = appendServerAttrs(attrs, req.Endpoint, false)
+	if err != nil {
+		attrs = append(attrs, semconv.ErrorType(err))
+	}
+	return attrs
+}
+
+// RecordOperationDuration records the duration of a database client operation in seconds.
+//
+//nolint:contextcheck // falls back to context.Background when a caller passes nil
+func (m ClientMetrics) RecordOperationDuration(
+	ctx context.Context,
+	seconds float64,
+	req DatabaseSqlRequest,
+	err error,
+) {
+	if m.operationDuration.Inst() == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	attrs := DBClientOperationMetricAttrs(req, err)
+	m.operationDuration.RecordSet(ctx, seconds, attribute.NewSet(attrs...))
 }
 
 // UnknownServerAddress is the endpoint recorded for a database that has a
 // server when the DSN parser finds no address for it.
 const UnknownServerAddress = "unknown"
 
-// appendServerAttrs appends server.address, network.transport and server.port
-// for an endpoint in the form dsnparse.DSNInfo.Endpoint returns: "host:port"
-// or "host" for TCP, "udp://host:port" for UDP, and "unix://path" or
-// "pipe://path" for a Unix domain socket or a named pipe. A socket or pipe
+// appendServerAttrs appends server.address, optionally network.transport, and
+// server.port for an endpoint in the form dsnparse.DSNInfo.Endpoint returns:
+// "host:port" or "host" for TCP, "udp://host:port" for UDP, and "unix://path"
+// or "pipe://path" for a Unix domain socket or a named pipe. A socket or pipe
 // gets no server.port, as the semantic conventions say only server.address
 // makes sense for them. An empty endpoint is an in-process database such as
 // SQLite, which has no server, so nothing is appended. UnknownServerAddress
 // gets no transport, since nothing is known about the connection.
-func appendServerAttrs(attrs []attribute.KeyValue, endpoint string) []attribute.KeyValue {
+func appendServerAttrs(attrs []attribute.KeyValue, endpoint string, includeTransport bool) []attribute.KeyValue {
 	switch endpoint {
 	case "":
 		return attrs
@@ -128,9 +203,17 @@ func appendServerAttrs(attrs []attribute.KeyValue, endpoint string) []attribute.
 	if scheme, addr, ok := strings.Cut(endpoint, "://"); ok {
 		switch scheme {
 		case "unix":
-			return append(attrs, semconv.ServerAddress(addr), semconv.NetworkTransportUnix)
+			attrs = append(attrs, semconv.ServerAddress(addr))
+			if includeTransport {
+				attrs = append(attrs, semconv.NetworkTransportUnix)
+			}
+			return attrs
 		case "pipe":
-			return append(attrs, semconv.ServerAddress(addr), semconv.NetworkTransportPipe)
+			attrs = append(attrs, semconv.ServerAddress(addr))
+			if includeTransport {
+				attrs = append(attrs, semconv.NetworkTransportPipe)
+			}
+			return attrs
 		case "udp":
 			transport = semconv.NetworkTransportUDP
 			endpoint = addr
@@ -141,7 +224,10 @@ func appendServerAttrs(attrs []attribute.KeyValue, endpoint string) []attribute.
 	if err != nil {
 		host, portStr = endpoint, ""
 	}
-	attrs = append(attrs, semconv.ServerAddress(host), transport)
+	attrs = append(attrs, semconv.ServerAddress(host))
+	if includeTransport {
+		attrs = append(attrs, transport)
+	}
 	// net.SplitHostPort does not check the range of the port.
 	if port, convErr := strconv.ParseUint(portStr, 10, 16); convErr == nil && port > 0 {
 		attrs = append(attrs, semconv.ServerPort(int(port)))
