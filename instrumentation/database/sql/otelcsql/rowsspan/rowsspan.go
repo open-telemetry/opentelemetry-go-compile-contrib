@@ -54,6 +54,9 @@ func (r *Read) Next() {
 	}
 }
 
+// Attempted reports whether the caller has asked for a row.
+func (r *Read) Attempted() bool { return r.read.Load() }
+
 // Row counts a row the caller read.
 func (r *Read) Row() { r.rows.Add(1) }
 

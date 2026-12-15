@@ -106,10 +106,28 @@ func (c *testConn) Ping(ctx context.Context) error {
 	return nil
 }
 
+type closeKey struct{}
+
+// WithRowsClose runs closeRows when the driver releases the query result.
+func WithRowsClose(ctx context.Context, closeRows func() error) context.Context {
+	return context.WithValue(ctx, closeKey{}, closeRows)
+}
+
 // Implement driver.QueryerContext for direct query support
 func (c *testConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	switch query {
+	case "SELECT empty":
+		return &testRows{columns: []string{"id"}}, nil
+	case "SELECT two_sets":
+		return &testRows{columns: []string{"id"}, more: true}, nil
+	}
+	closeRows, _ := ctx.Value(closeKey{}).(func() error)
+	if query == "SELECT cancel_at_eof" {
+		return &testRows{columns: []string{"id"}, onEOF: closeRows}, nil
+	}
 	return &testRows{
-		columns: []string{"id", "name"},
+		closeRows: closeRows,
+		columns:   []string{"id", "name"},
 		data: [][]driver.Value{
 			{int64(1), "alice"},
 		},
@@ -170,9 +188,12 @@ func (t *testTx) Rollback() error {
 }
 
 type testRows struct {
-	columns []string
-	data    [][]driver.Value
-	pos     int
+	onEOF     func() error
+	closeRows func() error
+	more      bool
+	columns   []string
+	data      [][]driver.Value
+	pos       int
 }
 
 func (r *testRows) Columns() []string {
@@ -180,11 +201,19 @@ func (r *testRows) Columns() []string {
 }
 
 func (r *testRows) Close() error {
+	if r.closeRows != nil {
+		return r.closeRows()
+	}
 	return nil
 }
 
 func (r *testRows) Next(dest []driver.Value) error {
 	if r.pos >= len(r.data) {
+		if r.onEOF != nil {
+			if err := r.onEOF(); err != nil {
+				return err
+			}
+		}
 		return io.EOF
 	}
 	row := r.data[r.pos]
@@ -196,9 +225,14 @@ func (r *testRows) Next(dest []driver.Value) error {
 }
 
 func (r *testRows) HasNextResultSet() bool {
-	return false
+	return r.more
 }
 
 func (r *testRows) NextResultSet() error {
+	if r.more {
+		r.more = false
+		r.data = [][]driver.Value{{int64(1)}}
+		return nil
+	}
 	return fmt.Errorf("no more result sets")
 }

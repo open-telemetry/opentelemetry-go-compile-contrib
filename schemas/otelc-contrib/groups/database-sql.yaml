@@ -7,6 +7,7 @@ groups:
   #   instrumentation/database/sql/semconv/db.go     (DbClientRequestTraceAttrs)
   #
   #   instrumentation/database/sql/rows.go           (rows span hooks)
+  #   instrumentation/database/sql/rows_read.go      (rows span lifecycle)
   #   instrumentation/database/sql/rowsspan/         (rows span lifecycle)
   #
   # The database/sql instrumentation is trace-only: it creates one client span

@@ -7,10 +7,8 @@ package test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 
@@ -99,21 +97,62 @@ func TestDBClient(t *testing.T) {
 		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
 	})
 
-	t.Run("QueryCanceled", func(t *testing.T) {
-		// A canceled context closes the rows without Close, and Next returns
-		// false: the rows span ends there, with the error, and not at the
-		// Close the app defers for 500 ms.
+	for _, tc := range []struct {
+		op   string
+		rows int64
+	}{
+		{"late-eof", 1},
+		{"late-close", 1},
+		{"late-query-row", 1},
+		{"empty", 0},
+		{"cancel_at_eof", 0},
+		{"two_sets", 1},
+		{"close-error", 1},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			f := testutil.NewTestFixture(t)
+			f.Run("dbclient", "-op="+tc.op)
+			query := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+			rows := requireRowsSpan(t, f.Traces(), query, "rows SELECT testdb", tc.rows)
+			require.Len(t, testutil.AllSpans(f.Traces()), 2)
+			if tc.op == "close-error" {
+				require.Equal(t, ptrace.StatusCodeError, rows.Status().Code())
+				require.Equal(t, "EOF", rows.Status().Message())
+			} else {
+				require.Equal(t, ptrace.StatusCodeUnset, rows.Status().Code())
+				testutil.RequireNoAttribute(t, rows, "error.type")
+			}
+		})
+	}
+
+	t.Run("QueryCanceledBeforeFirstNext", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
-
-		f.Run("dbclient", "-op=query-canceled")
-
-		span := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
-		rows := requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
+		f.Run("dbclient", "-op=first-canceled")
+		query := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		rows := requireRowsSpan(t, f.Traces(), query, "rows SELECT testdb", 0)
 		require.Equal(t, ptrace.StatusCodeError, rows.Status().Code())
-		require.NotEmpty(t, testutil.Attrs(rows)["error.type"])
-		require.Less(t, rows.EndTimestamp()-rows.StartTimestamp(), pcommon.Timestamp(250*time.Millisecond),
-			"the read ends when Next reports the cancel, not at the deferred Close")
+		require.Equal(t, "context canceled", rows.Status().Message())
+		require.Len(t, testutil.AllSpans(f.Traces()), 2)
 	})
+
+	t.Run("QueryCanceledUnread", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.Run("dbclient", "-op=never-read")
+		f.RequireSingleSpan()
+	})
+
+	// The app waits for the rows span before its deferred Close.
+	for _, op := range []string{"query-canceled", "query-canceled-no-next"} {
+		t.Run(op, func(t *testing.T) {
+			f := testutil.NewTestFixture(t)
+			f.Run("dbclient", "-op="+op)
+			query := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+			rows := requireRowsSpan(t, f.Traces(), query, "rows SELECT testdb", 1)
+			require.Equal(t, ptrace.StatusCodeError, rows.Status().Code())
+			require.Equal(t, "context canceled", rows.Status().Message())
+			require.NotEmpty(t, testutil.Attrs(rows)["error.type"])
+		})
+	}
 
 	t.Run("QueryNotRead", func(t *testing.T) {
 		// Rows closed without a call to Next get no rows span.
