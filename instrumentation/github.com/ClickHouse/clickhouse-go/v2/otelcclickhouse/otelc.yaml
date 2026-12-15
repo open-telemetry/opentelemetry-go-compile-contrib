@@ -19,6 +19,18 @@ clickhouse_accessors:
         file: accessors.go
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse"
 
+# Holds the read state of the rows of a traced Query, see rows.go.
+clickhouse_rows_field:
+  target: github.com/ClickHouse/clickhouse-go/v2
+  version: v2.32.0
+  where:
+    struct: rows
+  do:
+    - add_struct_fields:
+        new_field:
+          - name: OtelcRead
+            type: any
+
 clickhouse_query:
   target: github.com/ClickHouse/clickhouse-go/v2
   version: v2.32.0
@@ -128,4 +140,29 @@ clickhouse_http_batch_send:
     - inject_hooks:
         before: BeforeBatchSend
         after: AfterBatchSend
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse"
+
+# Next and Close give the rows of a traced Query a rows span; see rows.go.
+clickhouse_rows_next:
+  target: github.com/ClickHouse/clickhouse-go/v2
+  version: v2.32.0
+  where:
+    func: Next
+    recv: "*rows"
+  do:
+    - inject_hooks:
+        before: BeforeRowsNext
+        after: AfterRowsNext
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse"
+
+clickhouse_rows_close:
+  target: github.com/ClickHouse/clickhouse-go/v2
+  version: v2.32.0
+  where:
+    func: Close
+    recv: "*rows"
+  do:
+    - inject_hooks:
+        before: BeforeRowsClose
+        after: AfterRowsClose
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/ClickHouse/clickhouse-go/v2/otelcclickhouse"

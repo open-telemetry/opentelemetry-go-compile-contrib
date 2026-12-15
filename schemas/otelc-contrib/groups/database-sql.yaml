@@ -6,8 +6,12 @@ groups:
   #   instrumentation/database/sql/client.go        (span lifecycle)
   #   instrumentation/database/sql/semconv/db.go     (DbClientRequestTraceAttrs)
   #
+  #   instrumentation/database/sql/rows.go           (rows span hooks)
+  #   instrumentation/database/sql/rowsspan/         (rows span lifecycle)
+  #
   # The database/sql instrumentation is trace-only: it creates one client span
-  # per database operation and records no metrics. Every attribute is standard
+  # per database operation, and one rows span per result of a traced query
+  # that the caller reads, and records no metrics. Every attribute is standard
   # upstream OpenTelemetry database telemetry, referenced with `ref:`.
   # `server.port` is emitted only when the endpoint carries a parseable port.
   # ---------------------------------------------------------------------------
@@ -25,4 +29,21 @@ groups:
       - ref: network.transport
       - ref: server.address
       - ref: server.port
+      - ref: error.type
+
+  # The client span of a query ends when QueryContext returns. The rows span
+  # covers reading its result: it starts then, ends when the rows are closed
+  # (by Close, or by Next at the end of the result), and is a child of the
+  # query span. It is named "rows {query span name}". Rows closed without a
+  # call to Next get none. `error.type` is set when Rows.Err or Close reports
+  # an error.
+  - id: span.otelc.db.sql.rows
+    type: span
+    span_kind: internal
+    stability: development
+    brief: database/sql rows span, one per result of a traced query that the caller reads.
+    attributes:
+      - ref: db.response.returned_rows
+        requirement_level: required
+        brief: The number of times Rows.Next returned true.
       - ref: error.type

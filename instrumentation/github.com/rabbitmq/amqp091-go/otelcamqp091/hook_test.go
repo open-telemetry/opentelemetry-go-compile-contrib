@@ -120,6 +120,31 @@ func TestBeforeAfterPublish_InjectsHeadersAndEndsSpan(t *testing.T) {
 	require.False(t, hasAddr, "server.address is not available at the hook")
 }
 
+// A forwarded message carries the previous hop's trace headers. The publish
+// must replace all of them, not leave the old trace's tracestate next to its
+// own traceparent.
+func TestBeforePublish_ReplacesForwardedTraceHeaders(t *testing.T) {
+	sr := setupTest(t)
+
+	msg := amqp.Publishing{Body: []byte("hello"), Headers: amqp.Table{
+		"app":         "x",
+		"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+		"tracestate":  "vendor=old-hop",
+	}}
+	ictx := hooktest.NewMockHookContext((*amqp.Channel)(nil), "orders", "k", false, false, msg)
+	BeforePublishWithDeferredConfirm(ictx, nil, "orders", "k", false, false, msg)
+
+	written, ok := ictx.GetParam(publishMsgIndex).(amqp.Publishing)
+	require.True(t, ok)
+	spans := sr.Started()
+	require.Len(t, spans, 1)
+	hc := amqprop.NewTableCarrier(&written.Headers)
+	assert.Contains(t, hc.Get("traceparent"), spans[0].SpanContext().SpanID().String())
+	assert.NotContains(t, written.Headers, "tracestate", "the previous hop's tracestate must not survive")
+	assert.Equal(t, "x", hc.Get("app"), "other headers must be kept")
+	assert.Equal(t, "vendor=old-hop", msg.Headers["tracestate"], "caller's table unchanged")
+}
+
 func TestAfterPublish_RecordsError(t *testing.T) {
 	sr := setupTest(t)
 

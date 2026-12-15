@@ -298,6 +298,21 @@ func TestDbClientRequestTraceAttrs_Endpoint(t *testing.T) {
 		{endpoint: `pipe://\\.\pipe\MySQL`, want: map[string]any{
 			"server.address": `\\.\pipe\MySQL`, "network.transport": "pipe",
 		}},
+		{endpoint: "db.example.com:65535", want: map[string]any{
+			"server.address": "db.example.com", "server.port": int64(65535), "network.transport": "tcp",
+		}},
+		{endpoint: "db.example.com:65536", want: map[string]any{
+			"server.address": "db.example.com", "network.transport": "tcp",
+		}},
+		{endpoint: "db.example.com:99999", want: map[string]any{
+			"server.address": "db.example.com", "network.transport": "tcp",
+		}},
+		{endpoint: "db.example.com:0", want: map[string]any{
+			"server.address": "db.example.com", "network.transport": "tcp",
+		}},
+		{endpoint: "db.example.com:postgres", want: map[string]any{
+			"server.address": "db.example.com", "network.transport": "tcp",
+		}},
 	}
 	server := []string{"server.address", "server.port", "network.transport"}
 	for _, tt := range tests {

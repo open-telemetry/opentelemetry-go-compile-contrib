@@ -6,6 +6,7 @@ package producer
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	kafka "github.com/segmentio/kafka-go"
@@ -119,10 +120,17 @@ func BeforeWriteMessages(
 	// header slices across calls and goroutines. Inject into copies instead.
 	out := make([]kafka.Message, len(msgs))
 	spans := make([]trace.Span, len(msgs))
+	fields := propagator.Fields()
 	for i := range msgs {
 		out[i] = msgs[i]
 		out[i].Headers = make([]kafka.Header, len(msgs[i].Headers), len(msgs[i].Headers)+propagatedHeadersCap)
 		copy(out[i].Headers, msgs[i].Headers)
+		// A forwarded message still carries the previous hop's propagation
+		// headers. Inject only writes the fields the new context has, so a
+		// stale tracestate would otherwise travel with this send's traceparent.
+		out[i].Headers = slices.DeleteFunc(out[i].Headers, func(h kafka.Header) bool {
+			return slices.Contains(fields, h.Key)
+		})
 
 		topic := msgs[i].Topic
 		if topic == "" {
