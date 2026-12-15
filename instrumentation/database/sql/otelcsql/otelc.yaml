@@ -74,7 +74,11 @@ add_new_field_rows:
   do:
     - add_struct_fields:
         new_field:
-          - name: OtelcRead
+          - name: otelcNextCalled
+            type: bool
+          - name: otelcHitEOF
+            type: bool
+          - name: otelcRead
             type: any
 
 hook_open:
@@ -306,25 +310,67 @@ hook_stmt_query_context:
         after: afterStmtQueryContextInstrumentation
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
 
-# Next and Close give the rows of a traced query a rows span; see rows.go.
+add_rows_read:
+  target: database/sql
+  do:
+    - add_file:
+        file: rows_read.go
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
+
+hook_rows_next_locked:
+  target: database/sql
+  where:
+    func: nextLocked
+    recv: "*Rows"
+  do:
+    - inject_code:
+        raw: |
+          if r, traced := rs.otelcRead.(otelcRowsRead); traced && !rs.closed {
+            r.Next()
+            defer func() {
+              if ok {
+                r.Row()
+              } else if doClose && rs.lasterr == io.EOF {
+                rs.otelcHitEOF = true
+              }
+            }()
+          }
+
+hook_rows_close:
+  target: database/sql
+  where:
+    func: close
+    recv: "*Rows"
+    pattern: '^defer rs\.closemu\.Unlock\(\)$'
+  do:
+    - inject_code:
+        raw: |
+          if read, cause := rs.otelcTakeRead(err); read != nil {
+            defer rs.otelcEndRead(read, cause)
+          }
+
 hook_rows_next:
   target: database/sql
   where:
     func: Next
     recv: "*Rows"
   do:
-    - inject_hooks:
-        before: beforeRowsNextInstrumentation
-        after: afterRowsNextInstrumentation
-        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
+    - inject_code:
+        raw: |
+          if !rs.otelcNextCalled {
+            rs.otelcNextCalled = true
+            defer rs.otelcFirstNext()
+          }
 
-hook_rows_close:
+hook_rows_eof:
   target: database/sql
   where:
-    func: Close
+    func: Next
     recv: "*Rows"
+    pattern: '^rs\.hitEOF = true$'
   do:
-    - inject_hooks:
-        before: beforeRowsCloseInstrumentation
-        after: afterRowsCloseInstrumentation
-        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
+    - inject_code:
+        raw: |
+          if rs.otelcHitEOF {
+            rs.otelcEndEOF()
+          }
