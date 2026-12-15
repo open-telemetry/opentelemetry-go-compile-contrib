@@ -115,6 +115,25 @@ func TestBeforeNewClient_CopiedConfigGetsItsOwnState(t *testing.T) {
 	assert.True(t, firstP.headersSupported)
 }
 
+// TestBeforeNewClient_ReusedClientConfig is the second case from review:
+// client.Config() returns the config the hook built, so it passes the
+// ownership check. A second client on another cluster must still get
+// interceptors with its own endpoint; one on the same broker keeps them.
+func TestBeforeNewClient_ReusedClientConfig(t *testing.T) {
+	first := newClientConfig(t, []string{"a:9092"}, sarama.NewConfig())
+
+	other := newClientConfig(t, []string{"b:9093"}, first)
+	require.NotSame(t, first, other)
+	require.Len(t, other.Producer.Interceptors, 1)
+	require.Len(t, other.Consumer.Interceptors, 1)
+	assert.Equal(t, "b:9093", other.Producer.Interceptors[0].(*producerInterceptor).endpoint)
+	assert.Equal(t, "b:9093", other.Consumer.Interceptors[0].(*consumerInterceptor).endpoint)
+	assert.Equal(t, "a:9092", first.Producer.Interceptors[0].(*producerInterceptor).endpoint,
+		"the first client is unchanged")
+
+	assert.Same(t, first, newClientConfig(t, []string{"a:9092"}, first))
+}
+
 func TestBeforeNewClient_Disabled(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "sarama")
 
