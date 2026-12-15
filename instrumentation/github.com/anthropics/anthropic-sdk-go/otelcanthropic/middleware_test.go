@@ -76,6 +76,12 @@ func TestParseMessagesRequest(t *testing.T) {
 	assert.Equal(t, "claude-sonnet-4-5", model)
 	assert.False(t, isStream)
 	assert.Len(t, attrs, 4)
+
+	// semconv defines gen_ai.request.top_k as a double.
+	topK, ok := findAttribute(attrs, "gen_ai.request.top_k")
+	require.True(t, ok)
+	assert.Equal(t, attribute.FLOAT64, topK.Type())
+	assert.InDelta(t, 40.0, topK.AsFloat64(), 1e-9)
 }
 
 func TestParseMessagesRequest_Stream(t *testing.T) {
@@ -309,7 +315,7 @@ func TestOtelMiddleware_Messages(t *testing.T) {
 	assertInt64Attribute(t, attrs, "gen_ai.request.max_tokens", 1024)
 	assertFloat64Attribute(t, attrs, "gen_ai.request.temperature", 0.7)
 	assertFloat64Attribute(t, attrs, "gen_ai.request.top_p", 0.9)
-	assertInt64Attribute(t, attrs, "gen_ai.request.top_k", 40)
+	assertFloat64Attribute(t, attrs, "gen_ai.request.top_k", 40)
 	assertAttribute(t, attrs, "gen_ai.response.id", "msg_test_123")
 	assertAttribute(t, attrs, "gen_ai.response.model", "claude-sonnet-4-5")
 	assertStringSliceAttribute(t, attrs, "gen_ai.response.finish_reasons", []string{"end_turn"})

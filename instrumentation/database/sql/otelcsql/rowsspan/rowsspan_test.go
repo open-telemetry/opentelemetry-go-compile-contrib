@@ -43,6 +43,13 @@ func read(r *Read, n int) {
 	r.Next()
 }
 
+func TestAttempted(t *testing.T) {
+	r := &Read{}
+	assert.False(t, r.Attempted())
+	r.Next()
+	assert.True(t, r.Attempted())
+}
+
 func TestReadToEnd(t *testing.T) {
 	sr, tracer := setup(t)
 	ctx, query := tracer.Start(context.Background(), "SELECT testdb")

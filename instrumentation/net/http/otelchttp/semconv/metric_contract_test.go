@@ -27,6 +27,7 @@ func declaredHTTPMetricNames(t *testing.T) []string {
 
 	var registry struct {
 		Groups []struct {
+			Type       string `yaml:"type"`
 			MetricName string `yaml:"metric_name"`
 		} `yaml:"groups"`
 	}
@@ -34,6 +35,9 @@ func declaredHTTPMetricNames(t *testing.T) []string {
 
 	names := make([]string, 0, len(registry.Groups))
 	for i, group := range registry.Groups {
+		if group.Type != "metric" {
+			continue
+		}
 		require.NotEmpty(t, group.MetricName, "group %d has no metric_name", i)
 		names = append(names, group.MetricName)
 	}

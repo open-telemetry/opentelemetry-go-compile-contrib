@@ -251,7 +251,7 @@ func parseMessagesRequest(body []byte) (string, bool, []attribute.KeyValue) {
 		MaxTokens   *int64   `json:"max_tokens,omitempty"`
 		Temperature *float64 `json:"temperature,omitempty"`
 		TopP        *float64 `json:"top_p,omitempty"`
-		TopK        *int64   `json:"top_k,omitempty"`
+		TopK        *float64 `json:"top_k,omitempty"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return "", false, nil
@@ -268,7 +268,7 @@ func parseMessagesRequest(body []byte) (string, bool, []attribute.KeyValue) {
 		attrs = append(attrs, otelsemconv.GenAIRequestTopP(*req.TopP))
 	}
 	if req.TopK != nil {
-		attrs = append(attrs, otelsemconv.GenAIRequestTopKKey.Int64(*req.TopK))
+		attrs = append(attrs, otelsemconv.GenAIRequestTopK(*req.TopK))
 	}
 	return req.Model, req.Stream, attrs
 }
