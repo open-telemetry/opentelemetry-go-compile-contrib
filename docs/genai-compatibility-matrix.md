@@ -50,11 +50,11 @@ One module, built against v1.67.0. The rule declares a minimum library version o
 | Request attributes | `gen_ai.system`, `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.provider.name`, `gen_ai.request.max_tokens`, `gen_ai.request.temperature`, `gen_ai.request.top_p`, `gen_ai.request.top_k` |
 | Response attributes | `gen_ai.response.id`, `gen_ai.response.model`, `gen_ai.response.finish_reasons` |
 | Usage | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` (computed as input + output), plus `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens` |
-| Streaming | Not instrumented. A request carrying `"stream": true` returns before a span is created, so no GenAI span is emitted at all |
+| Streaming | The middleware skips requests carrying `"stream": true`. On v1.81.0+, `NewStreaming` calls emit the SDK's own span, without finish reasons, total tokens or the duration metric. Older versions emit no span |
 | Tool / function calls | Not mapped to attributes today |
 | Metrics | `gen_ai.client.operation.duration` (histogram, seconds) |
 | Content capture | Not implemented. Content is never captured, including when the capture variable is enabled |
-| Known gaps | Streaming, and message batches (`/v1/messages/batches`), which pass through with no span |
+| Known gaps | Streaming before v1.81.0, and message batches (`/v1/messages/batches`), which pass through with no span |
 
 `gen_ai.request.is_stream` is set only in the defensive path where a request that did not declare
 streaming receives an SSE response. That span is ended immediately without response attributes,

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"go.opentelemetry.io/otel"
@@ -32,6 +33,9 @@ var (
 	operationDuration metric.Float64Histogram
 	initOnce          sync.Once
 	envMu             sync.Mutex
+	// sdkTracingDisabledByOtelc reports whether disableSDKOpenTelemetry set
+	// ANTHROPIC_OPEN_TELEMETRY=false, as opposed to the user setting it.
+	sdkTracingDisabledByOtelc atomic.Bool //nolint:gochecknoglobals // mirrors the process-wide environment variable
 )
 
 type anthropicEnabler struct{}
@@ -76,8 +80,16 @@ func disableSDKOpenTelemetry() {
 	if os.Getenv(sdkOpenTelemetryEnv) == "" {
 		if err := os.Setenv(sdkOpenTelemetryEnv, "false"); err != nil {
 			logger.Error("failed to set "+sdkOpenTelemetryEnv, "error", err)
+			return
 		}
+		sdkTracingDisabledByOtelc.Store(true)
 	}
+}
+
+// SDKTracingDisabledByOtelc reports whether otelc's instrumentation is on and
+// turned the SDK's own spans off. It is false when the user turned them off.
+func SDKTracingDisabledByOtelc() bool {
+	return enabler.Enable() && sdkTracingDisabledByOtelc.Load()
 }
 
 // BeforeNewClientPreV1_81 is injected into NewClient for anthropic-sdk-go

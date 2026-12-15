@@ -19,3 +19,27 @@ anthropic_v1_new_client:
     - inject_hooks:
         before: BeforeNewClient
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic"
+
+# The middleware does not instrument streaming yet, and the rule above turns
+# the SDK's own spans off, so streaming calls turn them back on per call.
+anthropic_v1_message_new_streaming:
+  target: github.com/anthropics/anthropic-sdk-go
+  version: v1.81.0
+  where:
+    func: NewStreaming
+    recv: "*MessageService"
+  do:
+    - inject_hooks:
+        before: BeforeNewStreaming
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic/streaming"
+
+anthropic_v1_beta_message_new_streaming:
+  target: github.com/anthropics/anthropic-sdk-go
+  version: v1.81.0
+  where:
+    func: NewStreaming
+    recv: "*BetaMessageService"
+  do:
+    - inject_hooks:
+        before: BeforeBetaNewStreaming
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic/streaming"
