@@ -5,9 +5,11 @@ package sarama
 
 import (
 	"context"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/IBM/sarama"
 	"github.com/stretchr/testify/assert"
@@ -923,6 +925,41 @@ func TestConsumerInterceptor_RedeliveryIsNotDeduped(t *testing.T) {
 	assert.Len(t, sr.Ended(), 3)
 }
 
+// Two plain consumers sharing one client on one partition interleave their
+// messages through the same interceptor. When the slow one is re-run on the
+// message it was blocked on, the fast one has intercepted others since, and
+// the re-run must still not record a second span.
+func TestConsumerInterceptor_DedupesAcrossInterleavedConsumers(t *testing.T) {
+	sr := setupTest(t)
+	c := &consumerInterceptor{endpoint: "broker:9092"}
+
+	slow := &sarama.ConsumerMessage{Topic: "orders", Partition: 0, Offset: 1}
+	fast := &sarama.ConsumerMessage{Topic: "orders", Partition: 0, Offset: 1}
+	c.OnConsume(slow)
+	c.OnConsume(fast)
+	c.OnConsume(&sarama.ConsumerMessage{Topic: "orders", Partition: 0, Offset: 2})
+	c.OnConsume(slow)
+
+	assert.Len(t, sr.Ended(), 3)
+}
+
+// The re-run check holds messages weakly: once a message is collected, its
+// entry goes too, so a long-running consumer does not grow the set.
+func TestConsumerInterceptor_ForgetsCollectedMessages(t *testing.T) {
+	setupTest(t)
+	c := &consumerInterceptor{endpoint: "broker:9092"}
+
+	for i := range 100 {
+		c.OnConsume(&sarama.ConsumerMessage{Topic: "orders", Partition: 0, Offset: int64(i)})
+	}
+	assert.Eventually(t, func() bool {
+		goruntime.GC()
+		n := 0
+		c.intercepted.Range(func(_, _ any) bool { n++; return true })
+		return n == 0
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 // OnSend runs for every message on sarama's single dispatcher goroutine, so
 // its cost caps producer throughput. Parsing the build info per message made
 // it about 165 allocations; it is about 18 with the noop tracer provider.
@@ -942,4 +979,14 @@ func TestProducerInterceptor_OnSendAllocations(t *testing.T) {
 		endProducerSpan(msg, nil)
 	})
 	assert.LessOrEqual(t, allocs, 40.0)
+}
+
+// BenchmarkConsumerInterceptor_SeenBefore measures the re-run check that
+// OnConsume does once per delivered message.
+func BenchmarkConsumerInterceptor_SeenBefore(b *testing.B) {
+	c := &consumerInterceptor{endpoint: "broker:9092"}
+	b.ReportAllocs()
+	for i := range b.N {
+		c.seenBefore(&sarama.ConsumerMessage{Topic: "orders", Partition: 0, Offset: int64(i)})
+	}
 }
