@@ -19,6 +19,13 @@ telemetry:
     spans:
       - kind: consumer
         attributes:
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: messaging.consumer.group.name
             type: string
             examples:

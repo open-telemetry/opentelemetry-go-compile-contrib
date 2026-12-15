@@ -39,6 +39,13 @@ telemetry:
               - SET mykey ?
           - name: db.system.name
             type: string
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: server.address
             type: string
             examples:
@@ -77,6 +84,13 @@ telemetry:
               - SET mykey ?
           - name: db.system.name
             type: string
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: server.address
             type: string
             examples:
@@ -99,6 +113,13 @@ telemetry:
               - findAndModify
           - name: db.system.name
             type: string
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: server.address
             type: string
             examples:

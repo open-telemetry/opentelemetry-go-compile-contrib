@@ -19,6 +19,13 @@ telemetry:
     spans:
       - kind: producer
         attributes:
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: messaging.destination.name
             type: string
             examples:

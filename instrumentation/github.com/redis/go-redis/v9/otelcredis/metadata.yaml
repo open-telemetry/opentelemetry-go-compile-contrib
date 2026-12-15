@@ -31,6 +31,13 @@ telemetry:
               - SET mykey ?
           - name: db.system.name
             type: string
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: network.transport
             type: string
             examples:
