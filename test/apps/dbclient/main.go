@@ -29,7 +29,7 @@ var (
 	op         = flag.String(
 		"op",
 		"all",
-		"The operation to perform: ping, exec, query, query-row, query-canceled, query-canceled-no-next, first-canceled, never-read, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
+		"The operation to perform: ping, exec, query, query-row, query-canceled, query-canceled-no-next, first-canceled, never-read, late-eof, late-close, late-query-row, close-error, empty, two_sets, cancel_at_eof, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
 	)
 	exit = flag.Bool("exit", false, "End with os.Exit(0) instead of returning from main")
 )

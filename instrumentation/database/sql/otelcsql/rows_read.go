@@ -94,7 +94,8 @@ func (rs *Rows) otelcFirstNext() {
 	rs.otelcEndRead(r, cause)
 }
 
-// close defers its unlock last, so the tracer runs outside closemu.
+// The injected defer is registered before close's closemu unlock defer.
+// Defers run in reverse order, so the tracer runs outside closemu.
 // Once closed, lasterr is immutable and includes the driver Close result.
 func (rs *Rows) otelcEndRead(r otelcRowsRead, cause error) {
 	if rs.lasterr != nil {
