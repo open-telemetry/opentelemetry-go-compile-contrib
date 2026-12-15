@@ -10,8 +10,9 @@ package streaming
 import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 
-	"go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic"
 	"go.opentelemetry.io/otelc/pkg/hook"
+
+	anthropic "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic"
 )
 
 // optsIndex is the position of the variadic options in

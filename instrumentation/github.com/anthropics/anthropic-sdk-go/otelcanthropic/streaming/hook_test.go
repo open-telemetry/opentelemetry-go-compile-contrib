@@ -9,8 +9,9 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/stretchr/testify/assert"
 
-	"go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic"
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	anthropic "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic"
 )
 
 func TestBeforeNewStreaming(t *testing.T) {
