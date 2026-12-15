@@ -21,8 +21,8 @@ telemetry:
           - name: db.collection.name
             type: string
             examples:
-              - public.users
               - customers
+              - public.users
           - name: db.operation.batch.size
             type: int
             examples:
@@ -32,24 +32,24 @@ telemetry:
           - name: db.operation.name
             type: string
             examples:
-              - findAndModify
               - HMSET
               - SELECT
+              - findAndModify
           - name: db.response.status_code
             type: string
             examples:
-              - "102"
-              - ORA-17002
               - 08P01
+              - "102"
               - "404"
+              - ORA-17002
           - name: db.system.name
             type: string
           - name: http.request.method
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: network.transport
             type: string
             examples:

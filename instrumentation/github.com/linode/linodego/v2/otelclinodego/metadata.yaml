@@ -25,16 +25,16 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.request.method
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: http.response.status_code
             type: int
             examples:
@@ -42,9 +42,9 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: url.path
             type: string
             examples:
@@ -54,16 +54,16 @@ telemetry:
           - name: code.function.name
             type: string
             examples:
-              - com.example.MyHttpService.serveRequest
               - GuzzleHttp\Client::transfer
+              - com.example.MyHttpService.serveRequest
               - fopen
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.response.status_code
             type: int
             examples:
@@ -71,9 +71,9 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
     metrics:
       - name: linodego.client.operation.duration
         type: histogram
@@ -82,16 +82,16 @@ telemetry:
           - name: code.function.name
             type: string
             examples:
-              - com.example.MyHttpService.serveRequest
               - GuzzleHttp\Client::transfer
+              - com.example.MyHttpService.serveRequest
               - fopen
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.response.status_code
             type: int
             examples:
@@ -99,6 +99,6 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com

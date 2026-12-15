@@ -27,16 +27,16 @@ telemetry:
           - name: client.address
             type: string
             examples:
-              - client.example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - client.example.com
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.request.body.size
             type: int
             examples:
@@ -45,13 +45,13 @@ telemetry:
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: http.request.method_original
             type: string
             examples:
-              - GeT
               - ACL
+              - GeT
               - foo
           - name: http.response.body.size
             type: int
@@ -69,8 +69,8 @@ telemetry:
           - name: network.peer.address
             type: string
             examples:
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
           - name: network.peer.port
             type: int
             examples:
@@ -89,15 +89,15 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: url.path
             type: string
             examples:
@@ -109,8 +109,8 @@ telemetry:
           - name: url.scheme
             type: string
             examples:
-              - https
               - ftp
+              - https
               - telnet
           - name: user_agent.original
             type: string
@@ -127,16 +127,16 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.request.method
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: http.response.status_code
             type: int
             examples:
@@ -155,20 +155,20 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: url.scheme
             type: string
             examples:
-              - https
               - ftp
+              - https
               - telnet
       - name: http.server.response.body.size
         type: histogram
@@ -177,16 +177,16 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.request.method
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: http.response.status_code
             type: int
             examples:
@@ -205,20 +205,20 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: url.scheme
             type: string
             examples:
-              - https
               - ftp
+              - https
               - telnet
       - name: http.server.request.duration
         type: histogram
@@ -227,16 +227,16 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.request.method
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: http.response.status_code
             type: int
             examples:
@@ -255,20 +255,20 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: url.scheme
             type: string
             examples:
-              - https
               - ftp
+              - https
               - telnet
       - name: http.server.active_requests
         type: updowncounter
@@ -278,23 +278,23 @@ telemetry:
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: url.scheme
             type: string
             examples:
-              - https
               - ftp
+              - https
               - telnet

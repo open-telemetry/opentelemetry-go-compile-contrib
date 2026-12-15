@@ -17,7 +17,7 @@ telemetry:
       - kind: client
         attributes:
           - name: aws.dynamodb.attribute_definitions
-            type: string
+            type: string[]
             examples:
               - '{ "AttributeName": "string", "AttributeType": "string" }'
           - name: aws.dynamodb.consistent_read
@@ -25,16 +25,16 @@ telemetry:
           - name: aws.dynamodb.exclusive_start_table
             type: string
             examples:
-              - Users
               - CatsTable
+              - Users
           - name: aws.dynamodb.global_secondary_index_updates
-            type: string
+            type: string[]
             examples:
               - '{ "Create": { "IndexName": "string", "KeySchema": [ { "AttributeName": "string", "KeyType": "string" } ],
                 "Projection": { "NonKeyAttributes": [ "string" ], "ProjectionType": "string" }, "ProvisionedThroughput": {
                 "ReadCapacityUnits": number, "WriteCapacityUnits": number } }'
           - name: aws.dynamodb.global_secondary_indexes
-            type: string
+            type: string[]
             examples:
               - '{ "IndexName": "string", "KeySchema": [ { "AttributeName": "string", "KeyType": "string" } ], "Projection":
                 { "NonKeyAttributes": [ "string" ], "ProjectionType": "string" }, "ProvisionedThroughput": { "ReadCapacityUnits":
@@ -48,7 +48,7 @@ telemetry:
             examples:
               - 10
           - name: aws.dynamodb.local_secondary_indexes
-            type: string
+            type: string[]
             examples:
               - '{ "IndexArn": "string", "IndexName": "string", "IndexSizeBytes": number, "ItemCount": number, "KeySchema":
                 [ { "AttributeName": "string", "KeyType": "string" } ], "Projection": { "NonKeyAttributes": [ "string" ],
@@ -57,8 +57,8 @@ telemetry:
             type: string
             examples:
               - Title
-              - Title, Price, Color
               - Title, Description, RelatedItems, ProductReviews
+              - Title, Price, Color
           - name: aws.dynamodb.provisioned_read_capacity
             type: double
             examples:
@@ -81,10 +81,10 @@ telemetry:
               - ALL_ATTRIBUTES
               - COUNT
           - name: aws.dynamodb.table_names
-            type: string
+            type: string[]
             examples:
-              - Users
               - Cats
+              - Users
           - name: aws.dynamodb.total_segments
             type: int
             examples:
@@ -103,10 +103,10 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.response.status_code
             type: int
             examples:

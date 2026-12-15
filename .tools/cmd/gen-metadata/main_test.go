@@ -171,7 +171,11 @@ func TestRun(t *testing.T) {
     "id": "span.otelc.test",
     "type": "span",
     "span_kind": "client",
-    "attributes": [{"name": "test.attr", "type": "string"}]
+    "attributes": [
+      {"name": "test.attr", "type": "string"},
+      {"name": "test.list", "type": "string[]", "examples": ["a", "b"]},
+      {"name": "test.any", "type": "any"}
+    ]
   },
   {
     "id": "metric.otelc.test.duration",
@@ -216,7 +220,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("read a/metadata.yaml: %v", err)
 		}
 		aStr := string(gotA)
-		for _, want := range []string{"kind: client", "metrics:", "name: test.duration", "type: histogram", "unit: s", "name: test.attr"} {
+		for _, want := range []string{"kind: client", "metrics:", "name: test.duration", "type: histogram", "unit: s", "name: test.attr", "type: string[]"} {
 			if !strings.Contains(aStr, want) {
 				t.Fatalf("expected %q in a/metadata.yaml, got:\n%s", want, aStr)
 			}
@@ -287,10 +291,10 @@ func TestLoadTelemetryRejectsUnsupportedTypes(t *testing.T) {
     "id": "span.otelc.test",
     "type": "span",
     "span_kind": "client",
-    "attributes": [{"name": "test.any", "type": "any"}]
+    "attributes": [{"name": "test.bad", "type": "unknown"}]
   }
 ]`,
-			wantErr: `attribute "test.any" has unsupported type "any"`,
+			wantErr: `attribute "test.bad" has unsupported type "unknown"`,
 		},
 		{
 			name: "unsupported group type",

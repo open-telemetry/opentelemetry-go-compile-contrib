@@ -25,10 +25,10 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: gen_ai.operation.name
             type: string
           - name: gen_ai.provider.name
@@ -60,11 +60,10 @@ telemetry:
             examples:
               - 1
           - name: gen_ai.response.finish_reasons
-            type: string
+            type: string[]
             examples:
-              - stop
-              - stop
               - length
+              - stop
           - name: gen_ai.response.id
             type: string
             examples:
@@ -98,15 +97,15 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
     metrics:
       - name: gen_ai.client.operation.duration
         type: histogram
@@ -115,10 +114,10 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: gen_ai.operation.name
             type: string
           - name: gen_ai.provider.name
@@ -132,12 +131,12 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080

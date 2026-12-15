@@ -1,5 +1,5 @@
 # weaver-group: span.otelc.db.mongodb.client.v2
-# weaver-group: metric.otelc.db.mongodb.client.operation.duration.v2
+# weaver-group: metric.otelc.db.client.operation.duration
 name: instrumentation-go-mongodb-org-mongo-driver-v2-mongo-otelcmongo
 display_name: MongoDB Go Driver v2
 description: Compile-time OpenTelemetry instrumentation for go.mongodb.org/mongo-driver/v2/mongo client commands and duration
@@ -25,8 +25,8 @@ telemetry:
           - name: db.collection.name
             type: string
             examples:
-              - public.users
               - customers
+              - public.users
           - name: db.namespace
             type: string
             examples:
@@ -35,16 +35,16 @@ telemetry:
           - name: db.operation.name
             type: string
             examples:
-              - findAndModify
               - HMSET
               - SELECT
+              - findAndModify
           - name: db.system.name
             type: string
           - name: network.peer.address
             type: string
             examples:
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
           - name: network.peer.port
             type: int
             examples:
@@ -67,23 +67,30 @@ telemetry:
           - name: db.operation.name
             type: string
             examples:
-              - findAndModify
               - HMSET
               - SELECT
+              - findAndModify
+          - name: db.response.status_code
+            type: string
+            examples:
+              - 08P01
+              - "102"
+              - "404"
+              - ORA-17002
           - name: db.system.name
             type: string
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: network.peer.address
             type: string
             examples:
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
           - name: network.peer.port
             type: int
             examples:
@@ -93,3 +100,15 @@ telemetry:
             examples:
               - tcp
               - udp
+          - name: server.address
+            type: string
+            examples:
+              - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
+          - name: server.port
+            type: int
+            examples:
+              - 80
+              - 443
+              - 8080

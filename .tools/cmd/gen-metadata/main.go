@@ -145,7 +145,7 @@ func loadTelemetry(path string) (map[string]weaverGroup, error) {
 		}
 		for _, attr := range g.Attributes {
 			switch attr.Type {
-			case "string", "int", "boolean", "double":
+			case "string", "int", "boolean", "double", "any", "string[]", "int[]", "boolean[]", "double[]":
 			default:
 				return nil, fmt.Errorf("group %q attribute %q has unsupported type %q", g.ID, attr.Name, attr.Type)
 			}

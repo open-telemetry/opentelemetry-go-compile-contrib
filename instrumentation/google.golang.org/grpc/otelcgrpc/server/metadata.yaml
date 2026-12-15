@@ -28,9 +28,9 @@ telemetry:
           - name: client.address
             type: string
             examples:
-              - client.example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - client.example.com
           - name: client.port
             type: int
             examples:

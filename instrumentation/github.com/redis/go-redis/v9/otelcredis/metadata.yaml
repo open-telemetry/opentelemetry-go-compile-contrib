@@ -21,9 +21,9 @@ telemetry:
           - name: db.operation.name
             type: string
             examples:
-              - findAndModify
               - HMSET
               - SELECT
+              - findAndModify
           - name: db.query.text
             type: string
             examples:
@@ -39,12 +39,12 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080

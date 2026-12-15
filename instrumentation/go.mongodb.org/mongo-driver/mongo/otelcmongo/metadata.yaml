@@ -22,8 +22,8 @@ telemetry:
           - name: db.collection.name
             type: string
             examples:
-              - public.users
               - customers
+              - public.users
           - name: db.mongodb.collection
             type: string
             examples:
@@ -41,15 +41,15 @@ telemetry:
           - name: db.operation
             type: string
             examples:
-              - findAndModify
               - HMSET
               - SELECT
+              - findAndModify
           - name: db.operation.name
             type: string
             examples:
-              - findAndModify
               - HMSET
               - SELECT
+              - findAndModify
           - name: db.system
             type: string
           - name: db.system.name
@@ -67,8 +67,8 @@ telemetry:
           - name: network.peer.address
             type: string
             examples:
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
           - name: network.peer.port
             type: int
             examples:

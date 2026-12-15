@@ -25,16 +25,16 @@ telemetry:
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.request.method
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: http.response.status_code
             type: int
             examples:
@@ -42,15 +42,15 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: stripe.error.code
             type: string
             examples:
@@ -59,9 +59,9 @@ telemetry:
           - name: stripe.error.type
             type: string
             examples:
+              - api_error
               - card_error
               - invalid_request_error
-              - api_error
           - name: stripe.request_id
             type: string
             examples:
@@ -73,8 +73,8 @@ telemetry:
           - name: url.template
             type: string
             examples:
-              - /users/{id}
               - /users/:id
+              - /users/{id}
               - /users?id={id}
     metrics:
       - name: stripe.client.request.duration
@@ -85,8 +85,8 @@ telemetry:
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: http.response.status_code
             type: int
             examples:
@@ -94,18 +94,18 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: url.template
             type: string
             examples:
-              - /users/{id}
               - /users/:id
+              - /users/{id}
               - /users?id={id}

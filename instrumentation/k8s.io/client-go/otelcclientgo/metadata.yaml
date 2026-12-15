@@ -100,8 +100,8 @@ telemetry:
           - name: k8s.object.kind
             type: string
             examples:
-              - Pod
               - Deployment
+              - Pod
           - name: k8s.object.name
             type: string
             examples:

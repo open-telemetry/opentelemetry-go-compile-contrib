@@ -21,18 +21,24 @@ templates:
               | {
                   name: .name,
                   type: (
-                    # Enum attributes resolve as {members: [...]}; infer scalar type from the first member.
+                    # Enum attributes resolve as {members: [...]}; map uniform member types or "any" if mixed/empty.
                     if (.type | type) == "object" then
-                      .type.members[0].value | type | if . == "number" then "int" else . end
+                      (.type.members | map(
+                        .value | type as $t |
+                        if $t == "number" then
+                          if (tostring | contains(".") or contains("e") or contains("E")) then "double" else "int" end
+                        else $t
+                        end
+                      ) | unique) as $types
+                      | if ($types | length) == 1 then $types[0] else "any" end
                     else
-                      # Strip template[...] before [] so template[string[]] -> string (guard ] inside template[).
+                      # Strip template[...] wrapper if present, preserving array cardinality (e.g. string[]).
                       .type
                       | (if startswith("template[") then ltrimstr("template[") | rtrimstr("]") else . end)
-                      | rtrimstr("[]")
                     end
                   ),
-                  # Flatten scalar and nested-array examples (e.g. string[] attributes) into a flat list.
-                  examples: (if .examples == null then null else [.examples] | flatten end)
+                  # Flatten scalar and nested-array examples into a deduplicated flat list.
+                  examples: (if .examples == null then null else [.examples] | flatten | unique end)
                 }
             ] | sort_by(.name)
           }]

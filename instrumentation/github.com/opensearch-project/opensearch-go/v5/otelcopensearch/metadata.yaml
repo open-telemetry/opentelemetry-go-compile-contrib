@@ -21,36 +21,36 @@ telemetry:
           - name: db.collection.name
             type: string
             examples:
-              - public.users
               - customers
+              - public.users
           - name: db.operation.name
             type: string
             examples:
-              - findAndModify
               - HMSET
               - SELECT
+              - findAndModify
           - name: db.response.status_code
             type: string
             examples:
-              - "102"
-              - ORA-17002
               - 08P01
+              - "102"
               - "404"
+              - ORA-17002
           - name: db.system.name
             type: string
           - name: error.type
             type: string
             examples:
-              - timeout
+              - "500"
               - java.net.UnknownHostException
               - server_certificate_invalid
-              - "500"
+              - timeout
           - name: http.request.method
             type: string
             examples:
               - GET
-              - POST
               - HEAD
+              - POST
           - name: network.transport
             type: string
             examples:
@@ -59,15 +59,15 @@ telemetry:
           - name: server.address
             type: string
             examples:
-              - example.com
-              - 10.1.2.80
               - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
           - name: server.port
             type: int
             examples:
               - 80
-              - 8080
               - 443
+              - 8080
           - name: url.path
             type: string
             examples:
