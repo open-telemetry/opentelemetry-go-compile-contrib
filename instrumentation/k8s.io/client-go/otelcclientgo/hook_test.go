@@ -35,6 +35,16 @@ func setupTestTracer(t *testing.T) (*tracetest.SpanRecorder, *sdktrace.TracerPro
 	return sr, tp
 }
 
+// errorType returns the error.type attribute of span, if it is set.
+func errorType(span sdktrace.ReadOnlySpan) (string, bool) {
+	for _, kv := range span.Attributes() {
+		if kv.Key == "error.type" {
+			return kv.Value.AsString(), true
+		}
+	}
+	return "", false
+}
+
 func TestK8SClientGoEnabler(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -229,6 +239,8 @@ func TestAfterProcessDeltas(t *testing.T) {
 				require.Len(t, spans, 1)
 				span := spans[0]
 				assert.Equal(t, codes.Unset, span.Status().Code)
+				_, ok := errorType(span)
+				assert.False(t, ok, "error.type must not be set on a successful span")
 			},
 		},
 		{
@@ -250,6 +262,9 @@ func TestAfterProcessDeltas(t *testing.T) {
 				span := spans[0]
 				assert.Equal(t, codes.Error, span.Status().Code)
 				assert.Contains(t, span.Status().Description, "processing failed")
+				errType, ok := errorType(span)
+				require.True(t, ok, "error.type must be set on a failed span")
+				assert.Equal(t, "*errors.errorString", errType)
 
 				// Check that error was recorded
 				events := span.Events()
@@ -428,6 +443,8 @@ func TestAfterProcessDeltasInBatch(t *testing.T) {
 				require.Len(t, spans, 1)
 				span := spans[0]
 				assert.Equal(t, codes.Unset, span.Status().Code)
+				_, ok := errorType(span)
+				assert.False(t, ok, "error.type must not be set on a successful span")
 			},
 		},
 		{
@@ -449,6 +466,9 @@ func TestAfterProcessDeltasInBatch(t *testing.T) {
 				span := spans[0]
 				assert.Equal(t, codes.Error, span.Status().Code)
 				assert.Contains(t, span.Status().Description, "processing failed")
+				errType, ok := errorType(span)
+				require.True(t, ok, "error.type must be set on a failed span")
+				assert.Equal(t, "*errors.errorString", errType)
 
 				// Check that error was recorded
 				events := span.Events()
