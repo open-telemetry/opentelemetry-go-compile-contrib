@@ -1,0 +1,11 @@
+name: instrumentation-log-otelclog
+display_name: log
+description: Compile-time trace context correlation for Go standard library log output.
+target_module: log
+instrumentation_type: wrapper
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/log/otelclog"

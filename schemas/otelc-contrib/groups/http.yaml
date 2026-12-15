@@ -141,3 +141,46 @@ groups:
       - ref: url.scheme
       - ref: server.address
       - ref: server.port
+
+  - id: span.otelc.http.client
+    type: span
+    span_kind: client
+    stability: development
+    brief: HTTP client span, one per outbound HTTP request.
+    attributes:
+      - ref: http.request.method
+      - ref: http.request.method_original
+      - ref: url.full
+      - ref: url.scheme
+      - ref: server.address
+      - ref: server.port
+      - ref: network.protocol.name
+      - ref: network.protocol.version
+      - ref: user_agent.original
+      - ref: http.response.status_code
+      - ref: error.type
+
+  - id: span.otelc.http.server
+    type: span
+    span_kind: server
+    stability: development
+    brief: HTTP server span, one per inbound HTTP request.
+    attributes:
+      - ref: http.request.method
+      - ref: http.request.method_original
+      - ref: url.scheme
+      - ref: url.path
+      - ref: url.query
+      - ref: server.address
+      - ref: server.port
+      - ref: network.peer.address
+      - ref: network.peer.port
+      - ref: network.protocol.name
+      - ref: network.protocol.version
+      - ref: user_agent.original
+      - ref: client.address
+      - ref: http.route
+      - ref: http.request.body.size
+      - ref: http.response.body.size
+      - ref: http.response.status_code
+      - ref: error.type

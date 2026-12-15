@@ -1,0 +1,14 @@
+name: instrumentation-go-opentelemetry-io-otel-trace-otelctrace
+display_name: OpenTelemetry Trace GLS Fallback
+description: Internal compile-time hook that falls back to goroutine-local storage (GLS) in trace.SpanFromContext when no
+  span is present in the context.
+group: go.opentelemetry.io/otel
+target_module: go.opentelemetry.io/otel/trace
+instrumentation_type: sdk_component
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace"
+hidden: true
