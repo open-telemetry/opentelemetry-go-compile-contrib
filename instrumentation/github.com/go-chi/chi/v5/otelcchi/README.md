@@ -19,14 +19,15 @@ Compile-time instrumentation for [`github.com/go-chi/chi/v5`](https://pkg.go.dev
 
 ## Usage
 
-Import both `net/http` server instrumentation and `otelcchi` in your `otel.instrumentation.go`:
+Import `otelcchi` in your `otel.instrumentation.go` (`otelcchi` automatically loads `net/http/otelchttp/server` rules):
 
 ```go
-package main
+//go:build tools
+
+package tools
 
 import (
 	_ "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/go-chi/chi/v5/otelcchi"
 	_ "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init"
-	_ "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
 )
 ```
