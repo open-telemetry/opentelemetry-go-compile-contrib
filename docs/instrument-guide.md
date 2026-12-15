@@ -57,6 +57,23 @@ inject_to_grpc_newserver:
 >
 > The 2-tier `where`/`do` schema and all other rule types are documented in [rules.md](https://github.com/open-telemetry/opentelemetry-go-compile-instrumentation/blob/main/docs/rules.md). The schema invariants are recorded in [ADR-0003](https://github.com/open-telemetry/opentelemetry-go-compile-instrumentation/blob/main/docs/adr/0003-structured-rule-schema.md).
 
+### Cross-Instrumentation Rule Dependencies
+
+Some instrumentation modules rely on rules from another instrumentation module to function standalone:
+
+- **SDK bootstrap (`otel/init`)** -> `go.opentelemetry.io/otel/sdk/trace/otelctrace` and `go.opentelemetry.io/otel/trace/otelctrace` (ensures the GLS is populated in general)
+- **Log correlation (`otelclog`, `otelcslog`, `otelclogrus`, `otelczap`)** -> `go.opentelemetry.io/otel/sdk/trace/otelctrace` (ensures the GLS is populated for logging instrumentations)
+- **HTTP router enrichment (`otelcgin`, `otelcecho`, `otelcchi`)** -> `net/http/otelchttp/server` (creates the enclosing `net/http` server span that `gin`, `echo`, and `chi` enrich with `http.route`)
+
+To make such modules self-contained so users only need to import the top-level instrumentation in their application's `otel.instrumentation.go`:
+
+1. Add a nested `otel.instrumentation.go` (`//go:build tools`, `package tools`) inside the instrumentation module blank-importing the required instrumentation module(s). `otelc` reads nested tool files and loads those rules automatically.
+2. Add a `stub.go` in the module's regular package blank-importing the same instrumentation module(s) so downstream applications importing this module pull those transitive dependencies into their module graph (`//go:build tools` `package tools` files are only evaluated inside their own module, not by downstream `go mod tidy`).
+3. Run `make crosslink` and `go mod tidy` in the module.
+
+> [!NOTE]
+> `otel.instrumentation.go` loads the dependency's **rules**, not the target library itself. The target library (such as `go.opentelemetry.io/otel/sdk/trace` or `net/http`) still only gets instrumented if it is part of the application's build graph.
+
 ## 2. Implement Hooks
 
 Hook functions are standard Go functions. We place them in the package specified by the `path` field in the rule YAML.
