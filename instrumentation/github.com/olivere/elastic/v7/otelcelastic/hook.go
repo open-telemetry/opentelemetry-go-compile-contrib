@@ -35,6 +35,7 @@ import (
 
 	"github.com/olivere/elastic/v7"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
@@ -160,16 +161,30 @@ func AfterPerformRequest(ictx hook.HookContext, resp *elastic.Response, err erro
 		}
 		if !isDocNotFound(data.operation, esErr) {
 			span.RecordError(err)
+			span.SetAttributes(errorType(status, err))
 			span.SetStatus(codes.Error, err.Error())
 		}
 		logger.Debug("AfterPerformRequest error", "error", err)
 	} else if status >= 400 && !slices.Contains(data.ignoreErrors, status) {
+		span.SetAttributes(errorType(status, nil))
 		span.SetStatus(codes.Error, "")
 	}
 
 	if status > 0 {
 		span.SetAttributes(semconv.DBResponseStatusCode(strconv.Itoa(status)))
 	}
+}
+
+// errorType returns the error.type of a failed request. A request that got an
+// error response from the cluster is classified by its status code, which
+// db.response.status_code also records, as the Elasticsearch semantic
+// conventions ask. A request that got no response is classified by the type of
+// err.
+func errorType(status int, err error) attribute.KeyValue {
+	if status >= http.StatusBadRequest {
+		return semconv.ErrorTypeKey.String(strconv.Itoa(status))
+	}
+	return semconv.ErrorType(err)
 }
 
 // isDocNotFound reports whether esErr is Elasticsearch's answer to a Get of

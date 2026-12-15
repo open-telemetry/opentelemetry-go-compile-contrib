@@ -15,6 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
+	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook"
@@ -130,6 +131,7 @@ func (o *otelObserver) recordQuerySpan(ctx context.Context, q gocql.ObservedQuer
 
 	if q.Err != nil {
 		span.RecordError(q.Err)
+		span.SetAttributes(otelsemconv.ErrorType(q.Err))
 		span.SetStatus(codes.Error, q.Err.Error())
 	}
 }
@@ -168,6 +170,7 @@ func (o *otelObserver) recordBatchSpan(ctx context.Context, b gocql.ObservedBatc
 
 	if b.Err != nil {
 		span.RecordError(b.Err)
+		span.SetAttributes(otelsemconv.ErrorType(b.Err))
 		span.SetStatus(codes.Error, b.Err.Error())
 	}
 }
@@ -200,6 +203,7 @@ func (o *otelObserver) recordConnectSpan(oc gocql.ObservedConnect) {
 
 	if oc.Err != nil {
 		span.RecordError(oc.Err)
+		span.SetAttributes(otelsemconv.ErrorType(oc.Err))
 		span.SetStatus(codes.Error, oc.Err.Error())
 	}
 }
