@@ -24,6 +24,13 @@ telemetry:
               - /tmp/my.sock
               - 10.1.2.80
               - client.example.com
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: http.request.method
             type: string
             examples:
