@@ -14,6 +14,7 @@ module-sets:
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gin-gonic/gin/otelcgin
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/go-chi/chi/v5/otelcchi
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gofiber/fiber/v2/otelcfiber
+      - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gorilla/mux/otelcmux
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/jackc/pgx/v5/otelcpgx
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/labstack/echo/v4/otelcecho
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/linode/linodego/v2/otelclinodego
@@ -96,6 +97,7 @@ excluded-modules:
   - go.opentelemetry.io/otelc-contrib/test/apps/logslogrus
   - go.opentelemetry.io/otelc-contrib/test/apps/logszap
   - go.opentelemetry.io/otelc-contrib/test/apps/mongoclient
+  - go.opentelemetry.io/otelc-contrib/test/apps/muxserver
   - go.opentelemetry.io/otelc-contrib/test/apps/mongoinit
   - go.opentelemetry.io/otelc-contrib/test/apps/openaiclient
   - go.opentelemetry.io/otelc-contrib/test/apps/openaiclientv2

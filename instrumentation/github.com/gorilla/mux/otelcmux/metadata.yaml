@@ -1,0 +1,14 @@
+name: instrumentation-github-com-gorilla-mux-otelcmux
+display_name: Gorilla Mux
+description: Compile-time OpenTelemetry instrumentation for github.com/gorilla/mux that enriches enclosing net/http server
+  spans with http.route.
+target_module: github.com/gorilla/mux
+instrumentation_type: wrapper
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gorilla/mux/otelcmux"
+semantic_conventions:
+  - HTTP_SERVER_SPANS
