@@ -72,8 +72,9 @@ func propagator() propagation.TextMapPropagator { return otel.GetTextMapPropagat
 // what the configured Kafka version supports), so the caller's conf is never
 // modified: a config copied from it, or from client.Config(), and passed to
 // another NewClient gets interceptors of its own. A copy made for a consumer
-// group already owns its interceptors and is used as is. A nil conf is
-// replaced with sarama.NewConfig().
+// group already owns its interceptors and is used as is; client.Config() of a
+// live client is too, as long as the new client dials the same broker. A nil
+// conf is replaced with sarama.NewConfig().
 func BeforeNewClient(ictx hook.HookContext, addrs []string, conf *sarama.Config) {
 	if !enabled() {
 		return
@@ -81,10 +82,11 @@ func BeforeNewClient(ictx hook.HookContext, addrs []string, conf *sarama.Config)
 	if conf == nil {
 		conf = sarama.NewConfig()
 	}
-	if ownsInterceptors(conf) {
+	endpoint := brokerEndpoint(addrs)
+	if ownsInterceptors(conf, endpoint) {
 		return
 	}
-	ictx.SetParam(configParamNewClient, configForClient(conf, brokerEndpoint(addrs), ""))
+	ictx.SetParam(configParamNewClient, configForClient(conf, endpoint, ""))
 }
 
 // BeforeNewConsumerGroup hands the inner NewClient a private copy of conf that
@@ -166,11 +168,13 @@ func configForClient(conf *sarama.Config, endpoint, groupID string) *sarama.Conf
 }
 
 // ownsInterceptors reports whether conf's OpenTelemetry interceptors were
-// built for conf itself by configForClient, rather than copied from another
-// config.
-func ownsInterceptors(conf *sarama.Config) bool {
+// built by configForClient for conf itself and for endpoint. A config copied
+// from another one fails the first check. client.Config() of a live client
+// passes it, so a second client on another cluster fails the second one
+// instead of recording the first cluster's server.address.
+func ownsInterceptors(conf *sarama.Config, endpoint string) bool {
 	for _, in := range conf.Producer.Interceptors {
-		if p, ok := in.(*producerInterceptor); ok && p.owner == conf {
+		if p, ok := in.(*producerInterceptor); ok && p.owner == conf && p.endpoint == endpoint {
 			return true
 		}
 	}
