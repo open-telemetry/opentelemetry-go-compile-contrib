@@ -44,6 +44,7 @@ func TestFiberServer(t *testing.T) {
 		span := testutil.RequireSpan(t, f.Traces(), testutil.IsServer, testutil.HasName("GET /hello/:name"))
 		require.False(t, span.TraceID().IsEmpty(), "Fiber server span must have a valid TraceID")
 		testutil.RequireAttribute(t, span, "http.response.status_code", int64(http.StatusOK))
+		testutil.RequireNoAttribute(t, span, "error.type")
 		require.NotEqual(t, ptrace.StatusCodeError, span.Status().Code())
 	})
 
@@ -55,6 +56,7 @@ func TestFiberServer(t *testing.T) {
 
 		span := testutil.RequireSpan(t, f.Traces(), testutil.IsServer, testutil.HasName("GET /fail"))
 		testutil.RequireAttribute(t, span, "http.response.status_code", int64(http.StatusInternalServerError))
+		testutil.RequireAttribute(t, span, "error.type", "500")
 		require.Equal(t, ptrace.StatusCodeError, span.Status().Code())
 	})
 
