@@ -56,6 +56,7 @@ require (
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace v0.1.0 // indirect
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace v0.1.0 // indirect
 	go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp v0.1.0 // indirect
+	go.opentelemetry.io/otelc-contrib/pkg/otelcconv v0.1.0 // indirect
 	go.opentelemetry.io/otelc-contrib/pkg/runtime v0.1.0 // indirect
 	go.opentelemetry.io/otelc/pkg v0.1.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
@@ -82,3 +83,5 @@ replace (
 replace go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace => ../../../instrumentation/go.opentelemetry.io/otel/trace/otelctrace
 
 replace go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace => ../../../instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace
+
+replace go.opentelemetry.io/otelc-contrib/pkg/otelcconv => ../../../pkg/otelcconv

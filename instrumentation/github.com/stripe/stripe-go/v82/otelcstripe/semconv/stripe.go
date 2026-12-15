@@ -20,6 +20,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+
+	"go.opentelemetry.io/otelc-contrib/pkg/otelcconv"
 )
 
 const (
@@ -36,11 +38,17 @@ const (
 
 	// AttrRequestID carries the Stripe "Request-Id" response header, the value
 	// Stripe support and the dashboard's request log key off.
-	AttrRequestID = attribute.Key("stripe.request_id")
+	//
+	// Deprecated: use otelcconv.StripeRequestIDKey.
+	AttrRequestID = otelcconv.StripeRequestIDKey
 	// AttrErrorCode is stripe.Error.Code (e.g. "card_declined").
-	AttrErrorCode = attribute.Key("stripe.error.code")
+	//
+	// Deprecated: use otelcconv.StripeErrorCodeKey.
+	AttrErrorCode = otelcconv.StripeErrorCodeKey
 	// AttrErrorType is stripe.Error.Type (e.g. "card_error").
-	AttrErrorType = attribute.Key("stripe.error.type")
+	//
+	// Deprecated: use otelcconv.StripeErrorTypeKey.
+	AttrErrorType = otelcconv.StripeErrorTypeKey
 )
 
 // APIError is a version-neutral view of a Stripe API error. Zero values mean
@@ -200,7 +208,7 @@ func ResponseTraceAttrs(statusCode int, requestID string) []attribute.KeyValue {
 		attrs = append(attrs, semconv.HTTPResponseStatusCode(statusCode))
 	}
 	if id := strings.TrimSpace(requestID); id != "" {
-		attrs = append(attrs, AttrRequestID.String(id))
+		attrs = append(attrs, otelcconv.StripeRequestID(id))
 	}
 	return attrs
 }
@@ -219,13 +227,13 @@ func ErrorTraceAttrs(err error, apiErr APIError) []attribute.KeyValue {
 	}
 	attrs = append(attrs, semconv.ErrorTypeKey.String(ErrorType(err, apiErr)))
 	if c := strings.TrimSpace(apiErr.Code); c != "" {
-		attrs = append(attrs, AttrErrorCode.String(c))
+		attrs = append(attrs, otelcconv.StripeErrorCode(c))
 	}
 	if t := strings.TrimSpace(apiErr.Type); t != "" {
-		attrs = append(attrs, AttrErrorType.String(t))
+		attrs = append(attrs, otelcconv.StripeErrorType(t))
 	}
 	if id := strings.TrimSpace(apiErr.RequestID); id != "" {
-		attrs = append(attrs, AttrRequestID.String(id))
+		attrs = append(attrs, otelcconv.StripeRequestID(id))
 	}
 	return attrs
 }

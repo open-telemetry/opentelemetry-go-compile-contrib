@@ -7,6 +7,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
+	go.opentelemetry.io/otelc-contrib/pkg/otelcconv v0.1.0
 )
 
 require (
@@ -15,3 +16,5 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.15 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 )
+
+replace go.opentelemetry.io/otelc-contrib/pkg/otelcconv => ../../../../../pkg/otelcconv

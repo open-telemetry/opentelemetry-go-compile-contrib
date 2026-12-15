@@ -10,6 +10,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
+	go.opentelemetry.io/otelc-contrib/pkg/otelcconv v0.1.0
 	go.opentelemetry.io/otelc-contrib/pkg/runtime v0.1.0
 	go.opentelemetry.io/otelc/pkg v0.1.0
 )
@@ -63,3 +64,5 @@ require (
 )
 
 replace go.opentelemetry.io/otelc-contrib/pkg/runtime => ../../../../../../pkg/runtime
+
+replace go.opentelemetry.io/otelc-contrib/pkg/otelcconv => ../../../../../../pkg/otelcconv
