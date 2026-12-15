@@ -15,6 +15,7 @@ package sarama
 
 import (
 	"context"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -467,26 +468,30 @@ type consumerInterceptor struct {
 	endpoint string
 	// group is the consumer group name; empty for a plain partition consumer.
 	group string
-	// lastSeen maps a topic partition to the last message intercepted on it.
-	// When a consumer is slower than Consumer.MaxProcessingTime, sarama runs
-	// the interceptors again on the message it was blocked on (consumer.go,
-	// responseFeeder), which would otherwise record a second receive span.
-	lastSeen sync.Map // partitionKey -> weak.Pointer[sarama.ConsumerMessage]
+	// intercepted holds every message this interceptor has seen that is still
+	// in memory. When a consumer is slower than Consumer.MaxProcessingTime,
+	// sarama runs the interceptors again on the message it was blocked on
+	// (consumer.go, responseFeeder), which would otherwise record a second
+	// receive span. The check is per message, not per partition: consumers
+	// sharing one client on one partition interleave their messages, and the
+	// re-run message is then not the last one seen on that partition.
+	intercepted sync.Map // weak.Pointer[sarama.ConsumerMessage] -> struct{}
 }
 
-type partitionKey struct {
-	topic     string
-	partition int32
-}
-
-// seenBefore reports whether msg is the message last intercepted on its
-// partition, and records it otherwise. A weak pointer keeps the check from
-// holding the message in memory.
+// seenBefore reports whether msg was intercepted before, and records it
+// otherwise. The key is a weak pointer, so the check never keeps a message in
+// memory, and the entry is deleted once the message is collected.
 func (c *consumerInterceptor) seenBefore(msg *sarama.ConsumerMessage) bool {
-	key := partitionKey{topic: msg.Topic, partition: msg.Partition}
 	ptr := weak.Make(msg)
-	prev, loaded := c.lastSeen.Swap(key, ptr)
-	return loaded && prev == ptr
+	if _, loaded := c.intercepted.LoadOrStore(ptr, struct{}{}); loaded {
+		return true
+	}
+	goruntime.AddCleanup(msg, c.forget, ptr)
+	return false
+}
+
+func (c *consumerInterceptor) forget(ptr weak.Pointer[sarama.ConsumerMessage]) {
+	c.intercepted.Delete(ptr)
 }
 
 func (c *consumerInterceptor) OnConsume(msg *sarama.ConsumerMessage) {
