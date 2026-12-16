@@ -5,6 +5,7 @@ package streaming
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -16,8 +17,9 @@ import (
 )
 
 const (
-	responsesFailed = "response.failed"
-	responsesError  = "error"
+	responsesFailed   = "response.failed"
+	responsesError    = "error"
+	responseTextDelta = "response.output_text.delta"
 )
 
 // ParseResponsesRequest extracts request attributes and optionally captures text input.
@@ -62,9 +64,12 @@ func ParseResponsesRequest(body []byte, captureContent bool) (string, []attribut
 }
 
 type responseMetadata struct {
-	ID                string `json:"id"`
-	Model             string `json:"model"`
-	Status            string `json:"status"`
+	ID     string `json:"id"`
+	Model  string `json:"model"`
+	Status string `json:"status"`
+	Output []struct {
+		Type string `json:"type"`
+	} `json:"output"`
 	IncompleteDetails struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
@@ -94,16 +99,27 @@ func (r *responseMetadata) setSpanAttributes(span trace.Span) {
 		}
 	}
 
-	var reason string
-	switch r.IncompleteDetails.Reason {
-	case "max_output_tokens":
-		reason = "length"
-	case "content_filter":
-		reason = "content_filter"
-	}
-	if reason != "" {
+	if reason := r.finishReason(); reason != "" {
 		span.SetAttributes(otelsemconv.GenAIResponseFinishReasonsKey.StringSlice([]string{reason}))
 	}
+}
+
+func (r *responseMetadata) finishReason() string {
+	if r.Status == "completed" {
+		for _, item := range r.Output {
+			if item.Type == "function_call" {
+				return "tool_calls"
+			}
+		}
+		return "stop"
+	}
+	switch r.IncompleteDetails.Reason {
+	case "max_output_tokens":
+		return "length"
+	case "content_filter":
+		return "content_filter"
+	}
+	return ""
 }
 
 // RecordResponsesResponse records metadata and optionally text for a JSON response.
@@ -188,6 +204,11 @@ func (r *StreamingReader) processResponsesChunk(payload []byte) {
 		return
 	}
 
+	// A later Responses event shows the stream continued past the skipped line.
+	if strings.HasPrefix(event.Type, "response.") {
+		r.skippedResponsesLine = false
+	}
+
 	switch event.Type {
 	case "response.created", "response.completed", "response.incomplete", responsesFailed:
 		if event.Response != nil {
@@ -202,14 +223,14 @@ func (r *StreamingReader) processResponsesChunk(payload []byte) {
 	case responsesError:
 		r.completed = true
 		r.responseError = responsesError
-	case "response.output_text.delta":
+	case responseTextDelta, "response.function_call_arguments.delta":
 		if event.Delta == "" {
 			return
 		}
 		if r.first.IsZero() {
 			r.first = time.Now()
 		}
-		if r.captureContent {
+		if r.captureContent && event.Type == responseTextDelta {
 			r.captureChunkContent(event.OutputIndex, event.Delta)
 		}
 	}

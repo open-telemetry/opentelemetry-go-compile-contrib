@@ -1034,6 +1034,38 @@ func TestIndexedChunkReader_DeliversWholeChunks(t *testing.T) {
 	}
 }
 
+func TestResponsesFunctionCallFirstToken(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+	defer span.End()
+	body := &indexedChunkReader{chunks: [][]byte{
+		[]byte(`data: {"type":"response.function_call_arguments.delta","delta":""}` + "\n\n"),
+		[]byte(`data: {"type":"response.function_call_arguments.delta","delta":"{"}` + "\n\n"),
+		[]byte(`data: {"type":"response.function_call_arguments.delta","delta":"}"}` + "\n\n"),
+		[]byte(`data: {"type":"response.completed","response":{"status":"completed"}}` + "\n\n"),
+	}}
+	start := time.Now()
+	reader := NewStreamingReader(body, span, start, OpResponses, true, ContentCaptureLimit)
+	buf := make([]byte, 256)
+	_, err := reader.Read(buf)
+	require.NoError(t, err)
+	assert.True(t, reader.first.IsZero())
+	_, err = reader.Read(buf)
+	require.NoError(t, err)
+	first := reader.first
+	require.False(t, first.IsZero())
+	_, err = io.Copy(io.Discard, reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	wantMicros := first.Sub(start).Microseconds()
+	assertInt64Attribute(t, spans[0].Attributes(), "gen_ai.response.time_to_first_token", wantMicros)
+	assert.Empty(t, spans[0].Events(), "tool arguments must stay out of captured completion text")
+}
+
 func TestResponsesStreamSkipsOversizedLine(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
@@ -1065,6 +1097,30 @@ func TestResponsesStreamSkipsOversizedLine(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "resp_123", id.AsString())
 	assert.Equal(t, codes.Unset, spans[0].Status().Code)
+}
+
+func TestResponsesStreamCloseAfterOversizedItem(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+	defer span.End()
+	data := `data: {"type":"response.output_item.done","item":{"output":"` +
+		strings.Repeat("x", 5<<20) + "\"}}\n\n" +
+		`data: {"type":"response.output_text.delta","delta":"next"}` + "\n\n"
+	var errorType attribute.KeyValue
+	reader := NewStreamingReader(io.NopCloser(strings.NewReader(data)), span, time.Now(), OpResponses, false, 0,
+		func(value attribute.KeyValue) { errorType = value })
+
+	_, err := io.CopyN(io.Discard, reader, int64(len(data)))
+	require.NoError(t, err)
+	require.Empty(t, recorder.Ended())
+	require.NoError(t, reader.Close())
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, codes.Error, spans[0].Status().Code)
+	assertAttribute(t, spans[0].Attributes(), "error.type", "stream_aborted")
+	assert.Equal(t, attribute.String("error.type", "stream_aborted"), errorType)
 }
 
 func TestResponsesStreamOversizedTerminalLeavesStatusUnset(t *testing.T) {

@@ -106,6 +106,7 @@ func TestResponsesTelemetry(t *testing.T) {
 			assertAttribute(t, attrs, "gen_ai.operation.name", "chat")
 			assertAttribute(t, attrs, "gen_ai.response.id", "resp_123")
 			assertAttribute(t, attrs, "gen_ai.response.model", "gpt-4.1-2025-04-14")
+			assertSliceAttribute(t, attrs, "gen_ai.response.finish_reasons", []string{"stop"})
 			assertInt64Attribute(t, attrs, "gen_ai.request.max_tokens", 42)
 			assertInt64Attribute(t, attrs, "gen_ai.usage.input_tokens", 12)
 			assertInt64Attribute(t, attrs, "gen_ai.usage.output_tokens", 3)
@@ -137,6 +138,8 @@ func TestResponsesTelemetry(t *testing.T) {
 }
 
 func TestResponsesOutcomes(t *testing.T) {
+	const toolResponse = `{"status":"completed","output":[{"type":"reasoning","summary":[]},{"type":"function_call","name":"get_weather","arguments":"{}"}]}`
+
 	for _, tc := range []struct {
 		name       string
 		stream     bool
@@ -144,6 +147,8 @@ func TestResponsesOutcomes(t *testing.T) {
 		wantError  string
 		wantReason string
 	}{
+		{name: "json_function_call", body: toolResponse, wantReason: "tool_calls"},
+		{name: "stream_function_call", stream: true, body: `data: {"type":"response.completed","response":` + toolResponse + "}\n\n", wantReason: "tool_calls"},
 		{name: "json_failure", body: `{"status":"failed","error":{"message":"private error details"}}`, wantError: "response.failed"},
 		{name: "stream_failure", stream: true, body: "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"private error details\"}}}\n\n", wantError: "response.failed"},
 		{name: "stream_error", stream: true, body: "data: {\"type\":\"error\",\"message\":\"private error details\"}\n\n", wantError: "error"},
@@ -199,6 +204,8 @@ func TestResponsesOutcomes(t *testing.T) {
 			}
 			if tc.wantReason != "" {
 				assertSliceAttribute(t, span.Attributes(), "gen_ai.response.finish_reasons", []string{tc.wantReason})
+			} else {
+				assertNoAttribute(t, span.Attributes(), "gen_ai.response.finish_reasons")
 			}
 		})
 	}
