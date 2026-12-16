@@ -53,6 +53,8 @@ groups:
         stability: development
         brief: Whether the processed objects are part of the informer's initial list (as opposed to a subsequent watch event).
 
+  # When processing the deltas fails, the span gets the Error status and
+  # `error.type` is the Go type of the returned error.
   - id: span.otelc.k8s.informer.objects.process
     type: span
     span_kind: internal
@@ -61,6 +63,7 @@ groups:
     attributes:
       - ref: k8s.objects.count
       - ref: k8s.objects.is_in_initial_list
+      - ref: error.type
 
   - id: span.otelc.k8s.informer.object
     type: span

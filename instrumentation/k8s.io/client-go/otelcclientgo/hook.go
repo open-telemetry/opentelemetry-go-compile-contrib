@@ -9,6 +9,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
+	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 	"k8s.io/client-go/tools/cache"
 
@@ -141,6 +142,7 @@ func afterProcessDeltas(ictx hook.HookContext, err error) {
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
+		span.SetAttributes(otelsemconv.ErrorType(err))
 	}
 }
 
@@ -185,6 +187,7 @@ func afterProcessDeltasInBatch(ictx hook.HookContext, err error) {
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
+		span.SetAttributes(otelsemconv.ErrorType(err))
 	}
 }
 

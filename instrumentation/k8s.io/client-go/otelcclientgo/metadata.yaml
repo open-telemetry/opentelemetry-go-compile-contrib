@@ -17,6 +17,13 @@ telemetry:
     spans:
       - kind: internal
         attributes:
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
           - name: k8s.objects.count
             type: int
             examples:
