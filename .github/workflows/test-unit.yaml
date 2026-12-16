@@ -5,6 +5,7 @@ on:
       - main
       - 'release/v*.*.x'
   pull_request:
+  merge_group:
 # Declare default permissions as read only.
 permissions:
   contents: read
@@ -26,6 +27,8 @@ jobs:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
         with:
           persist-credentials: false
+          # merge_group diffs base_sha...head_sha in git; a depth-1 checkout does not contain the base.
+          fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 1 }}
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
         with:
