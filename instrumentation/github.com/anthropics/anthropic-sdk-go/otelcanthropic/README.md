@@ -25,7 +25,7 @@ at compile-time. Zero code changes required!
 | Operation | Endpoint | Status |
 |-----------|----------|--------|
 | Messages (non-streaming) | `POST /v1/messages` | Supported |
-| Messages (streaming) | `POST /v1/messages` | Pass-through (see [Limitations](#limitations)) |
+| Messages (streaming) | `POST /v1/messages` | SDK span on v1.81.0+ (see [Limitations](#limitations)) |
 | Count tokens | `POST /v1/messages/count_tokens` | Supported |
 | Message batches | `POST /v1/messages/batches` | Not instrumented |
 
@@ -135,9 +135,11 @@ reassembled so the SDK always receives the full payload.
 
 ## Limitations
 
-- **Streaming is not yet instrumented.** When `"stream": true` is set in the
-  request, the middleware passes the request through without creating a span.
-  Streaming support is planned as a follow-up.
+- **Streaming is traced by the SDK, not by the middleware.** On v1.81.0+,
+  `NewStreaming` calls emit the SDK's own span, without
+  `gen_ai.response.finish_reasons`, `gen_ai.usage.total_tokens` or the duration
+  metric. Set `ANTHROPIC_OPEN_TELEMETRY=false` to turn these spans off. Older SDK
+  versions emit no span for streaming calls.
 - Message batches (`POST /v1/messages/batches`) are passed through without
   instrumentation. Since `otelc` disables native SDK tracing process-wide by
   default, message batches will not emit spans unless `ANTHROPIC_OPEN_TELEMETRY=true`

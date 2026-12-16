@@ -81,3 +81,17 @@ func TestBeforeNewClientPreV1_81_Enabled(t *testing.T) {
 		})
 	}
 }
+
+func TestDisableSDKOpenTelemetry_RecordsWhoDisabled(t *testing.T) {
+	// Other tests create clients, which sets the flag for the whole process.
+	sdkTracingDisabledByOtelc.Store(false)
+	t.Cleanup(func() { sdkTracingDisabledByOtelc.Store(false) })
+
+	t.Setenv(sdkOpenTelemetryEnv, "false")
+	disableSDKOpenTelemetry()
+	assert.False(t, sdkTracingDisabledByOtelc.Load(), "a user-set value must not be claimed by otelc")
+
+	t.Setenv(sdkOpenTelemetryEnv, "")
+	disableSDKOpenTelemetry()
+	assert.True(t, sdkTracingDisabledByOtelc.Load())
+}
