@@ -15,7 +15,7 @@ env:
   GODEBUG: http2client=0
 jobs:
   # This is a required workflow, so it must always run and report a status.
-  # We use dorny/paths-filter at the job level instead of workflow-level path filters
+  # We select affected tests at the job level instead of workflow-level path filters
   # to ensure the workflow runs and the "done" job reports success even when no relevant files change.
   # This prevents PRs from being blocked by missing status checks.
   changes:
@@ -23,33 +23,50 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      run_all: ${{ steps.select.outputs.integration_run_all }}
+      run: ${{ steps.select.outputs.integration_run }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
         with:
           persist-credentials: false
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
-        id: filter
+          fetch-depth: ${{ github.event_name == 'push' && 1 || 0 }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
         with:
-          filters: |
-            code:
-              - '**/*.go'
-              - '**/go.mod'
-              - '**/go.sum'
-              - 'Makefile'
-              - 'pkg/**'
-              - 'test/**'
-              - 'instrumentation/**/*.yaml'
-              - 'instrumentation/**/*.yml'
-              - '.github/workflows/test-integration.yaml'
+          go-version-file: .github/tools/go.mod
+          cache: false
+      - name: Select affected tests
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          force_all=false
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            force_all=true
+          elif [[ "$HEAD_REF" == release/* && "$HEAD_REF" != *.x ]]; then
+            force_all=true
+          fi
+          if [[ "$force_all" == "true" ]]; then
+            go -C .github/tools run ./testselector \
+              -root ../.. \
+              -force-all \
+              -github-output "$GITHUB_OUTPUT"
+          else
+            go -C .github/tools run ./testselector \
+              -root ../.. \
+              -base "$BASE_SHA" \
+              -head HEAD \
+              -github-output "$GITHUB_OUTPUT"
+          fi
 
   test-integration-coverage:
     name: Coverage Integration Tests (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.run_all == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -93,7 +110,7 @@ jobs:
   test-integration:
     name: Integration Tests (go ${{ matrix.platform.os }} ${{ matrix.platform.arch }} shard ${{ matrix.shard }})
     needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.run != ''
     strategy:
       fail-fast: false
       matrix:
@@ -139,21 +156,33 @@ jobs:
         env:
           GOARCH: ${{ matrix.platform.arch }}
           OTELC_TEST_GOCACHE: ${{ github.workspace }}/test/.otelc-gocache
+          INTEGRATION_FILTER: ${{ needs.changes.outputs.run }}
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: "3"
         shell: bash
         run: |
           set -euo pipefail
-          names=$(go -C test test -tags integration -list '^Test' ./integration/... | grep -E '^Test' | LC_ALL=C sort)
+          list_pattern="$INTEGRATION_FILTER"
+          if [[ "$list_pattern" == "." ]]; then
+            list_pattern='^Test'
+          fi
+          list_output=$(go -C test test -tags integration -list "$list_pattern" ./integration/...)
+          names=$(printf '%s\n' "$list_output" | grep -E '^Test' || true)
+          names=$(printf '%s\n' "$names" | tr -d '\r' | sed '/^$/d' | LC_ALL=C sort)
+
+          if [[ "$list_pattern" == '^Test' && -z "$names" ]]; then
+            echo "❌ Expected integration tests for pattern $list_pattern, found none" >&2
+            exit 1
+          fi
 
           # This shard's tests: every SHARD_TOTAL-th name, starting at SHARD_INDEX.
-          shard=$(printf '%s\n' "$names" | awk -v idx="$SHARD_INDEX" -v tot="$SHARD_TOTAL" '(NR-1) % tot == idx')
+          shard=$(printf '%s\n' "$names" | awk -v idx="$SHARD_INDEX" -v tot="$SHARD_TOTAL" 'NF > 0 && (NR-1) % tot == idx')
 
           if [ -z "$shard" ]; then
-            run='^$'
-          else
-            run="^($(printf '%s\n' "$shard" | paste -sd '|' -))$"
+            echo "Shard $SHARD_INDEX/$SHARD_TOTAL has no matching tests; skipping"
+            exit 0
           fi
+          run="^($(printf '%s\n' "$shard" | paste -sd '|' -))$"
           echo "Shard $SHARD_INDEX/$SHARD_TOTAL -run: $run"
           INTEGRATION_TEST_RUN="$run" make test-integration
 
@@ -164,32 +193,51 @@ jobs:
     if: always()
     steps:
       - name: Check result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_ALL: ${{ needs.changes.outputs.run_all }}
+          INTEGRATION_RUN: ${{ needs.changes.outputs.run }}
+          COVERAGE_RESULT: ${{ needs.test-integration-coverage.result }}
+          INTEGRATION_RESULT: ${{ needs.test-integration.result }}
         run: |
-          changes_result="${{ needs.changes.result }}"
-          code_changed="${NEEDS_CHANGES_OUTPUTS_CODE}"
-          coverage_result="${{ needs.test-integration-coverage.result }}"
-          integration_result="${{ needs.test-integration.result }}"
-          echo "Changes result: $changes_result"
-          echo "Code changed: $code_changed"
-          echo "Coverage result: $coverage_result"
-          echo "Integration result: $integration_result"
-          if [[ "$changes_result" != "success" ]]; then
+          set -euo pipefail
+          echo "Changes result: $CHANGES_RESULT"
+          echo "Run all: $RUN_ALL"
+          echo "Integration run: $INTEGRATION_RUN"
+          echo "Coverage result: $COVERAGE_RESULT"
+          echo "Integration result: $INTEGRATION_RESULT"
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
             echo "❌ Change detection failed"
             exit 1
           fi
-          if [[ "$code_changed" == "false" ]]; then
-            echo "✅ No relevant code changes; tests skipped"
+          if [[ -z "$INTEGRATION_RUN" ]]; then
+            if [[ "$RUN_ALL" != "false" ]]; then
+              echo "❌ Unexpected run_all=$RUN_ALL when integration_run is empty"
+              exit 1
+            fi
+            if [[ "$COVERAGE_RESULT" != "skipped" || "$INTEGRATION_RESULT" != "skipped" ]]; then
+              echo "❌ Expected coverage and integration jobs to be skipped"
+              exit 1
+            fi
+            echo "✅ No relevant code changes; integration tests and coverage skipped"
             exit 0
           fi
-          if [[ "$code_changed" != "true" ]]; then
-            echo "❌ Unexpected change detection output: $code_changed"
+          if [[ "$INTEGRATION_RESULT" != "success" ]]; then
+            echo "❌ Integration tests failed ($INTEGRATION_RESULT)"
             exit 1
           fi
-          if [[ "$coverage_result" == "success" && "$integration_result" == "success" ]]; then
-            echo "✅ Tests passed"
-            exit 0
+          if [[ "$RUN_ALL" == "true" ]]; then
+            if [[ "$COVERAGE_RESULT" != "success" ]]; then
+              echo "❌ Coverage integration tests failed ($COVERAGE_RESULT)"
+              exit 1
+            fi
+          elif [[ "$RUN_ALL" == "false" ]]; then
+            if [[ "$COVERAGE_RESULT" != "skipped" ]]; then
+              echo "❌ Expected coverage to be skipped on partial run, got $COVERAGE_RESULT"
+              exit 1
+            fi
+          else
+            echo "❌ Unexpected run_all output: $RUN_ALL"
+            exit 1
           fi
-          echo "❌ Tests failed"
-          exit 1
-        env:
-          NEEDS_CHANGES_OUTPUTS_CODE: ${{ needs.changes.outputs.code }}
+          echo "✅ Integration checks passed"
