@@ -61,7 +61,7 @@ Use `groups/http.yaml` as the template:
 4. Reference upstream attributes with `- ref: <attribute.id>`. For attributes/metrics not defined upstream, declare them locally with `id:` (include `type`, `stability`, `brief`, and `examples` for string attributes — `--future` treats a missing example as an error). Group local attribute definitions in a `type: attribute_group` so several groups can `ref:` them (see `groups/k8s.yaml`, `groups/openai.yaml`).
 5. Run `make lint-schema` and fix any diagnostics.
 
-> **Note on re-declaring upstream metrics.** Most instrumentations emit standard upstream metrics (e.g. `http.client.request.duration`). Weaver has no way to _reference_ a metric defined in a dependency, so we re-declare it locally to pin the emission contract. Weaver then reports a `DuplicateMetricName` between our registry and the upstream dependency; this specific, expected duplicate is allowlisted in [`scripts/semconv/lint-schema-filter.jq`](../scripts/semconv/lint-schema-filter.jq). Any _other_ diagnostic — including a metric declared twice within our own registry, or an unresolved `ref:` — still fails the lint.
+> **Note on re-declaring upstream metrics.** Most instrumentations emit standard upstream metrics (e.g. `http.client.request.duration`). Weaver has no way to _reference_ a metric defined in a dependency, so we re-declare it locally to pin the emission contract. Weaver then reports a `DuplicateMetricName` between our registry and the upstream dependency; this specific, expected duplicate is allowlisted in [`scripts/semconv/lint-schema-filter.jq`](../scripts/semconv/lint-schema-filter.jq). Any _other_ diagnostic — including a metric declared twice within our own registry, or an unresolved `ref:` — still fails the lint. When several instrumentations emit the same upstream metric, declare it once in a shared group (for example `groups/database.yaml` for `db.client.operation.duration`) with the union of their attributes, and leave a comment in each instrumentation's file pointing to it.
 
 ## Prerequisites
 
@@ -112,11 +112,13 @@ This command:
 - Runs `weaver registry generate` (from the `otel/weaver` OCI image) with the templates in `schemas/templates/registry/go/`, vendored from `go.opentelemetry.io/otel`
 - Selects only the locally declared attributes, using weaver's lineage output
 - Writes and `gofmt`s `pkg/otelcconv/attribute_group.go`
+- Also runs `make generate/metadata` (using `schemas/templates/registry/metadata/` and `# weaver-group: <id>` comments in `instrumentation/**/metadata.yaml`) to populate `telemetry:` blocks in `instrumentation/**/metadata.yaml` (omitting it for zero-telemetry packages) and verify that every Weaver group is mapped
 
-CI regenerates the file and fails if it differs from the committed one, so run
-`make generate` and commit the result whenever you add or change an `id:`
-attribute. Attributes that upstream defines are imported from
-`go.opentelemetry.io/otel/semconv` and are never generated.
+CI regenerates both `pkg/otelcconv` and `instrumentation/**/metadata.yaml` and
+fails if any committed file differs, so run `make generate` and commit the
+result whenever you add or change an instrumentation, `id:` attribute, or
+schema group. Attributes that upstream defines are imported from
+`go.opentelemetry.io/otel/semconv` and are never generated into `pkg/otelcconv`.
 
 ### Generate Registry Diff
 

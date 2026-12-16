@@ -1,0 +1,11 @@
+name: instrumentation-github-com-sirupsen-logrus-otelclogrus
+display_name: Logrus
+description: Compile-time trace context correlation (trace_id and span_id fields) for github.com/sirupsen/logrus.
+target_module: github.com/sirupsen/logrus
+instrumentation_type: wrapper
+installation:
+  methods:
+    - automatic
+    - import
+  example: |
+    import _ "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/sirupsen/logrus/otelclogrus"

@@ -18,7 +18,7 @@ The hook calls `runtime.GetTraceAndSpanID()` (see `pkg/runtime/trace_context.go`
 
 **`go.opentelemetry.io/otel/sdk/trace` must already be part of the application's build dependency graph (as seen by `go list -deps` / `go build -a -x -n`) for this instrumentation to inject `trace_id`/`span_id`.**
 
-Instrumentation imports declared in an `otel.instrumentation.go` file are tracked in `go.mod` but are intentionally **not** added to the build's dependency graph — that file is marked with the `//go:build tools` build tag specifically so instrumentation imports do not become build dependencies themselves. So relying on `log/slog`'s own instrumentation module to pull in `sdk/trace` does not work.
+`otelcslog` includes a nested `otel.instrumentation.go` so `otelc` automatically loads the `go.opentelemetry.io/otel/sdk/trace` instrumentation rules alongside `log/slog`. However, `go.opentelemetry.io/otel/sdk/trace` itself must still be in the application's build dependency graph (not just `otel.instrumentation.go`, which uses `//go:build tools` and does not add build dependencies) for `otelc` to instrument it.
 
 In practice, all that's needed is a plain blank import of the package somewhere in your own application source, outside of any `//go:build tools`-tagged file:
 

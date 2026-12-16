@@ -14,12 +14,13 @@ groups:
   # #990 the streaming reader is a single shared module under internal/streaming
   # that all three delegate to via a per-version streaming_bridge.go.)
   #
-  # The openai-go instrumentation wraps the SDK HTTP transport and records a
-  # GenAI client span and operation duration for chat, completion, embedding,
-  # and Responses creation calls. Responses creation uses the chat operation
-  # name for both JSON and SSE. Text content capture is opt-in.
-  # Most attributes are standard
-  # upstream OpenTelemetry GenAI attributes (referenced with `ref:`). Four
+  # The openai-go instrumentation wraps the SDK HTTP transport and creates
+  # one client span per chat, completion, embedding, or Responses creation call.
+  # It records the `gen_ai.client.operation.duration` histogram shared with
+  # anthropic-sdk-go. Responses creation uses the chat operation name for both
+  # JSON and SSE. Text content capture is opt-in.
+  #
+  # Most attributes are upstream OpenTelemetry GenAI attributes (referenced with `ref:`). Four
   # attributes are not defined upstream and are declared locally with `id:`
   # below: `gen_ai.usage.total_tokens`, `gen_ai.request.is_stream`,
   # `gen_ai.response.time_to_first_token`, and
@@ -95,6 +96,22 @@ groups:
       - ref: gen_ai.usage.cache_read.input_tokens
       - ref: gen_ai.request.is_stream
       - ref: gen_ai.response.time_to_first_token
+      - ref: server.address
+      - ref: server.port
+      - ref: error.type
+
+  - id: metric.otelc.gen_ai.client.operation.duration
+    type: metric
+    metric_name: gen_ai.client.operation.duration
+    instrument: histogram
+    unit: s
+    stability: development
+    brief: GenAI operation duration.
+    attributes:
+      - ref: gen_ai.system
+      - ref: gen_ai.provider.name
+      - ref: gen_ai.operation.name
+      - ref: gen_ai.request.model
       - ref: server.address
       - ref: server.port
       - ref: error.type

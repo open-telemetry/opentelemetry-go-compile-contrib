@@ -12,6 +12,7 @@ schemas/otelc-contrib/
 │   ├── http.yaml            # net/http client & server metrics
 │   ├── aws.yaml             # aws-sdk-go-v2 client spans (trace-only)
 │   ├── grpc.yaml            # google.golang.org/grpc client & server metrics + spans
+│   ├── database.yaml        # db.client.operation.duration, shared by mongo and clickhouse
 │   ├── database-sql.yaml    # database/sql client and rows spans
 │   ├── redis.yaml           # redis/go-redis (v9) client spans
 │   ├── kafka.yaml           # segmentio/kafka-go producer & consumer spans
@@ -24,7 +25,7 @@ schemas/otelc-contrib/
 │   ├── elasticsearch.yaml   # olivere/elastic (v7) client spans
 │   ├── opensearch.yaml      # opensearch-project/opensearch-go (v5) client spans
 │   ├── cassandra.yaml       # apache/cassandra-gocql-driver (v2) client spans
-│   ├── clickhouse.yaml      # ClickHouse/clickhouse-go (v2) native API client and rows spans
+│   ├── clickhouse.yaml      # ClickHouse/clickhouse-go (v2) native API client and rows spans + operation-duration metric
 │   ├── pgx.yaml             # jackc/pgx (v5) client spans
 │   ├── gin.yaml             # gin-gonic/gin server-span enrichment
 │   ├── chi.yaml             # go-chi/chi/v5 server-span enrichment
@@ -52,7 +53,7 @@ signals an undeclared instrumentation.
 
 | Instrumentation module                                             | Contract file        | Emits                                                                  |
 | ------------------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------- |
-| `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server metrics                                           |
+| `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server spans and metrics                                 |
 | `google.golang.org/grpc/{client,server}`                           | `grpc.yaml`          | RPC client + server metrics and spans                                  |
 | `github.com/aws/aws-sdk-go-v2`                                     | `aws.yaml`           | AWS SDK client spans (trace-only)                                      |
 | `database/sql`                                                     | `database-sql.yaml`  | DB client spans, rows spans                                            |
@@ -60,15 +61,15 @@ signals an undeclared instrumentation.
 | `github.com/segmentio/kafka-go/{producer,consumer}`                | `kafka.yaml`         | Messaging producer + consumer spans                                    |
 | `github.com/rabbitmq/amqp091-go`                                   | `rabbitmq.yaml`      | Messaging producer + consumer spans                                    |
 | `k8s.io/client-go`                                                 | `k8s.yaml`           | Informer spans                                                         |
-| `github.com/openai/openai-go` (v1/v2/v3)                           | `openai.yaml`        | GenAI client spans                                                     |
-| `github.com/anthropics/anthropic-sdk-go`                           | `anthropic.yaml`     | GenAI client spans                                                     |
+| `github.com/openai/openai-go` (v1/v2/v3)                           | `openai.yaml`        | GenAI client spans + operation-duration metric                         |
+| `github.com/anthropics/anthropic-sdk-go`                           | `anthropic.yaml`     | GenAI client spans + operation-duration metric                         |
 | `google.golang.org/genai`                                          | `gemini.yaml`        | GenAI client spans                                                     |
 | `go.mongodb.org/mongo-driver/mongo`                                | `mongo.yaml`         | DB client spans                                                        |
-| `go.mongodb.org/mongo-driver/v2/mongo`                             | `mongo.yaml`         | DB client spans, `db.client.operation.duration` histogram              |
+| `go.mongodb.org/mongo-driver/v2/mongo`                             | `mongo.yaml`         | DB client spans, `db.client.operation.duration` (`database.yaml`)      |
 | `github.com/olivere/elastic/v7`                                    | `elasticsearch.yaml` | DB client spans                                                        |
 | `github.com/opensearch-project/opensearch-go/v5`                   | `opensearch.yaml`    | DB client spans                                                        |
 | `github.com/apache/cassandra-gocql-driver/v2`                      | `cassandra.yaml`     | Cassandra CQL client spans                                             |
-| `github.com/ClickHouse/clickhouse-go/v2`                           | `clickhouse.yaml`    | DB client spans, rows spans (native API)                               |
+| `github.com/ClickHouse/clickhouse-go/v2`                           | `clickhouse.yaml`    | DB client and rows spans, operation duration (`database.yaml`)         |
 | `github.com/jackc/pgx/v5`                                          | `pgx.yaml`           | DB client spans                                                        |
 | `github.com/gin-gonic/gin`                                         | `gin.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/go-chi/chi/v5`                                         | `chi.yaml`           | `http.route` on the enclosing `net/http` server span                   |

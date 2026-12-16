@@ -10,10 +10,15 @@ import (
 	"context"
 	"database/sql"
 	"flag"
+	"io"
 	"log"
 	"log/slog"
 	"os"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"go.opentelemetry.io/otelc-contrib/test/shared/testdb"
 )
@@ -24,7 +29,7 @@ var (
 	op         = flag.String(
 		"op",
 		"all",
-		"The operation to perform: ping, exec, query, query-row, query-canceled, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
+		"The operation to perform: ping, exec, query, query-row, query-canceled, query-canceled-no-next, first-canceled, never-read, late-eof, late-close, late-query-row, close-error, empty, two_sets, cancel_at_eof, commented-query, tx, tx-rollback, tx-fail, prepare, tx-stmt, conn, opendb, all",
 	)
 	exit = flag.Bool("exit", false, "End with os.Exit(0) instead of returning from main")
 )
@@ -61,8 +66,10 @@ func main() {
 		doQuery(ctx, db)
 	case "query-row":
 		doQueryRow(ctx, db)
-	case "query-canceled":
-		doQueryCanceled(ctx, db)
+	case "query-canceled", "query-canceled-no-next", "first-canceled", "never-read":
+		doQueryCanceled(ctx, db, *op)
+	case "late-eof", "late-close", "late-query-row", "close-error", "empty", "two_sets", "cancel_at_eof":
+		doRowsClose(ctx, db, *op)
 	case "commented-query":
 		doCommentedQuery(ctx, db)
 	case "tx":
@@ -135,19 +142,98 @@ func doQuery(ctx context.Context, db *sql.DB) {
 	slog.Info("query succeeded")
 }
 
-// canceledCloseDelay is how long doQueryCanceled waits, after Next reports
-// the cancel, before its deferred Close.
-const canceledCloseDelay = 500 * time.Millisecond
+func recordSpans() *tracetest.SpanRecorder {
+	recorder := tracetest.NewSpanRecorder()
+	provider, ok := otel.GetTracerProvider().(*sdktrace.TracerProvider)
+	if !ok {
+		log.Fatal("expected SDK tracer provider")
+	}
+	provider.RegisterSpanProcessor(recorder)
+	return recorder
+}
 
-// doQueryCanceled cancels the context while reading. database/sql closes the
-// rows itself, so Next returns false and Close runs only when deferred.
-func doQueryCanceled(ctx context.Context, db *sql.DB) {
+func doRowsClose(ctx context.Context, db *sql.DB, operation string) {
+	recorder := recordSpans()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ctx = testdb.WithRowsClose(ctx, func() error {
+		if operation == "close-error" {
+			return io.EOF
+		}
+		cancel()
+		// Allow awaitDone to observe cancellation during driver teardown.
+		time.Sleep(time.Millisecond)
+		return nil
+	})
+	query := "SELECT id, name FROM users"
+	if operation == "late-query-row" {
+		var id int
+		var name string
+		if err := db.QueryRowContext(ctx, query).Scan(&id, &name); err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		if operation == "empty" || operation == "two_sets" || operation == "cancel_at_eof" {
+			query = "SELECT " + operation
+		}
+		rows, err := db.QueryContext(ctx, query)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer rows.Close()
+		if operation == "late-close" || operation == "close-error" {
+			if !rows.Next() {
+				log.Fatal("missing first row")
+			}
+			err = rows.Close()
+			if operation == "close-error" {
+				if err != io.EOF {
+					log.Fatalf("expected EOF from driver Close, got %v", err)
+				}
+			} else if err != nil {
+				log.Fatal(err)
+			}
+		} else {
+			for {
+				for rows.Next() {
+				}
+				if operation != "two_sets" || !rows.NextResultSet() {
+					break
+				}
+			}
+			if err := rows.Err(); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
+	if len(recorder.Ended()) != 2 {
+		log.Fatal("expected query and rows spans before returning from close")
+	}
+}
+
+// doQueryCanceled lets database/sql close the rows before the deferred Close.
+func doQueryCanceled(ctx context.Context, db *sql.DB, operation string) {
+	recorder := recordSpans()
 	ctx, cancel := context.WithCancel(ctx)
 	rows, err := db.QueryContext(ctx, "SELECT id, name FROM users WHERE name = ?", "alice")
 	if err != nil {
 		log.Fatalf("failed to query: %v", err)
 	}
 	defer rows.Close()
+	if operation == "first-canceled" || operation == "never-read" {
+		cancel()
+		deadline := time.Now().Add(2 * time.Second)
+		for db.Stats().InUse != 0 {
+			if time.Now().After(deadline) {
+				log.Fatal("rows still open after cancellation")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if operation == "first-canceled" && (rows.Next() || rows.Err() != context.Canceled) {
+			log.Fatal("expected a canceled first read")
+		}
+		return
+	}
 	if !rows.Next() {
 		log.Fatalf("no row: %v", rows.Err())
 	}
@@ -155,11 +241,17 @@ func doQueryCanceled(ctx context.Context, db *sql.DB) {
 	for i := 0; rows.Err() == nil && i < 1000; i++ {
 		time.Sleep(time.Millisecond)
 	}
-	if rows.Next() {
+	if operation == "query-canceled" && rows.Next() {
 		log.Fatal("read a row after the cancel")
 	}
 	slog.Info("query canceled", "err", rows.Err())
-	time.Sleep(canceledCloseDelay)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(recorder.Ended()) < 2 {
+		if time.Now().After(deadline) {
+			log.Fatal("rows span missing before deferred Close")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func doQueryRow(ctx context.Context, db *sql.DB) {

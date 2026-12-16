@@ -8,7 +8,8 @@
 // database/sql. Each call on it (Query, QueryRow, Select, Exec, AsyncInsert,
 // Ping, PrepareBatch) and each Send of a batch it prepared gets one CLIENT
 // span, whose parent is the span in the call's context. Reading the rows a
-// Query returned gets a rows span too, see rows.go.
+// Query returned gets a rows span too, see rows.go. Query and Select also
+// record db.client.operation.duration, see metrics.go.
 package clickhouse
 
 import (
@@ -107,7 +108,12 @@ func BeforeQuery(ictx hook.HookContext, conn any, ctx context.Context, query str
 	server := serverOf(conn)
 	op := chsemconv.OperationName(query)
 	spanCtx, span := startSpan(ctx, op, query, server)
-	ictx.SetData(&queryCall{ctx: spanCtx, span: span, name: chsemconv.SpanName(op, server.Namespace)})
+	ictx.SetData(&queryCall{
+		ctx:       spanCtx,
+		span:      span,
+		name:      chsemconv.SpanName(op, server.Namespace),
+		timedCall: newTimedCall(op, server),
+	})
 }
 
 // queryCall is what BeforeQuery hands to AfterQuery.
@@ -116,15 +122,18 @@ type queryCall struct {
 	ctx  context.Context
 	span trace.Span
 	name string
+	timedCall
 }
 
-// AfterQuery ends the Query span. The span ends when Query returns, before
-// the caller reads the rows; reading them gets a rows span, see rows.go.
+// AfterQuery ends the Query span and records the duration of the call. Both
+// end when Query returns, before the caller reads the rows; reading them gets
+// a rows span, see rows.go.
 func AfterQuery(ictx hook.HookContext, rows driver.Rows, err error) {
 	q, ok := ictx.GetData().(*queryCall)
 	if !ok || q.span == nil {
 		return
 	}
+	q.record(q.ctx, err)
 	endSpan(q.span, err)
 	if err == nil && rows != nil && q.span.SpanContext().IsSampled() {
 		startRowsRead(q.ctx, rows, "rows "+q.name)
@@ -148,20 +157,39 @@ func AfterQueryRow(ictx hook.HookContext, row driver.Row) {
 }
 
 // BeforeSelect runs before (*clickhouse).Select. It passes the Select span
-// and a marker in the context, so the Query that Select calls is not traced.
+// and a marker in the context, so the Query that Select calls is neither
+// traced nor timed.
 //
 //nolint:revive // a hook takes the hooked method's receiver before its context
 func BeforeSelect(ictx hook.HookContext, conn any, ctx context.Context, _ any, query string, _ ...any) {
 	if !enabled() {
 		return
 	}
-	ctx, span := startSpan(ctx, chsemconv.OperationName(query), query, serverOf(conn))
-	ictx.SetData(span)
+	op := chsemconv.OperationName(query)
+	server := serverOf(conn)
+	ctx, span := startSpan(ctx, op, query, server)
+	ictx.SetData(&selectCall{ctx: ctx, span: span, timedCall: newTimedCall(op, server)})
 	ictx.SetParam(ctxParamIndex, context.WithValue(ctx, inSelectKey{}, true))
 }
 
-// AfterSelect ends the Select span.
-func AfterSelect(ictx hook.HookContext, err error) { finish(ictx, err) }
+// selectCall is what BeforeSelect hands to AfterSelect.
+type selectCall struct {
+	// ctx holds span.
+	ctx  context.Context
+	span trace.Span
+	timedCall
+}
+
+// AfterSelect ends the Select span and records the duration of the call,
+// which includes reading the rows into the destination.
+func AfterSelect(ictx hook.HookContext, err error) {
+	s, ok := ictx.GetData().(*selectCall)
+	if !ok || s.span == nil {
+		return
+	}
+	s.record(s.ctx, err)
+	endSpan(s.span, err)
+}
 
 // BeforeExec runs before (*clickhouse).Exec.
 //
@@ -293,11 +321,16 @@ func endSpan(span trace.Span, err error) {
 
 // recordError records err on span, with the code of a server exception.
 func recordError(span trace.Span, err error) {
-	var code int32
-	if exc, isExc := errors.AsType[*ch.Exception](err); isExc {
-		code = exc.Code
-	}
-	span.SetAttributes(chsemconv.ErrorAttrs(code)...)
+	span.SetAttributes(chsemconv.ErrorAttrs(exceptionCode(err))...)
 	span.RecordError(err)
 	span.SetStatus(codes.Error, err.Error())
+}
+
+// exceptionCode returns the code of the ClickHouse server exception in err,
+// or 0 when err did not come from the server.
+func exceptionCode(err error) int32 {
+	if exc, isExc := errors.AsType[*ch.Exception](err); isExc {
+		return exc.Code
+	}
+	return 0
 }

@@ -47,6 +47,7 @@ groups:
       - ref: server.address
       - ref: server.port
       - ref: messaging.kafka.async
+      - ref: error.type
 
   - id: span.otelc.messaging.kafka.consumer
     type: span
@@ -65,3 +66,4 @@ groups:
       - ref: messaging.kafka.offset
       - ref: server.address
       - ref: server.port
+      - ref: error.type

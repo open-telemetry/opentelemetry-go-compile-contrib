@@ -501,7 +501,7 @@ func TestProcessHook_RecordsError(t *testing.T) {
 	sr := setupTestTracer(t)
 
 	hook := newOtelRedisHook("localhost:6379", "tcp")
-	expectedErr := errors.New("connection refused")
+	expectedErr := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
 		return expectedErr
 	})
@@ -516,6 +516,7 @@ func TestProcessHook_RecordsError(t *testing.T) {
 	span := spans[0]
 	assert.Equal(t, codes.Error, span.Status().Code)
 	assert.Contains(t, span.Status().Description, "connection refused")
+	assert.Equal(t, "*net.OpError", spanErrorType(span))
 
 	// Check that error was recorded
 	events := span.Events()
@@ -554,6 +555,49 @@ func TestProcessHook_SanitizesEchoedArgsInError(t *testing.T) {
 	for _, attr := range events[0].Attributes {
 		assert.NotContains(t, attr.Value.AsString(), "s3cret-password")
 	}
+}
+
+// echoedArgsError stands in for go-redis's internal proto.RedisError, the type
+// of an error reply such as the unknown-command one that echoes arguments.
+type echoedArgsError string
+
+func (e echoedArgsError) Error() string { return string(e) }
+
+func TestProcessHook_ErrorTypeComesFromUnsanitizedError(t *testing.T) {
+	initOnce = sync.Once{}
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "redis")
+
+	sr := setupTestTracer(t)
+
+	hook := newOtelRedisHook("localhost:6379", "tcp")
+	echoedErr := echoedArgsError("ERR unknown command 'auth', with args beginning with: 'default' 's3cret-password'")
+	processHook := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error {
+		return echoedErr
+	})
+
+	cmd := redis.NewCmd(context.Background(), "auth", "default", "s3cret-password")
+	err := processHook(context.Background(), cmd)
+	require.Equal(t, echoedErr, err)
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+
+	// The status description is sanitized, but error.type must name the type of
+	// the error go-redis returned, not that of the sanitized copy.
+	const wantType = "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/redis/go-redis/v9/otelcredis.echoedArgsError"
+	errorType := spanErrorType(spans[0])
+	assert.Equal(t, wantType, errorType)
+	assert.NotContains(t, errorType, "s3cret-password")
+}
+
+// spanErrorType returns the span's error.type attribute, or "" if unset.
+func spanErrorType(span sdktrace.ReadOnlySpan) string {
+	for _, attr := range span.Attributes() {
+		if string(attr.Key) == "error.type" {
+			return attr.Value.AsString()
+		}
+	}
+	return ""
 }
 
 func TestGetRedisV9Statement_DoesNotAppendCmdError(t *testing.T) {
@@ -615,6 +659,7 @@ func TestProcessHook_RedisNilNotError(t *testing.T) {
 	span := spans[0]
 	// redis.Nil should NOT mark the span as an error
 	assert.Equal(t, codes.Unset, span.Status().Code)
+	assert.Empty(t, spanErrorType(span))
 }
 
 func TestProcessHook_Disabled(t *testing.T) {
@@ -716,6 +761,7 @@ func TestProcessPipelineHook_RecordsError(t *testing.T) {
 
 	span := spans[0]
 	assert.Equal(t, codes.Error, span.Status().Code)
+	assert.Equal(t, "*errors.errorString", spanErrorType(span))
 
 	// Check that error was recorded
 	events := span.Events()

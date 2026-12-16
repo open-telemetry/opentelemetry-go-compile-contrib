@@ -26,6 +26,7 @@ groups:
       - ref: db.query.text
       - ref: server.address
       - ref: server.port
+      - ref: error.type
 
   - id: span.otelc.db.cassandra.batch
     type: span
@@ -40,6 +41,7 @@ groups:
       - ref: db.query.text
       - ref: server.address
       - ref: server.port
+      - ref: error.type
 
   - id: span.otelc.db.cassandra.connect
     type: span
@@ -51,3 +53,4 @@ groups:
       - ref: db.operation.name
       - ref: server.address
       - ref: server.port
+      - ref: error.type

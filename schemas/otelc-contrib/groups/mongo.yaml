@@ -12,6 +12,8 @@ groups:
   # default options. The v1 monitor emits spans and supports database/dup for
   # legacy attributes. The v2 monitor emits spans and command duration
   # metrics. Both monitors omit command text with the injected defaults.
+  # The v2 command duration metric, db.client.operation.duration, is declared
+  # once in database.yaml because clickhouse.yaml emits it too.
   # ---------------------------------------------------------------------------
 
   - id: span.otelc.db.mongodb.client
@@ -46,23 +48,6 @@ groups:
       - ref: db.operation.name
       - ref: db.namespace
       - ref: db.collection.name
-      - ref: network.peer.address
-      - ref: network.peer.port
-      - ref: network.transport
-
-  - id: metric.otelc.db.mongodb.client.operation.duration.v2
-    type: metric
-    metric_name: db.client.operation.duration
-    instrument: histogram
-    unit: s
-    stability: development
-    brief: Duration of MongoDB v2 commands, recorded by the injected otelmongo monitor.
-    attributes:
-      - ref: db.system.name
-      - ref: db.operation.name
-      # The monitor adds the namespace on success and error.type on failure.
-      - ref: db.namespace
-      - ref: error.type
       - ref: network.peer.address
       - ref: network.peer.port
       - ref: network.transport
