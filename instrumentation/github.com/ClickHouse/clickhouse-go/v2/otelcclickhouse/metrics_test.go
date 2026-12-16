@@ -180,20 +180,159 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	assert.Equal(t, uint64(2), points[0].Count)
 }
 
-func TestOtherCallsRecordNoDuration(t *testing.T) {
+func TestOtherCallsRecordDuration(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		op   string
+		run  func(conn *fakeConn)
+	}{
+		{
+			name: "QueryRow",
+			op:   "SELECT",
+			run: func(conn *fakeConn) {
+				ictx := newMockHookContext()
+				BeforeQueryRow(ictx, conn, context.Background(), "SELECT 1")
+				AfterQueryRow(ictx, errRow{})
+			},
+		},
+		{
+			name: "Exec",
+			op:   "INSERT",
+			run: func(conn *fakeConn) {
+				ictx := newMockHookContext()
+				BeforeExec(ictx, conn, context.Background(), "INSERT INTO events VALUES (1)")
+				AfterExec(ictx, nil)
+			},
+		},
+		{
+			name: "AsyncInsert",
+			op:   "INSERT",
+			run: func(conn *fakeConn) {
+				ictx := newMockHookContext()
+				BeforeAsyncInsert(ictx, conn, context.Background(), "INSERT INTO events VALUES (1)", true)
+				AfterAsyncInsert(ictx, nil)
+			},
+		},
+		{
+			name: "Ping",
+			op:   "PING",
+			run: func(conn *fakeConn) {
+				ictx := newMockHookContext()
+				BeforePing(ictx, conn, context.Background())
+				AfterPing(ictx, nil)
+			},
+		},
+		{
+			name: "PrepareBatch",
+			op:   "INSERT",
+			run: func(conn *fakeConn) {
+				ictx := newMockHookContext()
+				BeforePrepareBatch(ictx, conn, context.Background(), "INSERT INTO events")
+				AfterPrepareBatch(ictx, nil, nil)
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setup(t)
+			reader := setupMetrics(t)
+
+			tt.run(newConn())
+
+			points := durationPoints(t, reader)
+			require.Len(t, points, 1)
+			assert.Equal(t, uint64(1), points[0].Count)
+			a := pointAttrs(points[0])
+			assert.Equal(t, "clickhouse", a["db.system.name"].AsString())
+			assert.Equal(t, tt.op, a["db.operation.name"].AsString())
+			assert.Equal(t, "ch.example", a["server.address"].AsString())
+			_, hasQuery := a["db.query.text"]
+			assert.False(t, hasQuery, "the metric does not carry db.query.text")
+			_, hasErr := a["error.type"]
+			assert.False(t, hasErr)
+		})
+	}
+}
+
+func TestBatchSendRecordsDuration(t *testing.T) {
+	setup(t)
+	conn := newConn()
+
+	prep := newMockHookContext()
+	BeforePrepareBatch(prep, conn, context.Background(), "INSERT INTO events")
+	batchCtx, ok := prep.GetParam(ctxParamIndex).(context.Context)
+	require.True(t, ok, "BeforePrepareBatch must replace the context parameter")
+	AfterPrepareBatch(prep, nil, nil)
+
+	// Measure the Send alone.
+	reader := setupMetrics(t)
+	send := newMockHookContext()
+	BeforeBatchSend(send, &fakeBatch{ctx: batchCtx})
+	AfterBatchSend(send, nil)
+
+	points := durationPoints(t, reader)
+	require.Len(t, points, 1)
+	assert.Equal(t, uint64(1), points[0].Count)
+	assert.Equal(t, "INSERT", pointAttrs(points[0])["db.operation.name"].AsString())
+}
+
+func TestBatchNotPreparedOnNativeConnRecordsNoDuration(t *testing.T) {
+	setup(t)
+	reader := setupMetrics(t)
+
+	send := newMockHookContext()
+	BeforeBatchSend(send, &fakeBatch{ctx: context.Background()})
+	AfterBatchSend(send, nil)
+
+	assert.Empty(t, durationPoints(t, reader))
+}
+
+func TestOtherFailedCallsRecordDuration(t *testing.T) {
 	setup(t)
 	reader := setupMetrics(t)
 	conn := newConn()
 
 	exec := newMockHookContext()
-	BeforeExec(exec, conn, context.Background(), "INSERT INTO events VALUES (1)")
+	BeforeExec(exec, conn, context.Background(), "INSERT INTO missing VALUES (1)")
+	AfterExec(exec, &ch.Exception{Code: 60, Message: "Table analytics.missing does not exist"})
+
+	row := newMockHookContext()
+	BeforeQueryRow(row, conn, context.Background(), "SELECT 1")
+	AfterQueryRow(row, errRow{err: errors.New("connection reset")})
+
+	points := durationPoints(t, reader)
+	require.Len(t, points, 2)
+	byType := map[string]map[attribute.Key]attribute.Value{}
+	for _, p := range points {
+		assert.Equal(t, uint64(1), p.Count)
+		a := pointAttrs(p)
+		byType[a["error.type"].AsString()] = a
+	}
+
+	require.Contains(t, byType, "60", "a server exception is recorded with its code")
+	assert.Equal(t, "INSERT", byType["60"]["db.operation.name"].AsString())
+	assert.Equal(t, "60", byType["60"]["db.response.status_code"].AsString())
+
+	require.Contains(t, byType, "_OTHER", "a client error is recorded as _OTHER")
+	assert.Equal(t, "SELECT", byType["_OTHER"]["db.operation.name"].AsString())
+}
+
+func TestOtherCallsRecordDurationWhenNotSampled(t *testing.T) {
+	setup(t)
+	sr := tracetest.NewSpanRecorder()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(
+		sdktrace.WithSampler(sdktrace.NeverSample()),
+		sdktrace.WithSpanProcessor(sr),
+	))
+	reader := setupMetrics(t)
+
+	exec := newMockHookContext()
+	BeforeExec(exec, newConn(), context.Background(), "INSERT INTO events VALUES (1)")
 	AfterExec(exec, nil)
 
-	ping := newMockHookContext()
-	BeforePing(ping, conn, context.Background())
-	AfterPing(ping, nil)
-
-	assert.Empty(t, durationPoints(t, reader))
+	assert.Empty(t, sr.Ended(), "no span is sampled")
+	points := durationPoints(t, reader)
+	require.Len(t, points, 1)
+	assert.Equal(t, uint64(1), points[0].Count)
 }
 
 func TestDisabledRecordsNoDuration(t *testing.T) {
@@ -209,6 +348,10 @@ func TestDisabledRecordsNoDuration(t *testing.T) {
 	sel := newMockHookContext()
 	BeforeSelect(sel, conn, context.Background(), &[]string{}, "SELECT 1")
 	AfterSelect(sel, nil)
+
+	exec := newMockHookContext()
+	BeforeExec(exec, conn, context.Background(), "INSERT INTO events VALUES (1)")
+	AfterExec(exec, nil)
 
 	assert.Empty(t, durationPoints(t, reader))
 }

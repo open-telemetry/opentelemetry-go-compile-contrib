@@ -8,8 +8,8 @@
 // database/sql. Each call on it (Query, QueryRow, Select, Exec, AsyncInsert,
 // Ping, PrepareBatch) and each Send of a batch it prepared gets one CLIENT
 // span, whose parent is the span in the call's context. Reading the rows a
-// Query returned gets a rows span too, see rows.go. Query and Select also
-// record db.client.operation.duration, see metrics.go.
+// Query returned gets a rows span too, see rows.go. Each of these calls also
+// records db.client.operation.duration, see metrics.go.
 package clickhouse
 
 import (
@@ -147,7 +147,8 @@ func BeforeQueryRow(ictx hook.HookContext, conn any, ctx context.Context, query 
 	start(ctx, ictx, conn, query)
 }
 
-// AfterQueryRow ends the QueryRow span with the row's error.
+// AfterQueryRow ends the QueryRow span with the row's error and records the
+// duration of the call.
 func AfterQueryRow(ictx hook.HookContext, row driver.Row) {
 	var err error
 	if row != nil {
@@ -198,7 +199,7 @@ func BeforeExec(ictx hook.HookContext, conn any, ctx context.Context, query stri
 	start(ctx, ictx, conn, query)
 }
 
-// AfterExec ends the Exec span.
+// AfterExec ends the Exec span and records the duration of the call.
 func AfterExec(ictx hook.HookContext, err error) { finish(ictx, err) }
 
 // BeforeAsyncInsert runs before (*clickhouse).AsyncInsert.
@@ -208,7 +209,8 @@ func BeforeAsyncInsert(ictx hook.HookContext, conn any, ctx context.Context, que
 	start(ctx, ictx, conn, query)
 }
 
-// AfterAsyncInsert ends the AsyncInsert span.
+// AfterAsyncInsert ends the AsyncInsert span and records the duration of the
+// call.
 func AfterAsyncInsert(ictx hook.HookContext, err error) { finish(ictx, err) }
 
 // BeforePing runs before (*clickhouse).Ping.
@@ -218,11 +220,10 @@ func BeforePing(ictx hook.HookContext, conn any, ctx context.Context) {
 	if !enabled() {
 		return
 	}
-	_, span := startSpan(ctx, "PING", "", serverOf(conn))
-	ictx.SetData(span)
+	startCall(ctx, ictx, "PING", "", serverOf(conn))
 }
 
-// AfterPing ends the Ping span.
+// AfterPing ends the Ping span and records the duration of the call.
 func AfterPing(ictx hook.HookContext, err error) { finish(ictx, err) }
 
 // BeforePrepareBatch runs before (*clickhouse).PrepareBatch. Besides the
@@ -243,13 +244,13 @@ func BeforePrepareBatch(
 		return
 	}
 	server := serverOf(conn)
-	_, span := startSpan(ctx, chsemconv.OperationName(query), query, server)
-	ictx.SetData(span)
+	startCall(ctx, ictx, chsemconv.OperationName(query), query, server)
 	info := &batchInfo{server: server, query: query}
 	ictx.SetParam(ctxParamIndex, context.WithValue(ctx, batchKey{}, info))
 }
 
-// AfterPrepareBatch ends the PrepareBatch span.
+// AfterPrepareBatch ends the PrepareBatch span and records the duration of
+// the call.
 func AfterPrepareBatch(ictx hook.HookContext, _ driver.Batch, err error) { finish(ictx, err) }
 
 // BeforeBatchSend runs before (*batch).Send and (*httpBatch).Send. It traces
@@ -264,23 +265,36 @@ func BeforeBatchSend(ictx hook.HookContext, b any) {
 	if !ok || !enabled() {
 		return
 	}
-	_, span := startSpan(ctx, chsemconv.OperationName(info.query), info.query, info.server)
-	ictx.SetData(span)
+	startCall(ctx, ictx, chsemconv.OperationName(info.query), info.query, info.server)
 }
 
-// AfterBatchSend ends the Send span.
+// AfterBatchSend ends the Send span and records the duration of the call.
 func AfterBatchSend(ictx hook.HookContext, err error) { finish(ictx, err) }
 
 func start(ctx context.Context, ictx hook.HookContext, conn any, query string) {
 	if !enabled() {
 		return
 	}
-	_, span := startSpan(ctx, chsemconv.OperationName(query), query, serverOf(conn))
-	ictx.SetData(span)
+	startCall(ctx, ictx, chsemconv.OperationName(query), query, serverOf(conn))
 }
 
-// startSpan starts the CLIENT span of a call. The Before hook stores it with
-// ictx.SetData and the After hook of the same call ends it, see finish.
+// call is what the Before hook of a call hands to its After hook, see finish.
+type call struct {
+	// ctx holds span.
+	ctx  context.Context
+	span trace.Span
+	timedCall
+}
+
+// startCall starts the span of a call and the measurement of its duration,
+// and stores both for the After hook of the call.
+func startCall(ctx context.Context, ictx hook.HookContext, op, query string, server chsemconv.Server) {
+	spanCtx, span := startSpan(ctx, op, query, server)
+	ictx.SetData(&call{ctx: spanCtx, span: span, timedCall: newTimedCall(op, server)})
+}
+
+// startSpan starts the CLIENT span of a call. The After hook of the same call
+// ends it, see finish.
 func startSpan(ctx context.Context, op, query string, server chsemconv.Server) (context.Context, trace.Span) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -303,12 +317,15 @@ func serverOf(conn any) chsemconv.Server {
 	return chsemconv.ServerFromAddrs(opt.Addr, opt.Auth.Database)
 }
 
+// finish records the duration of a call started with startCall and ends its
+// span.
 func finish(ictx hook.HookContext, err error) {
-	span, ok := ictx.GetData().(trace.Span)
-	if !ok || span == nil {
+	c, ok := ictx.GetData().(*call)
+	if !ok || c.span == nil {
 		return
 	}
-	endSpan(span, err)
+	c.record(c.ctx, err)
+	endSpan(c.span, err)
 }
 
 // endSpan ends span, recording err if it is not nil.

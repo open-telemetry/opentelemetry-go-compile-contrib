@@ -43,9 +43,11 @@ span and get none either.
 
 ## Metrics
 
-`Query` and `Select` record `db.client.operation.duration`, a histogram in
-seconds with the bucket boundaries the database semantic conventions recommend.
-It is recorded for every call, sampled or not, so latency percentiles do not
+Every call that gets a client span (`Query`, `QueryRow`, `Select`, `Exec`,
+`AsyncInsert`, `Ping`, `PrepareBatch` and batch `Send`) records
+`db.client.operation.duration`, a histogram in seconds with the bucket
+boundaries the database semantic conventions recommend. It is recorded for
+every call, sampled or not, so latency percentiles do not
 depend on the trace sampler. Its attributes are those of the span without
 `db.query.text`, to keep the cardinality bounded: `db.system.name`,
 `db.operation.name`, and when known `db.namespace`, `server.address` and
@@ -55,7 +57,9 @@ call, set as on the span.
 Each measurement covers the same time as the span of the call. For `Query`, it
 ends when `Query` returns, before the caller reads the rows. For `Select`, it
 covers the whole call, reading the rows included; the `Query` that `Select`
-makes is not measured again.
+makes is not measured again. `PrepareBatch` and the batch's `Send` are measured
+separately, like their spans. `Ping` is recorded with `db.operation.name` set to
+`PING`.
 
 Not instrumented: `Batch.Flush`, `Batch.Abort`, `QueryFormat`, `InsertFormat`,
 and conn lifecycle (`Open`, `Close`).

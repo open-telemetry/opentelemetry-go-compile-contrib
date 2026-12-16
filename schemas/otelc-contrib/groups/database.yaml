@@ -14,11 +14,13 @@ groups:
   #     error.type on failure, and the network.peer.* / network.transport
   #     attributes.
   #   github.com/ClickHouse/clickhouse-go/v2 (clickhouse.yaml): one measurement
-  #     per native Query and Select call, whether or not its span is sampled.
-  #     A Query measurement ends when Query returns, before the caller reads
-  #     the rows; a Select measurement covers the whole call, and the Query
-  #     that Select makes is not measured again. It sets the client span
-  #     attributes without db.query.text, to keep the cardinality bounded.
+  #     per native call that gets a client span (Query, QueryRow, Select, Exec,
+  #     AsyncInsert, Ping, PrepareBatch and batch Send), whether or not its
+  #     span is sampled. Each measurement covers the same time as the span: a
+  #     Query measurement ends when Query returns, before the caller reads the
+  #     rows; a Select measurement covers the whole call, and the Query that
+  #     Select makes is not measured again. It sets the client span attributes
+  #     without db.query.text, to keep the cardinality bounded.
   # ---------------------------------------------------------------------------
 
   - id: metric.otelc.db.client.operation.duration
@@ -27,7 +29,7 @@ groups:
     instrument: histogram
     unit: s
     stability: development
-    brief: Duration of database client operations (MongoDB v2 commands, native clickhouse-go Query and Select calls).
+    brief: Duration of database client operations (MongoDB v2 commands, native clickhouse-go calls).
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
