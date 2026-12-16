@@ -94,6 +94,7 @@ func TestBeforeAfterNextCreatesServerSpan(t *testing.T) {
 	assert.Equal(t, "/user/:id", attrs["http.route"].AsString())
 	assert.Equal(t, "/user/42", attrs["url.path"].AsString())
 	assert.Equal(t, int64(fiber.StatusOK), attrs["http.response.status_code"].AsInt64())
+	assert.NotContains(t, attrs, attribute.Key("error.type"))
 }
 
 // The route is only reachable through (*Ctx).Next when middleware is involved,
@@ -145,7 +146,29 @@ func TestHandlerErrorIsRecordedAsFiveHundred(t *testing.T) {
 	// only after (*App).next returns, so the status has to come from the error.
 	assert.Equal(t, int64(fiber.StatusInternalServerError),
 		attrsOf(t, span)["http.response.status_code"].AsInt64())
+	assert.Equal(t, "500", attrsOf(t, span)["error.type"].AsString())
 	require.Len(t, span.Events(), 1, "the error must be recorded on the span")
+}
+
+func TestServerErrorStatusSetsErrorType(t *testing.T) {
+	recorder := newRecordingTracer(t)
+
+	// The handler answers 503 itself and returns no error.
+	spans := runRequest(t, recorder, fiber.MethodGet, "/busy", func(app *fiber.App) {
+		app.Get("/busy", func(c *fiber.Ctx) error {
+			ictx := hooktest.NewMockHookContext(app, c)
+			BeforeNext(ictx, app, c)
+			err := c.SendStatus(fiber.StatusServiceUnavailable)
+			AfterNext(ictx, true, nil)
+			return err
+		})
+	})
+
+	require.Len(t, spans, 1)
+	span := spans[0]
+
+	assert.Equal(t, codes.Error, span.Status().Code)
+	assert.Equal(t, "503", attrsOf(t, span)["error.type"].AsString())
 }
 
 func TestFiberErrorKeepsItsOwnStatus(t *testing.T) {
@@ -168,6 +191,7 @@ func TestFiberErrorKeepsItsOwnStatus(t *testing.T) {
 		attrsOf(t, span)["http.response.status_code"].AsInt64())
 	// 4xx is the client's fault, so a server span stays Unset.
 	assert.Equal(t, codes.Unset, span.Status().Code)
+	assert.NotContains(t, attrsOf(t, span), attribute.Key("error.type"))
 }
 
 func TestDisabledInstrumentationCreatesNoSpan(t *testing.T) {
@@ -296,8 +320,10 @@ func TestCustomErrorHandlerLeavesStatusUnrecorded(t *testing.T) {
 	assert.False(t, recorded,
 		"a guessed status is worse than none when Config.ErrorHandler can remap it")
 
-	// The handler still failed, so the span says so without claiming a code.
+	// The handler still failed, so the span says so without claiming a code,
+	// and error.type falls back to the type of the error.
 	assert.Equal(t, codes.Error, span.Status().Code)
+	assert.Equal(t, "*errors.errorString", attrsOf(t, span)["error.type"].AsString())
 	require.Len(t, span.Events(), 1, "the error must still be recorded")
 }
 
