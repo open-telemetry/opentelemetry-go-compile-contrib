@@ -32,6 +32,15 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"error": "recorded"})
 	})
 
+	r.GET("/abort/:code", func(c *gin.Context) {
+		code, err := strconv.Atoi(c.Param("code"))
+		if err != nil || code < 400 || code > 599 {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		_ = c.AbortWithError(code, fmt.Errorf("gin abort error"))
+	})
+
 	r.GET("/status/:code", func(c *gin.Context) {
 		code, err := strconv.Atoi(c.Param("code"))
 		if err != nil || code < 100 || code > 599 {

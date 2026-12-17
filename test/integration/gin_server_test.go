@@ -67,6 +67,32 @@ func TestGinServer(t *testing.T) {
 			},
 		},
 		{
+			name:       "c.AbortWithError() with 4xx leaves span status unset",
+			path:       fmt.Sprintf("/abort/%d", http.StatusBadRequest),
+			wantStatus: http.StatusBadRequest,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /abort/:code", span.Name())
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(400))
+				assert.Equal(t, ptrace.StatusCodeUnset, span.Status().Code(),
+					"span status must stay unset for a 4xx response")
+				assert.Equal(t, 0, span.Events().Len(),
+					"no exception event must be recorded for a 4xx response")
+			},
+		},
+		{
+			name:       "c.AbortWithError() with 5xx sets span status to Error",
+			path:       fmt.Sprintf("/abort/%d", http.StatusInternalServerError),
+			wantStatus: http.StatusInternalServerError,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /abort/:code", span.Name())
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(500))
+				assert.Equal(t, ptrace.StatusCodeError, span.Status().Code(),
+					"span status must be Error for a 5xx response")
+				assert.GreaterOrEqual(t, span.Events().Len(), 1,
+					"span must have an exception event from RecordError")
+			},
+		},
+		{
 			name:       "unmatched route keeps plain method as span name",
 			path:       "/no-such-route",
 			wantStatus: http.StatusNotFound,

@@ -6,7 +6,9 @@ package server
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -375,4 +377,52 @@ func TestAfterNext_NonRecordingSpanSkipsRecording(t *testing.T) {
 	AfterNext(ictx)
 
 	assert.Empty(t, sr.Ended(), "non-recording span must not produce any recorded spans")
+}
+
+// TestAfterNext_StatusDependsOnResponseCode runs real requests through a gin
+// engine. A 4xx response is a client error, so the server span status stays
+// unset and no exception is recorded. A 5xx response is a server failure.
+func TestAfterNext_StatusDependsOnResponseCode(t *testing.T) {
+	tests := []struct {
+		status     int
+		wantCode   codes.Code
+		wantEvents int
+	}{
+		{http.StatusBadRequest, codes.Unset, 0},
+		{http.StatusUnauthorized, codes.Unset, 0},
+		{http.StatusNotFound, codes.Unset, 0},
+		{499, codes.Unset, 0},
+		{http.StatusInternalServerError, codes.Error, 1},
+		{http.StatusServiceUnavailable, codes.Error, 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			sr, tr := setupContextTracer(t)
+			_, span := tr.Start(context.Background(), "GET")
+
+			r := gin.New()
+			r.Use(func(c *gin.Context) {
+				ictx := hooktest.NewMockHookContext(c)
+				BeforeNext(ictx, c)
+				c.Next()
+				AfterNext(ictx)
+			})
+			r.GET("/users/:id", func(c *gin.Context) {
+				_ = c.AbortWithError(tc.status, errors.New("invalid user id"))
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/users/abc", nil)
+			req = req.WithContext(trace.ContextWithSpan(context.Background(), span))
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			span.End()
+
+			require.Equal(t, tc.status, w.Code)
+			require.Len(t, sr.Ended(), 1)
+			ended := sr.Ended()[0]
+			assert.Equal(t, tc.wantCode, ended.Status().Code)
+			assert.Len(t, ended.Events(), tc.wantEvents)
+		})
+	}
 }
