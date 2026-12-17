@@ -1034,6 +1034,33 @@ func TestIndexedChunkReader_DeliversWholeChunks(t *testing.T) {
 	}
 }
 
+func TestParseResponsesRequestStructuredInput(t *testing.T) {
+	body := []byte(`{"model":"gpt-4.1","input":[
+		{"role":"user","content":[
+			{"type":"input_text","text":"Describe "},
+			{"type":"input_image","image_url":"https://example.com/image.png","detail":"auto"},
+			{"type":"input_text","text":"this image."}
+		]},
+		{"role":"user","content":[
+			{"type":"input_text","text":"Summarize "},
+			{"type":"input_text","text":"` + strings.Repeat("é", ContentCaptureLimit) + `"}
+		]}
+	]}`)
+
+	_, _, prompts, err := ParseResponsesRequest(body, false)
+	require.NoError(t, err)
+	assert.Empty(t, prompts)
+
+	_, _, prompts, err = ParseResponsesRequest(body, true)
+	require.NoError(t, err)
+	require.Len(t, prompts, 2)
+	assert.Equal(t, "Describe this image.", prompts[0])
+	assert.True(t, strings.HasPrefix(prompts[1], "Summarize é"))
+	assert.True(t, strings.HasSuffix(prompts[1], truncatedContentSuffix))
+	assert.LessOrEqual(t, len(prompts[1]), ContentCaptureLimit)
+	assert.True(t, utf8.ValidString(prompts[1]))
+}
+
 func TestResponsesFunctionCallFirstToken(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
