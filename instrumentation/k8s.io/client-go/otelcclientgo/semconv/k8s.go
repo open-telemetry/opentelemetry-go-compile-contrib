@@ -10,21 +10,50 @@ import (
 	"go.opentelemetry.io/otelc-contrib/pkg/otelcconv"
 )
 
-// The k8s.object.* attribute names are generated in pkg/otelcconv. These
-// aliases are kept so existing imports keep compiling.
+// These names are also generated in pkg/otelcconv. They stay untyped string
+// constants so callers can use them as either string or attribute.Key.
 const (
+	// K8SObjectUID is a generic attribute for Kubernetes object UID, used when specific UID attributes are not available for the object kind
+	// Type: string
+	// Example: "123e4567-e89b-12d3-a456-426614174000"
+	//
 	// Deprecated: use otelcconv.K8SObjectUIDKey.
-	K8SObjectUID = string(otelcconv.K8SObjectUIDKey)
+	K8SObjectUID = "k8s.object.uid"
+
+	// K8SObjectName is a generic attribute for Kubernetes object name, used when specific name attributes are not available for the object kind
+	// Type: string
+	// Example: "my-pod-abc123"
+	//
 	// Deprecated: use otelcconv.K8SObjectNameKey.
-	K8SObjectName = string(otelcconv.K8SObjectNameKey)
+	K8SObjectName = "k8s.object.name"
+
+	// K8SObjectAPIVersion represents the API version of the Kubernetes object
+	// Type: string
+	// Example: "apps/v1"
+	//
 	// Deprecated: use otelcconv.K8SObjectAPIVersionKey.
-	K8SObjectAPIVersion = string(otelcconv.K8SObjectAPIVersionKey)
+	K8SObjectAPIVersion = "k8s.object.api_version"
+
+	// K8SObjectKind represents the kind of the Kubernetes object
+	// Type: string
+	// Example: "Pod"
+	//
 	// Deprecated: use otelcconv.K8SObjectKindKey.
-	K8SObjectKind = string(otelcconv.K8SObjectKindKey)
+	K8SObjectKind = "k8s.object.kind"
+
+	// K8SObjectsCount represents the number of Kubernetes objects involved in an operation
+	// Type: int
+	// Example: 3
+	//
 	// Deprecated: use otelcconv.K8SObjectsCountKey.
-	K8SObjectsCount = string(otelcconv.K8SObjectsCountKey)
+	K8SObjectsCount = "k8s.objects.count"
+
+	// K8SObjectsIsInInitialList indicates whether the Kubernetes objects were from the initial list during informer startup
+	// Type: bool
+	// Example: true
+	//
 	// Deprecated: use otelcconv.K8SObjectsIsInInitialListKey.
-	K8SObjectsIsInInitialList = string(otelcconv.K8SObjectsIsInInitialListKey)
+	K8SObjectsIsInInitialList = "k8s.objects.is_in_initial_list"
 )
 
 type K8SObjectInfo struct {

@@ -8,6 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+
+	"go.opentelemetry.io/otelc-contrib/pkg/otelcconv"
 )
 
 func TestK8SObjectInfoTraceAttrs(t *testing.T) {
@@ -343,6 +346,35 @@ func TestK8SObjectsInfoTraceAttrs(t *testing.T) {
 				require.True(t, ok, "expected attribute %s not found", key)
 				assert.Equal(t, expectedVal, actualVal, "attribute %s value mismatch", key)
 			}
+		})
+	}
+}
+
+// The exported names must stay untyped constants, so callers can use them as
+// a string or as an attribute.Key. Each table row puts the same constant in
+// both fields, which only compiles while it is untyped.
+func TestK8SAttributeNamesMatchOtelcconv(t *testing.T) {
+	tests := []struct {
+		name string
+		str  string
+		key  attribute.Key
+		want attribute.Key
+	}{
+		{"uid", K8SObjectUID, K8SObjectUID, otelcconv.K8SObjectUIDKey},
+		{"name", K8SObjectName, K8SObjectName, otelcconv.K8SObjectNameKey},
+		{"api_version", K8SObjectAPIVersion, K8SObjectAPIVersion, otelcconv.K8SObjectAPIVersionKey},
+		{"kind", K8SObjectKind, K8SObjectKind, otelcconv.K8SObjectKindKey},
+		{"count", K8SObjectsCount, K8SObjectsCount, otelcconv.K8SObjectsCountKey},
+		{
+			"is_in_initial_list",
+			K8SObjectsIsInInitialList, K8SObjectsIsInInitialList,
+			otelcconv.K8SObjectsIsInInitialListKey,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, string(tt.want), tt.str)
+			assert.Equal(t, tt.want, tt.key)
 		})
 	}
 }
