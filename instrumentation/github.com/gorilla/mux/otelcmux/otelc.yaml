@@ -1,0 +1,13 @@
+version: "v1.2.0"
+
+mux_router_match_hook:
+  target: github.com/gorilla/mux
+  version: v1.8.0
+  where:
+    func: Match
+    recv: "*Router"
+  do:
+    - inject_hooks:
+        before: BeforeMatch
+        after: AfterMatch
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gorilla/mux/otelcmux"

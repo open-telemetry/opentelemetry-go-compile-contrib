@@ -29,6 +29,7 @@ schemas/otelc-contrib/
 │   ├── pgx.yaml             # jackc/pgx (v5) client spans
 │   ├── gin.yaml             # gin-gonic/gin server-span enrichment
 │   ├── chi.yaml             # go-chi/chi/v5 server-span enrichment
+│   ├── mux.yaml             # gorilla/mux server-span enrichment
 │   ├── fiber.yaml           # gofiber/fiber (v2) server spans
 │   ├── echo.yaml            # labstack/echo/v4 server-span enrichment
 │   ├── linodego.yaml        # linode/linodego (v2) client spans + operation-duration metric
@@ -73,6 +74,7 @@ signals an undeclared instrumentation.
 | `github.com/jackc/pgx/v5`                                          | `pgx.yaml`           | DB client spans                                                        |
 | `github.com/gin-gonic/gin`                                         | `gin.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/go-chi/chi/v5`                                         | `chi.yaml`           | `http.route` on the enclosing `net/http` server span                   |
+| `github.com/gorilla/mux`                                           | `mux.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/gofiber/fiber/v2`                                      | `fiber.yaml`         | HTTP server spans                                                      |
 | `github.com/labstack/echo/v4`                                      | `echo.yaml`          | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/linode/linodego/v2`                                    | `linodego.yaml`      | HTTP client spans + operation-duration metric                          |

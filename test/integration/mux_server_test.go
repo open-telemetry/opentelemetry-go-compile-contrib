@@ -1,0 +1,152 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build integration
+
+package test
+
+import (
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/ptrace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+
+	"go.opentelemetry.io/otelc-contrib/test/testutil"
+)
+
+func TestMuxServer(t *testing.T) {
+	t.Parallel()
+	testutil.Build(t, "", "muxserver", "go", "build", "-a")
+
+	testCases := []struct {
+		name       string
+		method     string
+		path       string
+		wantStatus int
+		assertSpan func(t *testing.T, span ptrace.Span)
+	}{
+		{
+			name:       "matched route is enriched with http.route",
+			method:     http.MethodGet,
+			path:       "/hello/OpenTelemetry",
+			wantStatus: http.StatusOK,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /hello/{name}", span.Name(),
+					"span name must be route template, not literal URL")
+
+				testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), "/hello/{name}")
+				testutil.RequireAttribute(t, span, string(semconv.HTTPRequestMethodKey), "GET")
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(200))
+				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/hello/OpenTelemetry")
+			},
+		},
+		{
+			name:       "subrouter route is enriched with full http.route",
+			method:     http.MethodGet,
+			path:       "/api/users/42",
+			wantStatus: http.StatusOK,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /api/users/{id:[0-9]+}", span.Name())
+				testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), "/api/users/{id:[0-9]+}")
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(200))
+				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/api/users/42")
+			},
+		},
+		{
+			name:       "5xx response carries error.type",
+			method:     http.MethodGet,
+			path:       fmt.Sprintf("/status/%d", http.StatusInternalServerError),
+			wantStatus: http.StatusInternalServerError,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /status/{code}", span.Name())
+				testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), "/status/{code}")
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(500))
+				testutil.RequireAttributeExists(t, span, string(semconv.ErrorTypeKey))
+			},
+		},
+		{
+			name:       "unmatched root route keeps plain method as span name",
+			method:     http.MethodGet,
+			path:       "/no-such-route",
+			wantStatus: http.StatusNotFound,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET", span.Name(),
+					"span name must remain plain method when no mux route matches")
+
+				_, hasRoute := testutil.Attrs(span)[string(semconv.HTTPRouteKey)]
+				assert.False(t, hasRoute,
+					"http.route must not be set when no mux route matches")
+
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(404))
+				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/no-such-route")
+			},
+		},
+		{
+			name:       "unmatched subrouter route with custom NotFoundHandler keeps plain method",
+			method:     http.MethodGet,
+			path:       "/api/no-such-route",
+			wantStatus: http.StatusNotFound,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET", span.Name(),
+					"span name must remain plain method when subrouter NotFoundHandler runs")
+
+				_, hasRoute := testutil.Attrs(span)[string(semconv.HTTPRouteKey)]
+				assert.False(t, hasRoute,
+					"http.route must not be set when subrouter NotFoundHandler runs")
+
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(404))
+				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/api/no-such-route")
+			},
+		},
+		{
+			name:       "method not allowed on subrouter with custom handler keeps plain method",
+			method:     http.MethodDelete,
+			path:       "/api/users/42",
+			wantStatus: http.StatusMethodNotAllowed,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "DELETE", span.Name())
+
+				_, hasRoute := testutil.Attrs(span)[string(semconv.HTTPRouteKey)]
+				assert.False(t, hasRoute,
+					"http.route must not be set on 405 method not allowed")
+
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(405))
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := testutil.NewTestFixture(t)
+			port := testutil.FreePort(t)
+
+			f.Start("muxserver", fmt.Sprintf("-port=%d", port))
+			testutil.WaitForTCP(t, fmt.Sprintf("127.0.0.1:%d", port))
+
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				tc.method,
+				fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path),
+				nil,
+			)
+			require.NoError(t, err)
+
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, tc.wantStatus, resp.StatusCode)
+
+			f.WaitForSpans(1)
+
+			f.RequireTraceCount(1)
+			f.RequireSpansPerTrace(1)
+			span := testutil.RequireSpan(t, f.Traces(), testutil.IsServer)
+			tc.assertSpan(t, span)
+		})
+	}
+}
