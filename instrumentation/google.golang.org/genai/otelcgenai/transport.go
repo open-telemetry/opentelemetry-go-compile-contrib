@@ -20,6 +20,7 @@ import (
 
 	"go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/genai/otelcgenai/semconv"
 	"go.opentelemetry.io/otelc-contrib/pkg/netutil"
+	"go.opentelemetry.io/otelc-contrib/pkg/otelcconv"
 	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
@@ -114,7 +115,7 @@ func (t *otelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	attrs = append(attrs, requestConfigAttrs(req)...)
 	if op == opStreamChat {
-		attrs = append(attrs, semconv.GenAIRequestIsStream(true))
+		attrs = append(attrs, otelcconv.GenAIRequestIsStream(true))
 	}
 
 	ctx, span := tracer.Start(req.Context(), operationChat+" "+model,
@@ -166,7 +167,7 @@ func (t *otelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// than a blocked read on a body this path does not accumulate. The
 	// Anthropic instrumentation keeps the same guard.
 	if isSSEContentType(resp.Header.Get("Content-Type")) {
-		span.SetAttributes(semconv.GenAIRequestIsStream(true))
+		span.SetAttributes(otelcconv.GenAIRequestIsStream(true))
 		return resp, nil
 	}
 
@@ -373,7 +374,7 @@ func (s *responseSummary) attrs() []attribute.KeyValue {
 	return append(attrs,
 		otelsemconv.GenAIUsageInputTokensKey.Int64(usage.PromptTokenCount),
 		otelsemconv.GenAIUsageOutputTokensKey.Int64(outputTokens),
-		semconv.GenAIUsageTotalTokens(totalTokens),
+		otelcconv.GenAIUsageTotalTokensKey.Int64(totalTokens),
 	)
 }
 
