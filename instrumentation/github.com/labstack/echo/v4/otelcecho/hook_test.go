@@ -640,3 +640,26 @@ func TestRecordRequestError_AlreadyCommittedResponse(t *testing.T) {
 		})
 	}
 }
+
+// nilResponseContext is an echo.Context that has no *echo.Response, as a
+// custom Context implementation might return.
+type nilResponseContext struct {
+	echo.Context
+}
+
+func (nilResponseContext) Response() *echo.Response { return nil }
+
+func TestRecordRequestError_NilResponseRecordsError(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), "GET")
+	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
+
+	recordRequestError(nilResponseContext{Context: c}, errors.New("db connection lost"))
+	span.End()
+
+	require.Len(t, sr.Ended(), 1)
+	ended := sr.Ended()[0]
+	assert.Equal(t, codes.Error, ended.Status().Code)
+	assert.Contains(t, ended.Status().Description, "db connection lost")
+	assert.Len(t, ended.Events(), 1)
+}
