@@ -4,6 +4,7 @@
 package server
 
 import (
+	"net/http"
 	"reflect"
 
 	"github.com/labstack/echo/v4"
@@ -103,6 +104,15 @@ func wrapHandler(c echo.Context) {
 	})
 }
 
+// recordRequestError marks the server span as failed for err, unless the
+// response sent for it is a 4xx. Semantic conventions require a server span
+// to leave its status unset for 4xx responses.
+//
+// A custom e.HTTPErrorHandler chooses the status code only after the error is
+// returned, for example 400 for a validation error. So when the response is
+// not committed yet, the decision is deferred to Response.Before, which runs
+// once the final status is set. The callback list is reset for every request,
+// so nothing is shared between requests.
 func recordRequestError(c echo.Context, err error) {
 	if err == nil || c == nil || c.Request() == nil {
 		return
@@ -118,8 +128,32 @@ func recordRequestError(c echo.Context, err error) {
 		return
 	}
 	c.Set(errRecordedKey, struct{}{})
+
+	resp := c.Response()
+	if resp == nil {
+		setSpanError(span, err)
+		return
+	}
+	if resp.Committed {
+		if !isClientErrorStatus(resp.Status) {
+			setSpanError(span, err)
+		}
+		return
+	}
+	resp.Before(func() {
+		if !isClientErrorStatus(resp.Status) {
+			setSpanError(span, err)
+		}
+	})
+}
+
+func setSpanError(span trace.Span, err error) {
 	span.SetStatus(codes.Error, err.Error())
 	span.RecordError(err)
+}
+
+func isClientErrorStatus(status int) bool {
+	return status >= http.StatusBadRequest && status < http.StatusInternalServerError
 }
 
 // effectiveHTTPError follows DefaultHTTPErrorHandler: one Internal unwrap
