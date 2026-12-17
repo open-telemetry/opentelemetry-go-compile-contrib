@@ -335,6 +335,24 @@ func TestOtherCallsRecordDurationWhenNotSampled(t *testing.T) {
 	assert.Equal(t, uint64(1), points[0].Count)
 }
 
+func TestAfterHooksIgnoreTypedNilData(t *testing.T) {
+	setup(t)
+	reader := setupMetrics(t)
+
+	for _, data := range []any{(*call)(nil), (*queryCall)(nil), (*selectCall)(nil)} {
+		ictx := newMockHookContext()
+		ictx.SetData(data)
+		assert.NotPanics(t, func() {
+			AfterQuery(ictx, nil, nil)
+			AfterSelect(ictx, nil)
+			AfterExec(ictx, nil)
+			AfterBatchSend(ictx, nil)
+		}, "%T", data)
+	}
+
+	assert.Empty(t, durationPoints(t, reader))
+}
+
 func TestDisabledRecordsNoDuration(t *testing.T) {
 	setup(t)
 	reader := setupMetrics(t)

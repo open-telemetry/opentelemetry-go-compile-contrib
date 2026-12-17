@@ -130,7 +130,7 @@ type queryCall struct {
 // a rows span, see rows.go.
 func AfterQuery(ictx hook.HookContext, rows driver.Rows, err error) {
 	q, ok := ictx.GetData().(*queryCall)
-	if !ok || q.span == nil {
+	if !ok || q == nil || q.span == nil {
 		return
 	}
 	q.record(q.ctx, err)
@@ -185,7 +185,7 @@ type selectCall struct {
 // which includes reading the rows into the destination.
 func AfterSelect(ictx hook.HookContext, err error) {
 	s, ok := ictx.GetData().(*selectCall)
-	if !ok || s.span == nil {
+	if !ok || s == nil || s.span == nil {
 		return
 	}
 	s.record(s.ctx, err)
@@ -321,7 +321,7 @@ func serverOf(conn any) chsemconv.Server {
 // span.
 func finish(ictx hook.HookContext, err error) {
 	c, ok := ictx.GetData().(*call)
-	if !ok || c.span == nil {
+	if !ok || c == nil || c.span == nil {
 		return
 	}
 	c.record(c.ctx, err)
