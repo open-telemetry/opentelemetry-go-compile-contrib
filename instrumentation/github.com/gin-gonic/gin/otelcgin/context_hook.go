@@ -4,6 +4,8 @@
 package server
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/codes"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
@@ -87,7 +89,8 @@ func BeforeNext(ictx hook.HookContext, c *gin.Context) {
 }
 
 // AfterNext runs after (*gin.Context).Next returns. It records any errors
-// accumulated via c.Error() during request handling.
+// accumulated via c.Error() during request handling, unless the response is
+// 4xx.
 func AfterNext(ictx hook.HookContext) {
 	// Reuse BeforeNext's gating decision so this pair stays balanced against
 	// nextDepthKey even if the environment variable changes mid-call.
@@ -111,6 +114,14 @@ func AfterNext(ictx hook.HookContext) {
 	}
 
 	if len(c.Errors) == 0 {
+		return
+	}
+
+	// A 4xx response is a client error. The HTTP semantic conventions require
+	// the server span status to stay unset for it, so errors recorded on a 4xx
+	// response are not reported as a server failure. This matches the Echo
+	// instrumentation, which skips 4xx the same way.
+	if status := c.Writer.Status(); status >= http.StatusBadRequest && status < http.StatusInternalServerError {
 		return
 	}
 

@@ -150,9 +150,13 @@ func AfterNext(ictx hook.HookContext, _ bool, nextErr error) {
 	// Only 5xx marks a server span as failed. A 4xx is the client's problem and
 	// the HTTP conventions leave such spans Unset. When the status is unknown we
 	// still know the handler failed, so the span is marked Error without a code.
+	// error.type follows the same split: the status code when it is known, and
+	// the type of the error otherwise.
 	if nextErr != nil && !known {
+		span.SetAttributes(semconv.ErrorType(nextErr))
 		span.SetStatus(codes.Error, statusMessage(nextErr))
 	} else if known && status >= fiber.StatusInternalServerError {
+		span.SetAttributes(semconv.ErrorTypeKey.String(strconv.Itoa(status)))
 		span.SetStatus(codes.Error, statusMessage(nextErr))
 	}
 }

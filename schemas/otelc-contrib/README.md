@@ -12,8 +12,8 @@ schemas/otelc-contrib/
 │   ├── http.yaml            # net/http client & server metrics
 │   ├── aws.yaml             # aws-sdk-go-v2 client spans (trace-only)
 │   ├── grpc.yaml            # google.golang.org/grpc client & server metrics + spans
-│   ├── database.yaml        # db.client.operation.duration, shared by mongo and clickhouse
-│   ├── database-sql.yaml    # database/sql client and rows spans
+│   ├── database.yaml        # db.client.operation.duration, shared by database/sql, mongo, and clickhouse
+│   ├── database-sql.yaml    # database/sql client and rows spans + operation-duration metric
 │   ├── redis.yaml           # redis/go-redis (v9) client spans
 │   ├── kafka.yaml           # segmentio/kafka-go producer & consumer spans
 │   ├── rabbitmq.yaml        # rabbitmq/amqp091-go producer & consumer spans
@@ -29,6 +29,7 @@ schemas/otelc-contrib/
 │   ├── pgx.yaml             # jackc/pgx (v5) client spans
 │   ├── gin.yaml             # gin-gonic/gin server-span enrichment
 │   ├── chi.yaml             # go-chi/chi/v5 server-span enrichment
+│   ├── mux.yaml             # gorilla/mux server-span enrichment
 │   ├── fiber.yaml           # gofiber/fiber (v2) server spans
 │   ├── echo.yaml            # labstack/echo/v4 server-span enrichment
 │   ├── linodego.yaml        # linode/linodego (v2) client spans + operation-duration metric
@@ -56,7 +57,7 @@ signals an undeclared instrumentation.
 | `net/http/client`, `net/http/server`                               | `http.yaml`          | HTTP client + server spans and metrics                                 |
 | `google.golang.org/grpc/{client,server}`                           | `grpc.yaml`          | RPC client + server metrics and spans                                  |
 | `github.com/aws/aws-sdk-go-v2`                                     | `aws.yaml`           | AWS SDK client spans (trace-only)                                      |
-| `database/sql`                                                     | `database-sql.yaml`  | DB client spans, rows spans                                            |
+| `database/sql`                                                     | `database-sql.yaml`  | DB client and rows spans, `db.client.operation.duration` (`database.yaml`) |
 | `github.com/redis/go-redis/v9`                                     | `redis.yaml`         | DB client spans                                                        |
 | `github.com/segmentio/kafka-go/{producer,consumer}`                | `kafka.yaml`         | Messaging producer + consumer spans                                    |
 | `github.com/rabbitmq/amqp091-go`                                   | `rabbitmq.yaml`      | Messaging producer + consumer spans                                    |
@@ -73,6 +74,7 @@ signals an undeclared instrumentation.
 | `github.com/jackc/pgx/v5`                                          | `pgx.yaml`           | DB client spans                                                        |
 | `github.com/gin-gonic/gin`                                         | `gin.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/go-chi/chi/v5`                                         | `chi.yaml`           | `http.route` on the enclosing `net/http` server span                   |
+| `github.com/gorilla/mux`                                           | `mux.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/gofiber/fiber/v2`                                      | `fiber.yaml`         | HTTP server spans                                                      |
 | `github.com/labstack/echo/v4`                                      | `echo.yaml`          | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/linode/linodego/v2`                                    | `linodego.yaml`      | HTTP client spans + operation-duration metric                          |

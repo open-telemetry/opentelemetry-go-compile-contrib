@@ -10,9 +10,11 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otelc/pkg/hook"
@@ -29,9 +31,10 @@ const (
 )
 
 var (
-	logger   = runtime.Logger()
-	tracer   trace.Tracer
-	initOnce sync.Once
+	logger        = runtime.Logger()
+	tracer        trace.Tracer
+	clientMetrics semconv.ClientMetrics //nolint:gochecknoglobals // set once by initInstrumentation, like tracer
+	initOnce      sync.Once
 )
 
 // dbClientEnabler controls whether client instrumentation is enabled
@@ -81,6 +84,7 @@ type queryState struct {
 	hasParent bool
 	span      trace.Span
 	req       semconv.DatabaseSqlRequest
+	start     time.Time
 }
 
 // inProcessDriver reports whether driverName is a database that runs inside the
@@ -736,6 +740,7 @@ func instrumentStart(
 		parentCtx: ctx,
 		span:      span,
 		req:       req,
+		start:     time.Now(),
 	})
 }
 
@@ -759,14 +764,24 @@ func instrumentEnd(ictx hook.HookContext, err error) {
 		span.SetAttributes(otelsemconv.ErrorType(err))
 		span.SetStatus(codes.Error, err.Error())
 	}
+	if !st.start.IsZero() {
+		clientMetrics.RecordOperationDuration(st.ctx, time.Since(st.start).Seconds(), st.req, err)
+	}
 }
 
 func initInstrumentation() {
 	initOnce.Do(func() {
+		version := runtime.ModuleVersion()
 		tracer = otel.GetTracerProvider().Tracer(
 			instrumentationName,
-			trace.WithInstrumentationVersion(runtime.ModuleVersion()),
+			trace.WithInstrumentationVersion(version),
 		)
+		meter := otel.GetMeterProvider().Meter(
+			instrumentationName,
+			metric.WithInstrumentationVersion(version),
+			metric.WithSchemaURL(otelsemconv.SchemaURL),
+		)
+		clientMetrics = semconv.NewClientMetrics(meter)
 		logger.Info("DB client instrumentation initialized")
 	})
 }

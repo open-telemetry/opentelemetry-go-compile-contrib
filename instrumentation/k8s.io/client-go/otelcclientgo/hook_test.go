@@ -35,6 +35,16 @@ func setupTestTracer(t *testing.T) (*tracetest.SpanRecorder, *sdktrace.TracerPro
 	return sr, tp
 }
 
+// errorType returns the error.type attribute of span, if it is set.
+func errorType(span sdktrace.ReadOnlySpan) (string, bool) {
+	for _, kv := range span.Attributes() {
+		if kv.Key == "error.type" {
+			return kv.Value.AsString(), true
+		}
+	}
+	return "", false
+}
+
 func TestK8SClientGoEnabler(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -229,6 +239,8 @@ func TestAfterProcessDeltas(t *testing.T) {
 				require.Len(t, spans, 1)
 				span := spans[0]
 				assert.Equal(t, codes.Unset, span.Status().Code)
+				_, ok := errorType(span)
+				assert.False(t, ok, "error.type must not be set on a successful span")
 			},
 		},
 		{
@@ -250,6 +262,9 @@ func TestAfterProcessDeltas(t *testing.T) {
 				span := spans[0]
 				assert.Equal(t, codes.Error, span.Status().Code)
 				assert.Contains(t, span.Status().Description, "processing failed")
+				errType, ok := errorType(span)
+				require.True(t, ok, "error.type must be set on a failed span")
+				assert.Equal(t, "*errors.errorString", errType)
 
 				// Check that error was recorded
 				events := span.Events()
@@ -428,6 +443,8 @@ func TestAfterProcessDeltasInBatch(t *testing.T) {
 				require.Len(t, spans, 1)
 				span := spans[0]
 				assert.Equal(t, codes.Unset, span.Status().Code)
+				_, ok := errorType(span)
+				assert.False(t, ok, "error.type must not be set on a successful span")
 			},
 		},
 		{
@@ -449,6 +466,9 @@ func TestAfterProcessDeltasInBatch(t *testing.T) {
 				span := spans[0]
 				assert.Equal(t, codes.Error, span.Status().Code)
 				assert.Contains(t, span.Status().Description, "processing failed")
+				errType, ok := errorType(span)
+				require.True(t, ok, "error.type must be set on a failed span")
+				assert.Equal(t, "*errors.errorString", errType)
 
 				// Check that error was recorded
 				events := span.Events()
@@ -605,4 +625,199 @@ func TestBeforeAddEventHandlerWithOptions_SpanReflectsRealHandlerDuration(t *tes
 	duration := spans[0].EndTime().Sub(spans[0].StartTime())
 	assert.GreaterOrEqual(t, duration, handlerDelay,
 		"span duration should reflect the handler's own execution time, not just dispatch")
+}
+
+func TestBeforeProcessDeltasV036(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		setupEnv    func(t *testing.T)
+		handler     cache.ResourceEventHandler
+		expectWrap  bool
+		expectSpans bool
+	}{
+		{
+			name: "instrumentation enabled",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "k8s_client_go")
+			},
+			handler:     cache.ResourceEventHandlerFuncs{},
+			expectWrap:  true,
+			expectSpans: true,
+		},
+		{
+			name: "instrumentation disabled",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "k8s_client_go")
+			},
+			handler:     cache.ResourceEventHandlerFuncs{},
+			expectWrap:  false,
+			expectSpans: false,
+		},
+		{
+			name: "nil handler",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "k8s_client_go")
+			},
+			handler:     nil,
+			expectWrap:  false,
+			expectSpans: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			initOnce = sync.Once{}
+
+			tt.setupEnv(t)
+			sr, _ := setupTestTracer(t)
+
+			store := cache.NewStore(cache.DeletionHandlingMetaNamespaceKeyFunc)
+			mockCtx := hooktest.NewMockHookContext("logger", tt.handler, store, []cache.Delta{}, false, "keyFunc")
+			beforeProcessDeltasV036(mockCtx, "logger", tt.handler, store, []cache.Delta{}, false, "keyFunc")
+
+			assert.Equal(t, "logger", mockCtx.GetParam(0), "logger parameter must remain untouched")
+			assert.Equal(t, "keyFunc", mockCtx.GetParam(5), "keyFunc parameter must remain untouched")
+
+			param := mockCtx.GetParam(1)
+			if tt.expectWrap {
+				wrapped, ok := param.(*k8SOtelEventHandler)
+				require.True(t, ok, "non-shared-informer handler should be wrapped at index 1")
+				assert.Equal(t, tt.handler, wrapped.handler)
+			} else {
+				assert.Equal(t, tt.handler, param, "handler should remain untouched")
+			}
+
+			if tt.expectSpans {
+				require.Len(t, sr.Started(), 1, "should have started objects.process span")
+			} else {
+				require.Empty(t, sr.Started(), "no spans should be emitted")
+			}
+		})
+	}
+}
+
+func TestBeforeProcessDeltasV036_SharedInformerNotDoubleWrapped(t *testing.T) {
+	initOnce = sync.Once{}
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "k8s_client_go")
+	setupTestTracer(t)
+
+	informer := cache.NewSharedIndexInformer(
+		&cache.ListWatch{
+			ListWithContextFunc: func(context.Context, metav1.ListOptions) (runtime.Object, error) {
+				return nil, errors.New("unused")
+			},
+			WatchFuncWithContext: func(context.Context, metav1.ListOptions) (watch.Interface, error) {
+				return nil, errors.New("unused")
+			},
+		},
+		&corev1.Pod{},
+		0,
+		cache.Indexers{},
+	)
+	handler, ok := informer.(cache.ResourceEventHandler)
+	require.True(t, ok, "sharedIndexInformer must implement cache.ResourceEventHandler")
+
+	store := cache.NewStore(cache.DeletionHandlingMetaNamespaceKeyFunc)
+	mockCtx := hooktest.NewMockHookContext("logger", handler, store, []cache.Delta{}, false, "keyFunc")
+	beforeProcessDeltasV036(mockCtx, "logger", handler, store, []cache.Delta{}, false, "keyFunc")
+
+	assert.Same(t, handler, mockCtx.GetParam(1), "a *sharedIndexInformer handler must not be wrapped again")
+}
+
+func TestBeforeProcessDeltasInBatchV036(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		setupEnv    func(t *testing.T)
+		expectSpans bool
+	}{
+		{
+			name: "instrumentation enabled",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "k8s_client_go")
+			},
+			expectSpans: true,
+		},
+		{
+			name: "instrumentation disabled",
+			setupEnv: func(t *testing.T) {
+				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "k8s_client_go")
+			},
+			expectSpans: false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			initOnce = sync.Once{}
+
+			tt.setupEnv(t)
+			sr, _ := setupTestTracer(t)
+
+			handler := cache.ResourceEventHandlerFuncs{}
+			store := cache.NewStore(cache.DeletionHandlingMetaNamespaceKeyFunc)
+			mockCtx := hooktest.NewMockHookContext("logger", handler, store, []cache.Delta{}, false, "keyFunc")
+			beforeProcessDeltasInBatchV036(mockCtx, "logger", handler, store, []cache.Delta{}, false, "keyFunc")
+
+			param := mockCtx.GetParam(1)
+			if tt.expectSpans {
+				wrapped, ok := param.(*k8SOtelEventHandler)
+				require.True(t, ok, "non-shared-informer handler should be wrapped at index 1")
+				assert.Equal(t, handler, wrapped.handler)
+			} else {
+				assert.Equal(t, handler, param, "handler should be untouched when disabled")
+			}
+
+			if tt.expectSpans {
+				require.Len(t, sr.Started(), 1, "should have started objects.process span")
+			} else {
+				require.Empty(t, sr.Started(), "no spans should be emitted")
+			}
+		})
+	}
+}
+
+func TestBeforeProcessDeltasInBatchV036_SharedInformerNotDoubleWrapped(t *testing.T) {
+	initOnce = sync.Once{}
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "k8s_client_go")
+	setupTestTracer(t)
+
+	informer := cache.NewSharedIndexInformer(
+		&cache.ListWatch{
+			ListWithContextFunc: func(context.Context, metav1.ListOptions) (runtime.Object, error) {
+				return nil, errors.New("unused")
+			},
+			WatchFuncWithContext: func(context.Context, metav1.ListOptions) (watch.Interface, error) {
+				return nil, errors.New("unused")
+			},
+		},
+		&corev1.Pod{},
+		0,
+		cache.Indexers{},
+	)
+	handler, ok := informer.(cache.ResourceEventHandler)
+	require.True(t, ok, "sharedIndexInformer must implement cache.ResourceEventHandler")
+
+	store := cache.NewStore(cache.DeletionHandlingMetaNamespaceKeyFunc)
+	mockCtx := hooktest.NewMockHookContext("logger", handler, store, []cache.Delta{}, false, "keyFunc")
+	beforeProcessDeltasInBatchV036(mockCtx, "logger", handler, store, []cache.Delta{}, false, "keyFunc")
+
+	assert.Same(t, handler, mockCtx.GetParam(1), "a *sharedIndexInformer handler must not be wrapped again")
+}
+
+func TestBeforeProcessDeltasV036_NilHandlerAndEmptyLogger(t *testing.T) {
+	initOnce = sync.Once{}
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "k8s_client_go")
+	sr, _ := setupTestTracer(t)
+
+	store := cache.NewStore(cache.DeletionHandlingMetaNamespaceKeyFunc)
+
+	t.Run("processDeltas v036 keeps nil handler", func(t *testing.T) {
+		mockCtx := hooktest.NewMockHookContext("", nil, store, cache.Deltas{}, false, "keyFunc")
+		beforeProcessDeltasV036(mockCtx, "", nil, store, cache.Deltas{}, false, "keyFunc")
+		assert.Nil(t, mockCtx.GetParam(1))
+	})
+
+	t.Run("processDeltasInBatch v036 keeps nil handler", func(t *testing.T) {
+		mockCtx := hooktest.NewMockHookContext("", nil, store, []cache.Delta{}, false, "keyFunc")
+		beforeProcessDeltasInBatchV036(mockCtx, "", nil, store, []cache.Delta{}, false, "keyFunc")
+		assert.Nil(t, mockCtx.GetParam(1))
+	})
+
+	require.Len(t, sr.Started(), 2, "each invocation should start an objects.process span")
 }

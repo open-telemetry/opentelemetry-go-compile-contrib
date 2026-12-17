@@ -20,6 +20,8 @@ var (
 	apiKey      = flag.String("api-key", "test-key", "The API key")
 	model       = flag.String("model", "claude-sonnet-4-5", "The model to use")
 	countTokens = flag.Bool("count-tokens", false, "Call Messages.CountTokens instead of Messages.New")
+	stream      = flag.Bool("stream", false, "Call NewStreaming instead of New")
+	beta        = flag.Bool("beta", false, "With -stream, use the Beta Messages API")
 )
 
 func main() {
@@ -44,6 +46,13 @@ func main() {
 		return
 	}
 
+	if *stream {
+		if err := streamMessage(context.Background(), client); err != nil {
+			log.Fatalf("failed to stream message: %v", err)
+		}
+		return
+	}
+
 	message, err := client.Messages.New(context.Background(), anthropic.MessageNewParams{
 		Model:     anthropic.Model(*model),
 		MaxTokens: 1024,
@@ -60,4 +69,36 @@ func main() {
 			slog.Info("response", "content", text.Text)
 		}
 	}
+}
+
+func streamMessage(ctx context.Context, client anthropic.Client) error {
+	if *beta {
+		events := client.Beta.Messages.NewStreaming(ctx, anthropic.BetaMessageNewParams{
+			Model:     anthropic.Model(*model),
+			MaxTokens: 1024,
+			// NewBetaUserMessage does not exist in v1.0.0, the oldest version tested.
+			Messages: []anthropic.BetaMessageParam{{
+				Role:    anthropic.BetaMessageParamRoleUser,
+				Content: []anthropic.BetaContentBlockParamUnion{anthropic.NewBetaTextBlock("Say hello in one word")},
+			}},
+		})
+		defer events.Close()
+		for events.Next() {
+			slog.Info("event", "type", events.Current().Type)
+		}
+		return events.Err()
+	}
+
+	events := client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
+		Model:     anthropic.Model(*model),
+		MaxTokens: 1024,
+		Messages: []anthropic.MessageParam{
+			anthropic.NewUserMessage(anthropic.NewTextBlock("Say hello in one word")),
+		},
+	})
+	defer events.Close()
+	for events.Next() {
+		slog.Info("event", "type", events.Current().Type)
+	}
+	return events.Err()
 }

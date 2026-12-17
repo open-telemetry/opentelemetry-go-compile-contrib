@@ -106,6 +106,48 @@ func TestAnthropicClient(t *testing.T) {
 		require.False(t, found, "count_tokens has no output tokens")
 	})
 
+	// otelc turns the SDK's own spans off for the process, so each streaming call
+	// has to turn them back on to be traced, unless the user turned them off.
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		sdkEnv    string
+		wantSpans int
+	}{
+		{name: "streaming", args: []string{"-stream"}, wantSpans: 1},
+		{name: "beta_streaming", args: []string{"-stream", "-beta"}, wantSpans: 1},
+		{name: "streaming_disabled_by_user", args: []string{"-stream"}, sdkEnv: "false", wantSpans: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if ver := testutil.AppModuleVersion(
+				t,
+				"anthropicclient",
+				"github.com/anthropics/anthropic-sdk-go",
+			); semver.Compare(ver, "v1.81.0") < 0 {
+				t.Skipf("anthropic-sdk-go %s < v1.81.0 has no spans of its own", ver)
+			}
+			f := testutil.NewTestFixture(t)
+			if tc.sdkEnv != "" {
+				f.SetEnv("ANTHROPIC_OPEN_TELEMETRY", tc.sdkEnv)
+			}
+			server := startMockAnthropicServer(t, 0, 0)
+
+			f.Run("anthropicclient", append([]string{
+				fmt.Sprintf("-addr=%s", server.URL),
+				"-api-key=test-key",
+				"-model=claude-sonnet-4-5",
+			}, tc.args...)...)
+
+			spans := testutil.AllSpans(f.Traces())
+			require.Len(t, spans, tc.wantSpans)
+			for _, span := range spans {
+				testutil.RequireAttribute(t, span, "gen_ai.request.model", "claude-sonnet-4-5")
+				testutil.RequireAttribute(t, span, "gen_ai.response.id", "msg-test-123")
+				testutil.RequireAttribute(t, span, "gen_ai.usage.output_tokens", int64(20))
+			}
+		})
+	}
+
 	t.Run("sdk_native_opentelemetry", func(t *testing.T) {
 		if ver := testutil.AppModuleVersion(
 			t,
@@ -136,6 +178,27 @@ func TestAnthropicClient(t *testing.T) {
 	})
 }
 
+// anthropicStreamBody is a minimal Messages event stream; %q is the model.
+const anthropicStreamBody = `event: message_start
+data: {"type":"message_start","message":{"id":"msg-test-123","type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello!"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":20}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+
 // startMockAnthropicServer creates a mock Anthropic API server for testing.
 // Non-zero cache token values are included in the response usage to exercise
 // the prompt-cache attribute path.
@@ -152,10 +215,17 @@ func startMockAnthropicServer(t *testing.T, cacheRead, cacheCreation int64) *htt
 	mux.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) {
 		// Parse model from request body
 		var reqBody struct {
-			Model string `json:"model"`
+			Model  string `json:"model"`
+			Stream bool   `json:"stream"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		if reqBody.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, anthropicStreamBody, reqBody.Model)
 			return
 		}
 

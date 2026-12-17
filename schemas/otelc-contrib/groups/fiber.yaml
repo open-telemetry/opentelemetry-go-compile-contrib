@@ -18,6 +18,8 @@ groups:
   #     `url.query` are set only when the request carries them
   #   - a 5xx, or a handler error with no knowable status, sets the span
   #     status to Error and records the error as a span exception
+  #   - `error.type` is set on those failed spans: the status code for a 5xx,
+  #     or the Go type of the error when the status is not knowable
   #
   # Known limitation: the status is only knowable when the root app uses
   # fiber's default error handler. A sub-app mounted with `app.Mount` that sets
@@ -42,3 +44,4 @@ groups:
       - ref: user_agent.original
       - ref: client.address
       - ref: url.query
+      - ref: error.type

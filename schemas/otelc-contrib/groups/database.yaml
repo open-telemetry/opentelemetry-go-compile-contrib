@@ -9,6 +9,12 @@ groups:
   # the attributes they set, instead of once per instrumentation file.
   #
   # db.client.operation.duration is emitted by:
+  #   database/sql (database-sql.yaml): one measurement per database operation
+  #     (QueryContext, ExecContext, PingContext, BeginTx, Commit, Rollback, and
+  #     prepared Stmt equivalents), whether or not its span is sampled. It sets
+  #     db.system.name, and conditionally db.operation.name, db.namespace,
+  #     server.address, server.port, and error.type (without db.query.text or
+  #     network.transport, to keep metric cardinality bounded).
   #   go.mongodb.org/mongo-driver/v2/mongo (mongo.yaml): the injected otelmongo
   #     monitor, one measurement per command. It sets db.namespace on success,
   #     error.type on failure, and the network.peer.* / network.transport
@@ -29,7 +35,7 @@ groups:
     instrument: histogram
     unit: s
     stability: development
-    brief: Duration of database client operations (MongoDB v2 commands, native clickhouse-go calls).
+    brief: Duration of database client operations (database/sql operations, MongoDB v2 commands, native clickhouse-go calls).
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
