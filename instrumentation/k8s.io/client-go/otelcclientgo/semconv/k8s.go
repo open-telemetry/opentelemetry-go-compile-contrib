@@ -6,37 +6,53 @@ package semconv
 import (
 	"go.opentelemetry.io/otel/attribute"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+
+	"go.opentelemetry.io/otelc-contrib/pkg/otelcconv"
 )
 
+// These names are also generated in pkg/otelcconv. They stay untyped string
+// constants so callers can use them as either string or attribute.Key.
 const (
 	// K8SObjectUID is a generic attribute for Kubernetes object UID, used when specific UID attributes are not available for the object kind
 	// Type: string
 	// Example: "123e4567-e89b-12d3-a456-426614174000"
+	//
+	// Deprecated: use otelcconv.K8SObjectUIDKey.
 	K8SObjectUID = "k8s.object.uid"
 
 	// K8SObjectName is a generic attribute for Kubernetes object name, used when specific name attributes are not available for the object kind
 	// Type: string
 	// Example: "my-pod-abc123"
+	//
+	// Deprecated: use otelcconv.K8SObjectNameKey.
 	K8SObjectName = "k8s.object.name"
 
 	// K8SObjectAPIVersion represents the API version of the Kubernetes object
 	// Type: string
 	// Example: "apps/v1"
+	//
+	// Deprecated: use otelcconv.K8SObjectAPIVersionKey.
 	K8SObjectAPIVersion = "k8s.object.api_version"
 
 	// K8SObjectKind represents the kind of the Kubernetes object
 	// Type: string
 	// Example: "Pod"
+	//
+	// Deprecated: use otelcconv.K8SObjectKindKey.
 	K8SObjectKind = "k8s.object.kind"
 
 	// K8SObjectsCount represents the number of Kubernetes objects involved in an operation
 	// Type: int
 	// Example: 3
+	//
+	// Deprecated: use otelcconv.K8SObjectsCountKey.
 	K8SObjectsCount = "k8s.objects.count"
 
 	// K8SObjectsIsInInitialList indicates whether the Kubernetes objects were from the initial list during informer startup
 	// Type: bool
 	// Example: true
+	//
+	// Deprecated: use otelcconv.K8SObjectsIsInInitialListKey.
 	K8SObjectsIsInInitialList = "k8s.objects.is_in_initial_list"
 )
 
@@ -142,12 +158,12 @@ func K8SObjectInfoTraceAttrs(objInfo K8SObjectInfo) []attribute.KeyValue {
 	default:
 		if len(objInfo.UID) > 0 {
 			attrs = append(attrs,
-				attribute.String(K8SObjectUID, objInfo.UID),
+				otelcconv.K8SObjectUID(objInfo.UID),
 			)
 		}
 		if len(objInfo.Name) > 0 {
 			attrs = append(attrs,
-				attribute.String(K8SObjectName, objInfo.Name),
+				otelcconv.K8SObjectName(objInfo.Name),
 			)
 		}
 	}
@@ -160,8 +176,8 @@ func K8SObjectInfoTraceAttrs(objInfo K8SObjectInfo) []attribute.KeyValue {
 
 	if len(objInfo.APIVersion) > 0 && len(objInfo.Kind) > 0 {
 		attrs = append(attrs,
-			attribute.String(K8SObjectAPIVersion, objInfo.APIVersion),
-			attribute.String(K8SObjectKind, objInfo.Kind),
+			otelcconv.K8SObjectAPIVersion(objInfo.APIVersion),
+			otelcconv.K8SObjectKind(objInfo.Kind),
 		)
 	}
 
@@ -171,7 +187,7 @@ func K8SObjectInfoTraceAttrs(objInfo K8SObjectInfo) []attribute.KeyValue {
 // K8SObjectsInfoTraceAttrs returns trace attributes for K8SObjectsInfo
 func K8SObjectsInfoTraceAttrs(objsInfo K8SObjectsInfo) []attribute.KeyValue {
 	return []attribute.KeyValue{
-		attribute.Int(K8SObjectsCount, objsInfo.Count),
-		attribute.Bool(K8SObjectsIsInInitialList, objsInfo.IsInInitialList),
+		otelcconv.K8SObjectsCount(objsInfo.Count),
+		otelcconv.K8SObjectsIsInInitialList(objsInfo.IsInInitialList),
 	}
 }

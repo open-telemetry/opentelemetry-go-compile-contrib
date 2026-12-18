@@ -53,6 +53,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/sdk/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
+	go.opentelemetry.io/otelc-contrib/pkg/otelcconv v0.1.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
@@ -69,3 +70,5 @@ replace (
 	go.opentelemetry.io/otelc-contrib/instrumentation/github.com/segmentio/kafka-go/otelckafka => ../
 	go.opentelemetry.io/otelc-contrib/pkg/runtime => ../../../../../../pkg/runtime
 )
+
+replace go.opentelemetry.io/otelc-contrib/pkg/otelcconv => ../../../../../../pkg/otelcconv

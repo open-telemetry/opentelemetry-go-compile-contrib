@@ -10,6 +10,8 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+
+	"go.opentelemetry.io/otelc-contrib/pkg/otelcconv"
 )
 
 // KafkaOperation identifies the messaging operation performed by the client.
@@ -56,17 +58,6 @@ type KafkaRequest struct {
 	Async bool
 }
 
-// messagingKafkaAsyncKey has no OpenTelemetry semantic convention yet; it marks
-// producer spans for kafka.Writer.Async writes so consumers of the trace data
-// don't mistake enqueue-time duration and Unset/Ok status for confirmed
-// delivery (see KafkaRequest.Async).
-//
-// Deliberately emitted only as `true`, never as an explicit `false` for the
-// synchronous path: keeping the attribute absent for the (overwhelmingly more
-// common) sync case avoids adding an attribute to every producer span just to
-// say "this one is trustworthy", which is the default assumption anyway.
-const messagingKafkaAsyncKey = attribute.Key("messaging.kafka.async")
-
 // KafkaMessageKey returns a Kafka message key as a valid UTF-8 string.
 // Invalid UTF-8 sequences are replaced with the Unicode replacement character.
 func KafkaMessageKey(key []byte) string {
@@ -91,8 +82,13 @@ func KafkaRequestTraceAttrs(req KafkaRequest) []attribute.KeyValue {
 	switch req.Operation {
 	case KafkaOperationSend:
 		attrs = append(attrs, semconv.MessagingOperationTypeSend)
+		// messaging.kafka.async has no upstream convention yet. It marks
+		// kafka.Writer.Async writes so trace consumers don't mistake
+		// enqueue-time duration and Unset/Ok status for confirmed delivery
+		// (see KafkaRequest.Async). It is only ever emitted as true: the sync
+		// path is the default assumption, so it stays absent there.
 		if req.Async {
-			attrs = append(attrs, messagingKafkaAsyncKey.Bool(true))
+			attrs = append(attrs, otelcconv.MessagingKafkaAsync(true))
 		}
 	case KafkaOperationReceive:
 		attrs = append(attrs, semconv.MessagingOperationTypeReceive)

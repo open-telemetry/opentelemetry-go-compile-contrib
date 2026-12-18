@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -28,8 +28,6 @@ const (
 	samplerParentBasedAlwaysOn     = "parentbased_always_on"
 	samplerParentBasedAlwaysOff    = "parentbased_always_off"
 	samplerParentBasedTraceIDRatio = "parentbased_traceidratio"
-
-	urlPathKey = attribute.Key("url.path")
 )
 
 // parseExcludedPaths parses a comma-separated list of paths into a set.
@@ -129,7 +127,7 @@ func (s *rootFilteringSampler) ShouldSample(p sdktrace.SamplingParameters) sdktr
 
 	if len(s.excludedPaths) > 0 && p.Kind == trace.SpanKindServer {
 		for _, attr := range p.Attributes {
-			if attr.Key == urlPathKey {
+			if attr.Key == semconv.URLPathKey {
 				if _, ok := s.excludedPaths[attr.Value.AsString()]; ok {
 					return dropResult(psc)
 				}
