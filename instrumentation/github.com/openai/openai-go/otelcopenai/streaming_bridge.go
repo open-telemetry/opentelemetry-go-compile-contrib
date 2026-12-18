@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc-contrib/instrumentation/github.com/openai/openai-go/internal/streaming"
@@ -23,7 +24,7 @@ func newStreamingReader(
 	start time.Time,
 	op operationType,
 	captureContent bool,
-	onDone func(),
+	onDone func(attribute.KeyValue),
 ) io.ReadCloser {
 	var streamingOp streaming.OperationType
 	switch op {
@@ -31,6 +32,8 @@ func newStreamingReader(
 		streamingOp = streaming.OpChat
 	case opCompletion:
 		streamingOp = streaming.OpCompletion
+	case opResponses:
+		streamingOp = streaming.OpResponses
 	}
 	return streaming.NewStreamingReader(
 		body,

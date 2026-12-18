@@ -34,6 +34,8 @@ const (
 	truncatedContentSuffix = "... [truncated]"
 )
 
+const maxResponsesLineSize = 4 << 20
+
 const streamAbortedMessage = "stream aborted before completion"
 
 // TruncateContent returns content safe to attach to a span event. The result
@@ -109,6 +111,7 @@ type OperationType int
 const (
 	OpChat OperationType = iota
 	OpCompletion
+	OpResponses
 )
 
 type StreamingReader struct {
@@ -117,16 +120,15 @@ type StreamingReader struct {
 	op             OperationType
 	captureContent bool
 	contentLimit   int
-	onDone         func()
+	onDone         func(attribute.KeyValue)
 
 	// mu guards every field below. A caller may Close from a goroutine other
 	// than the one blocked in Read, e.g. to abort a stuck stream on a
 	// timeout. Read and Close both parse and update this state, so it needs
 	// a lock. The blocking read on the body itself is done without it.
 	mu           sync.Mutex
-	teeReader    io.Reader
-	logBuffer    *bytes.Buffer
-	lineBuffer   *bytes.Buffer
+	lineBuffer   bytes.Buffer
+	skipLine     bool
 	done         bool
 	start        time.Time
 	first        time.Time
@@ -143,7 +145,9 @@ type StreamingReader struct {
 	capturedStreams map[int]*contentAccumulator
 	// sawUsage is true once some chunk has carried a usage object. Without it,
 	// a reported 0 and a missing usage object look identical.
-	sawUsage bool
+	sawUsage             bool
+	responseError        string
+	skippedResponsesLine bool
 }
 
 // errStreamAborted is reported when a stream is torn down (e.g. client
@@ -162,9 +166,9 @@ func NewStreamingReader(
 	op OperationType,
 	captureContent bool,
 	contentLimit int,
-	onDone ...func(),
+	onDone ...func(attribute.KeyValue),
 ) *StreamingReader {
-	var cb func()
+	var cb func(attribute.KeyValue)
 	if len(onDone) > 0 {
 		cb = onDone[0]
 	}
@@ -180,20 +184,11 @@ func NewStreamingReader(
 }
 
 func (r *StreamingReader) Read(p []byte) (n int, err error) {
-	r.mu.Lock()
-	if r.teeReader == nil {
-		r.logBuffer = &bytes.Buffer{}
-		r.lineBuffer = &bytes.Buffer{}
-		r.teeReader = io.TeeReader(r.reader, r.logBuffer)
-	}
-	tee := r.teeReader
-	r.mu.Unlock()
-
 	// The lock is not held here. Close may run on another goroutine while
 	// this call waits on the network, and it has to be able to finish first.
-	n, err = tee.Read(p)
+	n, err = r.reader.Read(p)
 
-	if onDone := r.afterRead(n, err); onDone != nil {
+	if onDone := r.afterRead(p[:n], err); onDone != nil {
 		onDone()
 	}
 	return n, err
@@ -202,14 +197,15 @@ func (r *StreamingReader) Read(p []byte) (n int, err error) {
 // afterRead parses what was just read and finalizes the stream on error. It
 // returns the onDone callback when this call finalized, so the caller runs it
 // after the lock is released.
-func (r *StreamingReader) afterRead(n int, err error) func() {
+func (r *StreamingReader) afterRead(data []byte, err error) func() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if n > 0 {
-		r.processSSELines()
+	if r.done {
+		return nil
 	}
-	if err == nil || r.done {
+	r.processSSELines(data)
+	if err == nil {
 		return nil
 	}
 	r.done = true
@@ -267,7 +263,22 @@ func (r *StreamingReader) finalize(flush bool, err error) func() {
 	// reporting a successful 200.
 	completed := r.completed || len(r.reasons) > 0
 	hardErr := err != nil && !errors.Is(err, io.EOF)
-	if !completed || hardErr {
+	var responseError attribute.KeyValue
+	if r.op == OpResponses {
+		switch {
+		case hardErr && !errors.Is(err, errStreamAborted):
+			responseError = otelsemconv.ErrorType(err)
+		case r.responseError != "":
+			responseError = otelsemconv.ErrorTypeKey.String(r.responseError)
+		case !completed && !r.skippedResponsesLine:
+			// A skipped line may have contained the terminal event.
+			responseError = otelsemconv.ErrorTypeKey.String("stream_aborted")
+		}
+		if responseError.Valid() {
+			r.span.SetStatus(codes.Error, "")
+			r.span.SetAttributes(responseError)
+		}
+	} else if !completed || hardErr {
 		if len(r.reasons) == 0 {
 			r.reasons = []string{"error"}
 		}
@@ -277,7 +288,9 @@ func (r *StreamingReader) finalize(flush bool, err error) func() {
 			r.span.SetAttributes(otelsemconv.ErrorType(err))
 		}
 	}
-	r.span.SetAttributes(otelsemconv.GenAIResponseFinishReasonsKey.StringSlice(r.reasons))
+	if r.op != OpResponses {
+		r.span.SetAttributes(otelsemconv.GenAIResponseFinishReasonsKey.StringSlice(r.reasons))
+	}
 	// OpenAI only sends usage on a streaming response when the request set
 	// stream_options.include_usage. Without this check, every stream that
 	// didn't ask for it reports 0 tokens as if that had been measured. Usage
@@ -308,7 +321,10 @@ func (r *StreamingReader) finalize(flush bool, err error) func() {
 	r.recordCapturedContent()
 
 	r.span.End()
-	return r.onDone
+	if r.onDone == nil {
+		return nil
+	}
+	return func() { r.onDone(responseError) }
 }
 
 func streamError(err error) error {
@@ -344,74 +360,53 @@ func (r *StreamingReader) recordCapturedContent() {
 // last data line, with no trailing newline to trigger processSSELines, so
 // that last chunk would otherwise sit unparsed in lineBuffer forever.
 func (r *StreamingReader) flushRemaining() {
-	if r.lineBuffer == nil || r.lineBuffer.Len() == 0 {
+	if r.lineBuffer.Len() == 0 {
 		return
 	}
 
-	line := bytes.TrimSpace(r.lineBuffer.Bytes())
+	r.processSSELine(r.lineBuffer.Bytes())
 	r.lineBuffer.Reset()
-	if len(line) == 0 {
-		return
-	}
-
-	payload, done := parseSSELine(line)
-	if done {
-		r.completed = true
-		return
-	}
-	if payload == nil {
-		return
-	}
-	r.processChunk(payload)
 }
 
-func (r *StreamingReader) processSSELines() {
-	if r.logBuffer == nil || r.logBuffer.Len() == 0 {
-		return
-	}
-
-	data := r.logBuffer.Bytes()
-	r.lineBuffer.Write(data)
-	r.logBuffer.Reset()
-
-	allData := r.lineBuffer.Bytes()
-	lines := bytes.Split(allData, []byte("\n"))
-
-	var incompleteLine []byte
-	for i, line := range lines {
-		if i == len(lines)-1 {
-			if len(line) > 0 {
-				incompleteLine = line
+func (r *StreamingReader) processSSELines(data []byte) {
+	for len(data) > 0 {
+		line, rest, terminated := bytes.Cut(data, []byte("\n"))
+		switch {
+		case r.skipLine || (r.op == OpResponses && r.lineBuffer.Len()+len(line) > maxResponsesLineSize):
+			// Responses events can contain whole tool results or images.
+			// Discard only the telemetry copy through the next newline.
+			r.lineBuffer.Reset()
+			r.skipLine = !terminated
+			r.skippedResponsesLine = true
+		case !terminated:
+			_, _ = r.lineBuffer.Write(line)
+		default:
+			if r.lineBuffer.Len() > 0 {
+				_, _ = r.lineBuffer.Write(line)
+				line = r.lineBuffer.Bytes()
 			}
-			break
+			r.processSSELine(line)
+			r.lineBuffer.Reset()
 		}
-
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
-		}
-
-		payload, done := parseSSELine(line)
-		if done {
-			r.completed = true
-			continue
-		}
-		if payload != nil {
-			r.processChunk(payload)
-		}
+		data = rest
 	}
+}
 
-	r.lineBuffer.Reset()
-	if len(incompleteLine) > 0 {
-		r.lineBuffer.Write(incompleteLine)
+func (r *StreamingReader) processSSELine(line []byte) {
+	payload, done := parseSSELine(bytes.TrimSpace(line))
+	if done {
+		r.completed = true
+	} else if len(payload) > 0 {
+		r.processChunk(payload)
 	}
 }
 
 func parseSSELine(line []byte) ([]byte, bool) {
-	if !bytes.HasPrefix(line, []byte("data: ")) {
+	payload, ok := bytes.CutPrefix(line, []byte("data:"))
+	if !ok {
 		return nil, false
 	}
-	payload := bytes.TrimPrefix(line, []byte("data: "))
+	payload = bytes.TrimPrefix(payload, []byte(" "))
 	if bytes.Equal(payload, []byte("[DONE]")) {
 		return nil, true
 	}
@@ -419,6 +414,10 @@ func parseSSELine(line []byte) ([]byte, bool) {
 }
 
 func (r *StreamingReader) processChunk(payload []byte) {
+	if r.op == OpResponses {
+		r.processResponsesChunk(payload)
+		return
+	}
 	if r.first.IsZero() {
 		r.first = time.Now()
 	}
@@ -535,8 +534,8 @@ func (r *StreamingReader) processCompletionChunk(payload []byte) {
 	}
 }
 
-// cachedPromptTokens returns usage.prompt_tokens_details.cached_tokens, or 0
-// when the field is absent or malformed. It is decoded separately from the
+// cachedPromptTokens returns cached_tokens from prompt or input token details,
+// or 0 when the field is absent or malformed. It is decoded separately from the
 // rest of the chunk so that a malformed details object cannot drop the other
 // usage counts along with it.
 func cachedPromptTokens(details json.RawMessage) int64 {
