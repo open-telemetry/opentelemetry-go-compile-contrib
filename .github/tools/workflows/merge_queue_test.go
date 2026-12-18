@@ -11,9 +11,12 @@ import (
 )
 
 // Workflows that must run on merge_group. The main ruleset requires the Done
-// checks, and its code-scanning rule covers CodeQL and zizmor. LatestLibBuild
-// is included so the selective filter from #127 is exercised on the queue.
+// checks, and its code-scanning rule covers CodeQL and zizmor. Check
+// Consistency is included because it will be added to that ruleset.
+// LatestLibBuild is included so the selective filter from #127 is exercised
+// on the queue.
 var mergeGroupWorkflows = []string{
+	"check-consistency.yaml",
 	"check-license-headers.yaml",
 	"codeql.yml",
 	"lint-golang.yaml",
@@ -58,6 +61,19 @@ func TestMergeGroupSelectiveDiff(t *testing.T) {
 	lint := readWorkflow(t, "lint-golang.yaml")
 	if !strings.Contains(lint, "github.event.merge_group.base_sha") {
 		t.Fatal("lint-golang.yaml does not lint new issues from merge_group.base_sha")
+	}
+
+	// A numeric 0 is falsy in Actions expressions, so `&& 0 || 1` always yields 1.
+	const quotedDepth = "github.event_name == 'merge_group' && '0' || '1'"
+	for _, name := range []string{
+		"check-consistency.yaml",
+		"check-license-headers.yaml",
+		"lint-golang.yaml",
+		"test-unit.yaml",
+	} {
+		if !strings.Contains(readWorkflow(t, name), quotedDepth) {
+			t.Errorf("%s fetch-depth does not quote 0 and 1", name)
+		}
 	}
 }
 
