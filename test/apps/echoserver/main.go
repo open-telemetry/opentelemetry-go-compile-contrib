@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -15,6 +16,8 @@ import (
 )
 
 var port = flag.String("port", "8080", "port to listen on")
+
+var errValidation = errors.New("name is required")
 
 func main() {
 	flag.Parse()
@@ -27,6 +30,9 @@ func main() {
 	e.HTTPErrorHandler = func(err error, c echo.Context) {
 		code := http.StatusInternalServerError
 		msg := err.Error()
+		if errors.Is(err, errValidation) {
+			code = http.StatusBadRequest
+		}
 		if he, ok := err.(*echo.HTTPError); ok {
 			if herr, ok := he.Internal.(*echo.HTTPError); ok {
 				he = herr
@@ -54,6 +60,11 @@ func main() {
 
 	e.GET("/returned-error", func(echo.Context) error {
 		return fmt.Errorf("handler returned error")
+	})
+
+	// A plain error that the custom handler above maps to 400.
+	e.GET("/validation-error", func(echo.Context) error {
+		return fmt.Errorf("validate request: %w", errValidation)
 	})
 
 	e.GET("/status/:code", func(c echo.Context) error {
