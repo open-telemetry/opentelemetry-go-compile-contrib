@@ -27,6 +27,14 @@ Traces conform to OpenTelemetry Database Semantic Conventions (`semconv/v1.37.0`
 
 On errors, the span records the error event, sets `error.type` and `db.response.status_code` (PostgreSQL `SQLSTATE` when a `*pgconn.PgError` is returned, or `error.type: "_OTHER"` otherwise), and sets span status to `Error` with the error description.
 
+## Metrics
+
+Every query, batch, copy from and prepare operation records `db.client.operation.duration`, a histogram in seconds with the bucket boundaries the database semantic conventions recommend (`0.001` to `10`). It is recorded whether or not the span is sampled, so latency percentiles do not depend on the trace sampler, and each measurement covers the same time as the operation's span.
+
+The attributes are those of the span without `db.query.text`, `db.collection.name` and `network.transport`, to keep the cardinality bounded: `db.system.name`, `db.operation.name`, and when known `db.namespace`, `server.address` and `server.port`. A failed operation adds `error.type` and `db.response.status_code`, set as on the span, and `pgx.ErrNoRows` is not treated as a failure. A batch is measured once, and counts as failed when one of its queries failed.
+
+Operations made through `database/sql` with `pgx/v5/stdlib` are measured by the `database/sql` instrumentation instead, so they are not counted twice.
+
 ### Query Sanitization
 
 By default, literal values (single-quoted strings, dollar-quoted strings, and numeric literals) in queries are replaced with `?` to prevent exporting sensitive data (such as passwords or personal identifiable information) in telemetry spans. Positional parameter placeholders (e.g. `$1`, `$2`) are preserved.
