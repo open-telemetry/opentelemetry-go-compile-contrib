@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -385,4 +386,57 @@ func TestRouteHTTP_ConcurrentRequests(t *testing.T) {
 		assert.Equal(t, "GET /items/{id}", s.Name())
 		assert.Equal(t, "/items/{id}", spanAttrsMap(s)["http.route"])
 	}
+}
+
+type countingSpan struct {
+	trace.Span
+	setNameCalls atomic.Int32
+}
+
+func (s *countingSpan) SetName(name string) {
+	s.setNameCalls.Add(1)
+	s.Span.SetName(name)
+}
+
+func TestRouteHTTP_ConcurrentSharedRouteContext(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, rawSpan := tr.Start(context.Background(), http.MethodGet)
+	span := &countingSpan{Span: rawSpan}
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rootReq, rctx := newChiRequestWithContext(http.MethodGet, "/shared/42", span)
+	rootCtx := hooktest.NewMockHookContext(mx, rec, rootReq)
+	BeforeRouteHTTP(rootCtx, mx, rec, rootReq)
+	// Simulate a route match already recorded on the shared RouteContext.
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/shared/{id}")
+
+	const workers = 16
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range workers {
+		childReq := rootReq.Clone(rootReq.Context())
+		childCtx := hooktest.NewMockHookContext(mx, rec, childReq)
+		BeforeRouteHTTP(childCtx, mx, rec, childReq)
+		// Ensure prevLen < len(rctx.RoutePatterns) for every worker if it won the race.
+		if data, ok := childCtx.GetData().(*routeHookData); ok && data != nil {
+			data.prevLen = 0
+		}
+		wg.Go(func() {
+			<-start
+			AfterRouteHTTP(childCtx)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	AfterRouteHTTP(rootCtx)
+	_, stillStored := activeRoutes.Load(rctx)
+	assert.False(t, stillStored, "root AfterRouteHTTP must clean up activeRoutes entry")
+
+	rawSpan.End()
+	require.Len(t, sr.Ended(), 1)
+	assert.Equal(t, int32(1), span.setNameCalls.Load(), "route resolution must update the span exactly once")
+	assert.Equal(t, "GET /shared/{id}", sr.Ended()[0].Name())
+	assert.Equal(t, "/shared/{id}", spanAttrsMap(sr.Ended()[0])["http.route"])
 }
