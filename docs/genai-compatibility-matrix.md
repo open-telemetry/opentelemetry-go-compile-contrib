@@ -62,22 +62,22 @@ because the event stream is not accumulated.
 
 ### google.golang.org/genai
 
-One module (`otelcgenai`), built against v0.1.0.
+One module (`otelcgenai`), built against v1.66.0. The rule declares a minimum library version of v1.0.0.
 
 | | |
 | --- | --- |
 | Registry group | `gemini.inference.client` in `model/gen-ai/spans.yaml` |
-| Entry point | `NewClient`, via an `after` hook that wraps the resolved HTTP client's transport |
+| Entry point | `NewClient`, via `before`/`after` hooks that shallow-copy a caller-supplied `*http.Client` and wrap the resolved HTTP client's transport |
 | Transport | Bounded HTTP client transport (`http.RoundTripper`) |
-| Operations | `generate_content` (`generateContent`), `stream_generate_content` (`streamGenerateContent`) |
-| Request attributes | `gen_ai.system`, `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.provider.name`, `gen_ai.request.temperature`, `gen_ai.request.top_p`, `gen_ai.request.max_tokens`, `gen_ai.request.stop_sequences` |
+| Operations | `chat` (`generateContent` and `streamGenerateContent`) |
+| Request attributes | `gen_ai.system`, `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.provider.name`, `gen_ai.request.max_tokens`, `gen_ai.request.temperature`, `gen_ai.request.top_p`, `gen_ai.request.top_k`, `gen_ai.request.is_stream` (on streaming/SSE calls) |
 | Response attributes | `gen_ai.response.id`, `gen_ai.response.model`, `gen_ai.response.finish_reasons` |
-| Usage | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` (from `promptTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, and `totalTokenCount`) |
-| Streaming | Supported for `streamGenerateContent`. Usage attributes and finish reasons are read from the terminal SSE chunk |
+| Usage | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` (from `promptTokenCount`, `candidatesTokenCount` + `thoughtsTokenCount`, and `totalTokenCount` with `input + output` fallback) |
+| Streaming | Supported for `streamGenerateContent`. Sets `gen_ai.request.is_stream`; usage comes from the latest chunk, finish reasons per candidate, and the span stays open until stream completion or close |
 | Tool / function calls | Not mapped to attributes today |
-| Metrics | `gen_ai.client.operation.duration` (histogram, seconds) |
-| Content capture | Off by default. With `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, prompts and completions are emitted as `gen_ai.content.prompt` / `gen_ai.content.completion` events |
-| Known gaps | Responses exceeding the bounded reader limit (4 MB) omit response attributes |
+| Metrics | None (trace-only; no metrics are recorded) |
+| Content capture | Not implemented. Content is never captured, including when `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` is enabled |
+| Known gaps | `countTokens`, `embedContent`, and other model RPCs pass through uninstrumented; responses or stream events exceeding the 4 MB cap omit response attributes |
 
 ## Registry conformance gaps
 
@@ -93,9 +93,10 @@ work items, not new conventions.
   Correcting these changes attribute values users may already query on, so it belongs in release
   notes.
 * **`gen_ai.usage.total_tokens`.** OpenAI reads it from the response; Anthropic computes input
-  plus output. The registry defines one attribute, so the derivation belongs in shared code rather
-  than in each provider.
-* **Tool and function calls.** Declared in the registry but not emitted by either module today.
+  plus output; Gemini uses `totalTokenCount` when present and derives input plus output otherwise.
+  The registry defines one attribute, so the derivation belongs in shared code rather than in each
+  provider.
+* **Tool and function calls.** Declared in the registry but not emitted by any module today.
 
 ## Planned targets
 
