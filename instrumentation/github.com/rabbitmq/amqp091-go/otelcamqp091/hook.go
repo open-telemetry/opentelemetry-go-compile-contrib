@@ -65,20 +65,23 @@ func initInstrumentation() {
 }
 
 func parentContext(ch *amqp.Channel) context.Context {
+	base := context.Background()
 	if ch != nil {
 		if v, ok := publishParents.LoadAndDelete(ch); ok {
 			if p, isParent := v.(*publishParent); isParent && p != nil && p.ctx != nil {
-				if span := trace.SpanFromContext(p.ctx); span.SpanContext().IsValid() {
-					return p.ctx
-				}
+				base = p.ctx
 			}
 		}
 	}
-	ctx := context.Background()
-	if span := runtime.GetSpanFromGLS(); span != nil && span.SpanContext().IsValid() {
-		return trace.ContextWithSpan(ctx, span)
+	if span := trace.SpanFromContext(base); span.SpanContext().IsValid() {
+		return base
 	}
-	return ctx
+	if !runtime.IsGLSFallbackDisabled(base) {
+		if span := runtime.GetSpanFromGLS(); span != nil && span.SpanContext().IsValid() {
+			return trace.ContextWithSpan(base, span)
+		}
+	}
+	return base
 }
 
 func startSpan(ctx context.Context, req semconv.Request, kind trace.SpanKind) (context.Context, trace.Span) {
