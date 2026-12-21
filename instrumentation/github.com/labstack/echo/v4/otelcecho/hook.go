@@ -23,6 +23,9 @@ const (
 	routeSetKey       = "otel.echo.route.set"
 	errRecordedKey    = "otel.echo.err.recorded"
 	handlerWrappedKey = "otel.echo.handler.wrapped"
+	// errFinishKey holds a func that the code otelc.yaml injects after Echo
+	// calls its HTTPErrorHandler runs. The string must match otelc.yaml.
+	errFinishKey = "otel.echo.err.finish"
 )
 
 // AfterFind runs after (*Router).Find. The router has set Context.Path()
@@ -112,7 +115,9 @@ func wrapHandler(c echo.Context) {
 // returned, for example 400 for a validation error. So when the response is
 // not committed yet, the decision is deferred to Response.Before, which runs
 // once the final status is set. The callback list is reset for every request,
-// so nothing is shared between requests.
+// so nothing is shared between requests. If the error handler writes nothing,
+// Response.Before never runs and net/http sends an implicit 200, so the error
+// is recorded once the error handler returns instead.
 func recordRequestError(c echo.Context, err error) {
 	if err == nil || c == nil || c.Request() == nil {
 		return
@@ -142,6 +147,11 @@ func recordRequestError(c echo.Context, err error) {
 	}
 	resp.Before(func() {
 		if !isClientErrorStatus(resp.Status) {
+			setSpanError(span, err)
+		}
+	})
+	c.Set(errFinishKey, func() {
+		if !resp.Committed {
 			setSpanError(span, err)
 		}
 	})

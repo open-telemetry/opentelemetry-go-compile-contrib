@@ -95,6 +95,17 @@ func TestEchoServer(t *testing.T) {
 			},
 		},
 		{
+			name:       "error a custom handler writes nothing for is recorded",
+			method:     http.MethodGet,
+			path:       "/ignored-error",
+			wantStatus: http.StatusOK,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, ptrace.StatusCodeError, span.Status().Code(),
+					"an error answered with an implicit 200 must set the span status to Error")
+				assert.Equal(t, 1, span.Events().Len(), "the error must be recorded as an exception event")
+			},
+		},
+		{
 			name:       "method not allowed keeps plain method as span name",
 			method:     http.MethodPost,
 			path:       "/hello/OpenTelemetry",

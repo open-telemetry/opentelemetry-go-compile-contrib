@@ -609,6 +609,52 @@ func TestBeforeError_CustomErrorHandler4xxLeavesStatusUnset(t *testing.T) {
 	assert.Empty(t, sr.Ended()[0].Events())
 }
 
+// finishAfterErrorHandler does what the code otelc.yaml injects after Echo
+// calls its HTTPErrorHandler does.
+func finishAfterErrorHandler(c echo.Context) {
+	if finish, ok := c.Get(errFinishKey).(func()); ok {
+		c.Set(errFinishKey, nil)
+		finish()
+	}
+}
+
+func TestRecordRequestError_NoOpCustomErrorHandlerRecordsError(t *testing.T) {
+	for _, viaContextError := range []bool{false, true} {
+		t.Run(fmt.Sprintf("context_error_%t", viaContextError), func(t *testing.T) {
+			sr, tr := setupContextTracer(t)
+			_, span := tr.Start(context.Background(), "POST")
+
+			e := echo.New()
+			e.HTTPErrorHandler = func(error, echo.Context) {}
+			e.POST("/users", func(c echo.Context) error {
+				err := fmt.Errorf("validate user: %w", errValidation)
+				if !viaContextError {
+					return err
+				}
+				BeforeError(hooktest.NewMockHookContext(c), c, err)
+				c.Error(err)
+				finishAfterErrorHandler(c)
+				return nil
+			})
+
+			c := findRoute(e, http.MethodPost, "/users", span)
+			if err := c.Handler()(c); err != nil {
+				e.HTTPErrorHandler(err, c)
+				finishAfterErrorHandler(c)
+			}
+			// A second run, as when both injection points see the error, is a no-op.
+			finishAfterErrorHandler(c)
+			span.End()
+
+			require.False(t, c.Response().Committed)
+			require.Len(t, sr.Ended(), 1)
+			ended := sr.Ended()[0]
+			assert.Equal(t, codes.Error, ended.Status().Code)
+			assert.Len(t, ended.Events(), 1)
+		})
+	}
+}
+
 func TestRecordRequestError_AlreadyCommittedResponse(t *testing.T) {
 	tests := []struct {
 		name       string
