@@ -247,12 +247,30 @@ func AfterServeHTTP(ictx hook.HookContext) {
 	}
 }
 
+// BeforeMuxServeHTTP runs before (*http.ServeMux).ServeHTTP and enters a
+// routing scope on the request context so deeper nested routers take
+// precedence over enclosing ones.
+func BeforeMuxServeHTTP(ictx hook.HookContext, _ *http.ServeMux, _ http.ResponseWriter, r *http.Request) {
+	if !runtime.Ready() || !serverEnabler.Enable() || ictx == nil || r == nil {
+		return
+	}
+	ictx.SetData(r)
+	httpsemconv.EnterServerRoute(r.Context())
+}
+
 // AfterMuxServeHTTP runs after (*http.ServeMux).ServeHTTP returns. Because
 // nested ServeMux handlers unwind from inner to outer, recording the matched
-// pattern here ensures the innermost matched pattern wins and survives
-// request copies made by middleware such as http.StripPrefix or r.WithContext.
+// pattern at the active nesting depth ensures the deepest matched pattern
+// wins and survives request copies made by middleware such as
+// http.StripPrefix or r.WithContext.
 func AfterMuxServeHTTP(ictx hook.HookContext) {
-	if !runtime.Ready() || !serverEnabler.Enable() || ictx == nil {
+	if !runtime.Ready() || ictx == nil {
+		return
+	}
+	if req, ok := ictx.GetData().(*http.Request); ok && req != nil {
+		defer httpsemconv.LeaveServerRoute(req.Context())
+	}
+	if !serverEnabler.Enable() {
 		return
 	}
 	r, ok := ictx.GetParam(requestIndex).(*http.Request)

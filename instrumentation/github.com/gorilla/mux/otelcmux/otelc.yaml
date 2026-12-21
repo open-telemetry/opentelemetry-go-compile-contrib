@@ -1,5 +1,17 @@
 version: "v1.2.0"
 
+mux_serve_http_hook:
+  target: github.com/gorilla/mux
+  version: v1.8.0
+  where:
+    func: ServeHTTP
+    recv: "*Router"
+  do:
+    - inject_hooks:
+        before: BeforeServeHTTP
+        after: AfterServeHTTP
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gorilla/mux/otelcmux"
+
 mux_router_match_hook:
   target: github.com/gorilla/mux
   version: v1.8.0

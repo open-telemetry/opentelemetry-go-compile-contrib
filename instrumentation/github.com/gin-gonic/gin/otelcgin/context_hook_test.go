@@ -450,3 +450,34 @@ func TestBeforeNext_RecordsRouteOnServerRouteHolder(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/g/users/:id", got)
 }
+
+func TestBeforeNext_InnerDeeperRouteOverridesOuterGin(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ictx := hooktest.NewMockHookContext(c)
+		BeforeNext(ictx, c)
+		c.Next()
+		AfterNext(ictx)
+	})
+	r.Any("/proxy/*path", func(c *gin.Context) {
+		// Simulate an inner ServeMux resolved while inside the Gin handler.
+		httpsemconv.EnterServerRoute(c.Request.Context())
+		httpsemconv.SetServerRoute(c.Request.Context(), "/proxy/orders/{id}")
+		httpsemconv.LeaveServerRoute(c.Request.Context())
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/proxy/orders/9", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/proxy/orders/{id}", got)
+}

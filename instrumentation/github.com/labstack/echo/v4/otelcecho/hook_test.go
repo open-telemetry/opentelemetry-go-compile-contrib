@@ -529,3 +529,51 @@ func TestAfterFind_RecordsRouteOnServerRouteHolder(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/e/items/:id", got)
 }
+
+func TestServeHTTP_InnerDeeperRouteOverridesOuterEcho(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	e := echo.New()
+	e.GET("/e/*", func(c echo.Context) error {
+		// AfterFind resolved Echo's outer route before invoking the handler.
+		AfterFind(hooktest.NewMockHookContext(c))
+		// Inner ServeMux runs inside Echo's handler at a deeper nesting depth.
+		httpsemconv.EnterServerRoute(c.Request().Context())
+		httpsemconv.SetServerRoute(c.Request().Context(), "/e/items/{id}")
+		httpsemconv.LeaveServerRoute(c.Request().Context())
+		return c.NoContent(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(e, rec, req)
+	BeforeServeHTTP(serveCtx, e, rec, req)
+	e.ServeHTTP(rec, req)
+	AfterServeHTTP(serveCtx)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/e/items/{id}", got)
+}
+
+func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
+	assert.NotPanics(t, func() {
+		BeforeServeHTTP(nil, nil, nil, nil)
+		BeforeServeHTTP(hooktest.NewMockHookContext(), nil, nil, nil)
+		AfterServeHTTP(nil)
+		AfterServeHTTP(hooktest.NewMockHookContext())
+	})
+
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "echo")
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(e, rec, req)
+	BeforeServeHTTP(serveCtx, e, rec, req)
+	AfterServeHTTP(serveCtx)
+}

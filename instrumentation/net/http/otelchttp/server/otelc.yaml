@@ -18,5 +18,6 @@ servemux_hook:
     recv: "*ServeMux"
   do:
     - inject_hooks:
+        before: BeforeMuxServeHTTP
         after: AfterMuxServeHTTP
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"

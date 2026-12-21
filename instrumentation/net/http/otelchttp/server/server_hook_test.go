@@ -807,15 +807,19 @@ func TestServeHTTP_NestedServeMuxPreservesInnerRoute(t *testing.T) {
 	// request with r.WithContext before dispatching to an inner ServeMux.
 	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
 	require.True(t, ok)
+	outerMuxCtx := hooktest.NewMockHookContext(nil, nil, serverReq)
+	BeforeMuxServeHTTP(outerMuxCtx, nil, nil, serverReq)
 	serverReq.Pattern = "/mw/"
 
 	type ctxKey struct{}
 	innerReq := serverReq.WithContext(context.WithValue(serverReq.Context(), ctxKey{}, "req-id"))
+	innerMuxCtx := hooktest.NewMockHookContext(nil, nil, innerReq)
+	BeforeMuxServeHTTP(innerMuxCtx, nil, nil, innerReq)
 	innerReq.Pattern = "GET /mw/orders/{id}"
 
 	// Inner ServeMux unwinds before outer ServeMux.
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, innerReq))
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterMuxServeHTTP(innerMuxCtx)
+	AfterMuxServeHTTP(outerMuxCtx)
 	AfterServeHTTP(serverCtx)
 
 	ended := sr.Ended()
@@ -847,15 +851,19 @@ func TestServeHTTP_StripPrefixPreservesInnerRoute(t *testing.T) {
 
 	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
 	require.True(t, ok)
+	outerMuxCtx := hooktest.NewMockHookContext(nil, nil, serverReq)
+	BeforeMuxServeHTTP(outerMuxCtx, nil, nil, serverReq)
 	serverReq.Pattern = "/v2/"
 
 	// http.StripPrefix copies the request and strips the prefix before inner ServeMux.
 	innerReq := serverReq.Clone(serverReq.Context())
 	innerReq.URL.Path = "/items/3"
+	innerMuxCtx := hooktest.NewMockHookContext(nil, nil, innerReq)
+	BeforeMuxServeHTTP(innerMuxCtx, nil, nil, innerReq)
 	innerReq.Pattern = "GET /items/{id}"
 
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, innerReq))
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterMuxServeHTTP(innerMuxCtx)
+	AfterMuxServeHTTP(outerMuxCtx)
 	AfterServeHTTP(serverCtx)
 
 	ended := sr.Ended()
@@ -879,13 +887,17 @@ func TestServeHTTP_InnerUnmatchedFallsBackToOuterRoute(t *testing.T) {
 
 	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
 	require.True(t, ok)
+	outerMuxCtx := hooktest.NewMockHookContext(nil, nil, serverReq)
+	BeforeMuxServeHTTP(outerMuxCtx, nil, nil, serverReq)
 	serverReq.Pattern = "/mw/"
 
 	innerReq := serverReq.Clone(serverReq.Context())
+	innerMuxCtx := hooktest.NewMockHookContext(nil, nil, innerReq)
+	BeforeMuxServeHTTP(innerMuxCtx, nil, nil, innerReq)
 	innerReq.Pattern = "" // unmatched 404 in inner mux
 
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, innerReq))
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterMuxServeHTTP(innerMuxCtx)
+	AfterMuxServeHTTP(outerMuxCtx)
 	AfterServeHTTP(serverCtx)
 
 	ended := sr.Ended()
@@ -909,13 +921,17 @@ func TestServeHTTP_FrameworkRouteNotOverwrittenByOuterServeMux(t *testing.T) {
 
 	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
 	require.True(t, ok)
+	outerMuxCtx := hooktest.NewMockHookContext(nil, nil, serverReq)
+	BeforeMuxServeHTTP(outerMuxCtx, nil, nil, serverReq)
 	serverReq.Pattern = "/g/"
 
 	// Simulate an inner framework router (e.g. Gin, Echo, Chi, Mux) resolving its route.
+	httpsemconv.EnterServerRoute(serverReq.Context())
 	httpsemconv.SetServerRoute(serverReq.Context(), "/g/users/:id")
+	httpsemconv.LeaveServerRoute(serverReq.Context())
 
 	// Outer ServeMux finishes afterwards and must not overwrite the framework route.
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterMuxServeHTTP(outerMuxCtx)
 	AfterServeHTTP(serverCtx)
 
 	ended := sr.Ended()
@@ -935,8 +951,55 @@ func TestServeHTTP_FrameworkRouteNotOverwrittenByOuterServeMux(t *testing.T) {
 	assert.Equal(t, "/g/users/:id", metricRoute)
 }
 
+func TestServeHTTP_OuterFrameworkPreRouteOverriddenByInnerServeMux(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	outerReq := httptest.NewRequest(http.MethodGet, "http://example.com/proxy/orders/9", nil)
+	serverCtx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(serverCtx, nil, httptest.NewRecorder(), outerReq)
+
+	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
+	require.True(t, ok)
+
+	// Simulate an outer framework (e.g. Gin, Echo, Gorilla Mux) recording its
+	// wildcard route before dispatching to its child handler.
+	httpsemconv.EnterServerRoute(serverReq.Context())
+	httpsemconv.SetServerRoute(serverReq.Context(), "/proxy/*path")
+
+	// Child handler dispatches to an inner ServeMux, which resolves a deeper route.
+	innerReq := serverReq.Clone(serverReq.Context())
+	innerMuxCtx := hooktest.NewMockHookContext(nil, nil, innerReq)
+	BeforeMuxServeHTTP(innerMuxCtx, nil, nil, innerReq)
+	innerReq.Pattern = "GET /proxy/orders/{id}"
+	AfterMuxServeHTTP(innerMuxCtx)
+
+	httpsemconv.LeaveServerRoute(serverReq.Context())
+	AfterServeHTTP(serverCtx)
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "GET /proxy/orders/{id}", ended[0].Name())
+
+	var gotRoute string
+	for _, a := range ended[0].Attributes() {
+		if a.Key == semconv.HTTPRouteKey {
+			gotRoute = a.Value.AsString()
+		}
+	}
+	assert.Equal(t, "/proxy/orders/{id}", gotRoute)
+
+	metricRoute, hasMetricRoute := collectDurationRoute(t, reader)
+	require.True(t, hasMetricRoute)
+	assert.Equal(t, "/proxy/orders/{id}", metricRoute)
+}
+
 func TestAfterMuxServeHTTP_DisabledAndNilSafe(t *testing.T) {
 	assert.NotPanics(t, func() {
+		BeforeMuxServeHTTP(nil, nil, nil, nil)
+		BeforeMuxServeHTTP(hooktest.NewMockHookContext(), nil, nil, nil)
 		AfterMuxServeHTTP(nil)
 		AfterMuxServeHTTP(hooktest.NewMockHookContext())
 	})
@@ -946,7 +1009,9 @@ func TestAfterMuxServeHTTP_DisabledAndNilSafe(t *testing.T) {
 	req = req.WithContext(httpsemconv.WithServerRoute(req.Context()))
 	req.Pattern = "GET /x"
 
-	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, req))
+	muxCtx := hooktest.NewMockHookContext(nil, nil, req)
+	BeforeMuxServeHTTP(muxCtx, nil, nil, req)
+	AfterMuxServeHTTP(muxCtx)
 	_, resolved := httpsemconv.ServerRoute(req.Context())
 	assert.False(t, resolved)
 }

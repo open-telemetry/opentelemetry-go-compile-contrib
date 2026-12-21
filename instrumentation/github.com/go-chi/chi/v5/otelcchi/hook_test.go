@@ -464,3 +464,30 @@ func TestRouteHTTP_RecordsRouteOnServerRouteHolder(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/c/items/{id}", got)
 }
+
+func TestRouteHTTP_InnerDeeperRoutePreserved(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	req := httptest.NewRequest(http.MethodGet, "/c/items/8", nil).
+		WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+
+	ictx := hooktest.NewMockHookContext(mx, rec, req)
+	BeforeRouteHTTP(ictx, mx, rec, req)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/c/*")
+
+	httpsemconv.EnterServerRoute(req.Context())
+	httpsemconv.SetServerRoute(req.Context(), "/items/{id}")
+	httpsemconv.LeaveServerRoute(req.Context())
+
+	AfterRouteHTTP(ictx)
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/items/{id}", got)
+}

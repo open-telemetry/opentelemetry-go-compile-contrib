@@ -4,6 +4,7 @@
 package server
 
 import (
+	"net/http"
 	"reflect"
 
 	"github.com/labstack/echo/v4"
@@ -23,6 +24,28 @@ const (
 	errRecordedKey    = "otel.echo.err.recorded"
 	handlerWrappedKey = "otel.echo.handler.wrapped"
 )
+
+// BeforeServeHTTP runs before (*Echo).ServeHTTP and enters a routing scope on
+// the request context so deeper nested routers take precedence over Echo's
+// outer route.
+func BeforeServeHTTP(ictx hook.HookContext, _ *echo.Echo, _ http.ResponseWriter, r *http.Request) {
+	if !runtime.Ready() || !enabler.Enable() || ictx == nil || r == nil {
+		return
+	}
+	ictx.SetData(r)
+	httpsemconv.EnterServerRoute(r.Context())
+}
+
+// AfterServeHTTP runs after (*Echo).ServeHTTP and exits the routing scope
+// entered by BeforeServeHTTP.
+func AfterServeHTTP(ictx hook.HookContext) {
+	if !runtime.Ready() || ictx == nil {
+		return
+	}
+	if r, ok := ictx.GetData().(*http.Request); ok && r != nil {
+		httpsemconv.LeaveServerRoute(r.Context())
+	}
+}
 
 // AfterFind runs after (*Router).Find. The router has set Context.Path()
 // to the matched template, or left it empty when nothing matched.
