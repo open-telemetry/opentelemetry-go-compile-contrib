@@ -750,3 +750,41 @@ func TestParentContext_GLSFallbackPreservesBaggageAndRespectsWithoutGLSFallback(
 
 	require.Empty(t, sr.Ended())
 }
+
+func TestExtractContext_ExtractsTraceAndBaggage(t *testing.T) {
+	setupTest(t)
+	propagator = propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	)
+
+	const (
+		traceID = "0af7651916cd43dd8448eb211c80319c"
+		spanID  = "b7ad6b7169203331"
+	)
+	d := amqp.Delivery{
+		Headers: amqp.Table{
+			"traceparent": "00-" + traceID + "-" + spanID + "-01",
+			"tracestate":  "vendor=v1",
+			"baggage":     "tenant=acme",
+		},
+	}
+
+	ctx := ExtractContext(d)
+	sc := trace.SpanContextFromContext(ctx)
+	require.True(t, sc.IsValid())
+	assert.True(t, sc.IsRemote())
+	assert.Equal(t, traceID, sc.TraceID().String())
+	assert.Equal(t, spanID, sc.SpanID().String())
+	assert.Equal(t, "v1", sc.TraceState().Get("vendor"))
+	assert.Equal(t, "acme", baggage.FromContext(ctx).Member("tenant").Value())
+	assert.True(t, runtime.IsGLSFallbackDisabled(ctx))
+}
+
+func TestExtractContext_NilHeadersDisablesGLSFallback(t *testing.T) {
+	setupTest(t)
+
+	ctx := ExtractContext(amqp.Delivery{})
+	assert.False(t, trace.SpanContextFromContext(ctx).IsValid())
+	assert.True(t, runtime.IsGLSFallbackDisabled(ctx))
+}
