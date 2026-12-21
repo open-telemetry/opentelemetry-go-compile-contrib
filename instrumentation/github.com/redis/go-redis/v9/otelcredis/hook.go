@@ -157,11 +157,27 @@ func (o *otelRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redi
 		defer span.End()
 
 		err := next(ctx, cmds)
-		if err != nil && !errors.Is(err, redis.Nil) {
-			recordRedisError(span, err)
+		if err != nil && span.IsRecording() {
+			if failure := pipelineFailure(err, cmds); failure != nil {
+				recordRedisError(span, failure)
+			}
 		}
 		return err
 	}
+}
+
+// go-redis returns the first command error, so a cache miss can hide a
+// later failure. Inspect results only in that case and preserve Exec's error.
+func pipelineFailure(err error, cmds []redis.Cmder) error {
+	if !errors.Is(err, redis.Nil) {
+		return err
+	}
+	for _, cmd := range cmds {
+		if cmdErr := cmd.Err(); cmdErr != nil && !errors.Is(cmdErr, redis.Nil) {
+			return cmdErr
+		}
+	}
+	return nil
 }
 
 func (o *otelRedisHook) DialHook(next redis.DialHook) redis.DialHook {
