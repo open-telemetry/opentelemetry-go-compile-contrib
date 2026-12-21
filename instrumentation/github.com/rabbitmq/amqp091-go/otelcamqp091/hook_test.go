@@ -12,6 +12,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -22,6 +23,7 @@ import (
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
 
 	amqprop "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/rabbitmq/amqp091-go/otelcamqp091/internal/propagation"
+	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
 func setupTest(t *testing.T) *tracetest.SpanRecorder {
@@ -679,4 +681,72 @@ func TestAfterPublishWithContext_KeepsALaterCallsParent(t *testing.T) {
 	require.Equal(t, []trace.SpanID{spanA.SpanContext().SpanID(), spanB.SpanContext().SpanID()}, parents)
 	_, ok := publishParents.Load(ch)
 	require.False(t, ok, "both calls must leave no stashed context behind")
+}
+
+func TestPublishWithContext_PreservesBaggageWithoutSpan(t *testing.T) {
+	sr := setupTest(t)
+	propagator = propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	)
+
+	member, err := baggage.NewMember("tenant", "acme")
+	require.NoError(t, err)
+	bag, err := baggage.New(member)
+	require.NoError(t, err)
+	ctx := baggage.ContextWithBaggage(context.Background(), bag)
+
+	ch := &amqp.Channel{}
+	msg := amqp.Publishing{Body: []byte("hello")}
+	pubCtx := hooktest.NewMockHookContext()
+	BeforePublishWithContext(pubCtx, ch, ctx, "orders", "k", false, false, msg)
+
+	confirmCtx := hooktest.NewMockHookContext(ch, "orders", "k", false, false, msg)
+	BeforePublishWithDeferredConfirm(confirmCtx, ch, "orders", "k", false, false, msg)
+
+	written, ok := confirmCtx.GetParam(publishMsgIndex).(amqp.Publishing)
+	require.True(t, ok)
+	carrier := amqprop.NewTableCarrier(&written.Headers)
+	assert.Equal(t, "tenant=acme", carrier.Get("baggage"))
+	assert.NotEmpty(t, carrier.Get("traceparent"))
+
+	AfterPublishWithDeferredConfirm(confirmCtx, nil, nil)
+	AfterPublishWithContext(pubCtx, nil)
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	assert.False(t, spans[0].Parent().IsValid(), "send span without parent span must be a root span")
+}
+
+func TestParentContext_GLSFallbackPreservesBaggageAndRespectsWithoutGLSFallback(t *testing.T) {
+	sr := setupTest(t)
+
+	_, glsSpan := tracer.Start(context.Background(), "gls-active")
+	t.Cleanup(func() {
+		glsSpan.End()
+		runtime.RegisterSpanFromGLSFunc(func() trace.Span { return nil })
+	})
+	runtime.RegisterSpanFromGLSFunc(func() trace.Span { return glsSpan })
+
+	member, err := baggage.NewMember("tenant", "acme")
+	require.NoError(t, err)
+	bag, err := baggage.New(member)
+	require.NoError(t, err)
+	bagCtx := baggage.ContextWithBaggage(context.Background(), bag)
+
+	ch := &amqp.Channel{}
+
+	// GLS fallback attaches the active GLS span onto base without dropping baggage.
+	stashPublishParent(bagCtx, ch)
+	got := parentContext(ch)
+	assert.Equal(t, glsSpan.SpanContext().SpanID(), trace.SpanFromContext(got).SpanContext().SpanID())
+	assert.Equal(t, "acme", baggage.FromContext(got).Member("tenant").Value())
+
+	// WithoutGLSFallback blocks the GLS span while still preserving baggage.
+	stashPublishParent(runtime.WithoutGLSFallback(bagCtx), ch)
+	gotNoGLS := parentContext(ch)
+	assert.False(t, trace.SpanFromContext(gotNoGLS).SpanContext().IsValid())
+	assert.Equal(t, "acme", baggage.FromContext(gotNoGLS).Member("tenant").Value())
+
+	require.Empty(t, sr.Ended())
 }
