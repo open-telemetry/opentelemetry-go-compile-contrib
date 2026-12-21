@@ -6,6 +6,7 @@ package server
 import (
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/go-chi/chi/v5"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
@@ -25,7 +26,7 @@ import (
 var activeRoutes sync.Map
 
 type routeState struct {
-	resolved bool
+	resolved atomic.Bool
 }
 
 type routeHookData struct {
@@ -92,10 +93,9 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 	if data.isRoot {
 		defer activeRoutes.Delete(data.rctx)
 	}
-	if data.state.resolved {
+	if !data.state.resolved.CompareAndSwap(false, true) {
 		return
 	}
-	data.state.resolved = true
 
 	if len(data.rctx.RoutePatterns) <= data.prevLen {
 		return
