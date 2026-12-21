@@ -31,7 +31,7 @@ On errors, the span records the error event, sets `error.type` and `db.response.
 
 Every query, batch, copy from and prepare operation records `db.client.operation.duration`, a histogram in seconds with the bucket boundaries the database semantic conventions recommend (`0.001` to `10`). It is recorded whether or not the span is sampled, so latency percentiles do not depend on the trace sampler, and each measurement covers the same time as the operation's span.
 
-The attributes are those of the span without `db.query.text`, `db.collection.name` and `network.transport`, to keep the cardinality bounded: `db.system.name`, `db.operation.name`, and when known `db.namespace`, `server.address` and `server.port`. A failed operation adds `error.type` and `db.response.status_code`, set as on the span, and `pgx.ErrNoRows` is not treated as a failure. A batch is measured once, and counts as failed when one of its queries failed.
+The attributes are those of the span without `db.query.text`, `db.collection.name` and `network.transport`, to keep the cardinality bounded: `db.system.name`, `db.operation.name`, and when known `db.namespace`, `server.address` and `server.port`. A failed operation adds `error.type` and `db.response.status_code`, set as on the span, and `pgx.ErrNoRows` is not treated as a failure. A batch is measured once, and counts as failed when one of its queries failed. Like the span, its `error.type` and `db.response.status_code` are those of the last error: the batch's own error if it ended with one, otherwise the last query that failed.
 
 Operations made through `database/sql` with `pgx/v5/stdlib` are measured by the `database/sql` instrumentation instead, so they are not counted twice.
 

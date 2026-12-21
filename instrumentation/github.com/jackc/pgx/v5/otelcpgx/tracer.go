@@ -285,9 +285,9 @@ func (*tracer) TraceBatchQuery(
 	if data.Err == nil || errors.Is(data.Err, pgx.ErrNoRows) {
 		return
 	}
-	if c.err == nil {
-		c.err = data.Err
-	}
+	// The last failed query sets the batch error, as it sets the span's
+	// error attributes, and it is kept whether or not the span is sampled.
+	c.err = data.Err
 	if c.span.IsRecording() {
 		recordSpanError(c.span, data.Err)
 	}

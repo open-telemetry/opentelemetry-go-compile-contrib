@@ -245,6 +245,41 @@ func TestBatchWithFailedQueryRecordsError(t *testing.T) {
 	assert.Equal(t, "23505", a["db.response.status_code"].AsString())
 }
 
+func TestBatchWithFailedQueriesRecordsLastError(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
+	sr, tr := setupTestTracer(t)
+	reader := setupMetrics(t)
+
+	// Two queries of the batch fail with distinct errors.
+	ctx := tr.TraceBatchStart(context.Background(), nil, pgx.TraceBatchStartData{})
+	tr.TraceBatchQuery(
+		ctx,
+		nil,
+		pgx.TraceBatchQueryData{SQL: "INSERT INTO items VALUES (1)", Err: &pgconn.PgError{Code: "23505"}},
+	)
+	tr.TraceBatchQuery(
+		ctx,
+		nil,
+		pgx.TraceBatchQueryData{SQL: "SELECT * FROM missing", Err: &pgconn.PgError{Code: "42P01"}},
+	)
+	tr.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{})
+
+	points := durationPoints(t, reader)
+	require.Len(t, points, 1)
+	a := pointAttrs(points[0])
+	assert.Equal(t, "42P01", a["error.type"].AsString(), "the metric carries the last error")
+	assert.Equal(t, "42P01", a["db.response.status_code"].AsString())
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	spanAttrs := map[attribute.Key]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		spanAttrs[kv.Key] = kv.Value
+	}
+	assert.Equal(t, a["error.type"], spanAttrs["error.type"], "the metric and the span agree on error.type")
+	assert.Equal(t, a["db.response.status_code"], spanAttrs["db.response.status_code"])
+}
+
 func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr := tracetest.NewSpanRecorder()
@@ -275,10 +310,16 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 
 	assert.Empty(t, sr.Ended(), "no span is sampled")
 	var total uint64
+	var batch map[attribute.Key]attribute.Value
 	for _, p := range durationPoints(t, reader) {
 		total += p.Count
+		if a := pointAttrs(p); a["db.operation.name"].AsString() == "BATCH" {
+			batch = a
+		}
 	}
 	assert.Equal(t, uint64(4), total, "every call is measured")
+	require.NotNil(t, batch, "the batch is measured")
+	assert.Equal(t, "_OTHER", batch["error.type"].AsString(), "a failed batch query is tracked without a sampled span")
 }
 
 func TestDisabledOrSuppressedRecordsNoDuration(t *testing.T) {
