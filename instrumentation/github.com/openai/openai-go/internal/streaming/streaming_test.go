@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 	"unicode/utf8"
 
@@ -64,7 +65,7 @@ func TestStreamingReader_OnDone(t *testing.T) {
 	body := io.NopCloser(bytes.NewReader([]byte(streamData)))
 
 	called := false
-	reader := NewStreamingReader(body, span, time.Now(), OpChat, false, 0, func() {
+	reader := NewStreamingReader(body, span, time.Now(), OpChat, false, 0, func(attribute.KeyValue) {
 		called = true
 	})
 
@@ -988,7 +989,7 @@ func TestStreamingReader_ConcurrentReadCloseIsRaceFree(t *testing.T) {
 		var doneCalls atomic.Int32
 		body := newIndexedChunkReader(32)
 		reader := NewStreamingReader(body, span, time.Now(), OpChat, true, ContentCaptureLimit,
-			func() { doneCalls.Add(1) })
+			func(attribute.KeyValue) { doneCalls.Add(1) })
 
 		start := make(chan struct{})
 		var wg sync.WaitGroup
@@ -1030,5 +1031,175 @@ func TestIndexedChunkReader_DeliversWholeChunks(t *testing.T) {
 			return
 		}
 		require.Equal(t, string(body.chunks[i]), string(buf[:n]), "chunk %d must arrive whole", i)
+	}
+}
+
+func TestParseResponsesRequestStructuredInput(t *testing.T) {
+	body := []byte(`{"model":"gpt-4.1","input":[
+		{"role":"user","content":[
+			{"type":"input_text","text":"Describe "},
+			{"type":"input_image","image_url":"https://example.com/image.png","detail":"auto"},
+			{"type":"input_text","text":"this image."}
+		]},
+		{"role":"user","content":[
+			{"type":"input_text","text":"Summarize "},
+			{"type":"input_text","text":"` + strings.Repeat("é", ContentCaptureLimit) + `"}
+		]}
+	]}`)
+
+	_, _, prompts, err := ParseResponsesRequest(body, false)
+	require.NoError(t, err)
+	assert.Empty(t, prompts)
+
+	_, _, prompts, err = ParseResponsesRequest(body, true)
+	require.NoError(t, err)
+	require.Len(t, prompts, 2)
+	assert.Equal(t, "Describe this image.", prompts[0])
+	assert.True(t, strings.HasPrefix(prompts[1], "Summarize é"))
+	assert.True(t, strings.HasSuffix(prompts[1], truncatedContentSuffix))
+	assert.LessOrEqual(t, len(prompts[1]), ContentCaptureLimit)
+	assert.True(t, utf8.ValidString(prompts[1]))
+}
+
+func TestResponsesFunctionCallFirstToken(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+	defer span.End()
+	body := &indexedChunkReader{chunks: [][]byte{
+		[]byte(`data: {"type":"response.function_call_arguments.delta","delta":""}` + "\n\n"),
+		[]byte(`data: {"type":"response.function_call_arguments.delta","delta":"{"}` + "\n\n"),
+		[]byte(`data: {"type":"response.function_call_arguments.delta","delta":"}"}` + "\n\n"),
+		[]byte(`data: {"type":"response.completed","response":{"status":"completed"}}` + "\n\n"),
+	}}
+	start := time.Now()
+	reader := NewStreamingReader(body, span, start, OpResponses, true, ContentCaptureLimit)
+	buf := make([]byte, 256)
+	_, err := reader.Read(buf)
+	require.NoError(t, err)
+	assert.True(t, reader.first.IsZero())
+	_, err = reader.Read(buf)
+	require.NoError(t, err)
+	first := reader.first
+	require.False(t, first.IsZero())
+	_, err = io.Copy(io.Discard, reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	wantMicros := first.Sub(start).Microseconds()
+	assertInt64Attribute(t, spans[0].Attributes(), "gen_ai.response.time_to_first_token", wantMicros)
+	assert.Empty(t, spans[0].Events(), "tool arguments must stay out of captured completion text")
+}
+
+func TestResponsesStreamSkipsOversizedLine(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+	// A large tool result can span several Reads. Its bytes must reach the
+	// SDK and telemetry must resume at the next complete event.
+	data := "data: {\"type\":\"response.output_item.done\",\"item\":{\"output\":\"" +
+		strings.Repeat("x", 5<<20) + "\"}}\n\n" +
+		"data:{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_123\"}}\n\n"
+	reader := NewStreamingReader(io.NopCloser(strings.NewReader(data)), span, time.Now(), OpResponses, false, 0)
+	var received strings.Builder
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := reader.Read(buf)
+		received.Write(buf[:n])
+		require.LessOrEqual(t, reader.lineBuffer.Len(), 4<<20)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+	}
+	require.NoError(t, reader.Close())
+	require.Equal(t, data, received.String())
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := attribute.NewSet(spans[0].Attributes()...)
+	id, ok := attrs.Value("gen_ai.response.id")
+	require.True(t, ok)
+	assert.Equal(t, "resp_123", id.AsString())
+	assert.Equal(t, codes.Unset, spans[0].Status().Code)
+}
+
+func TestResponsesStreamCloseAfterOversizedItem(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+	defer span.End()
+	data := `data: {"type":"response.output_item.done","item":{"output":"` +
+		strings.Repeat("x", 5<<20) + "\"}}\n\n" +
+		`data: {"type":"response.output_text.delta","delta":"next"}` + "\n\n"
+	var errorType attribute.KeyValue
+	reader := NewStreamingReader(io.NopCloser(strings.NewReader(data)), span, time.Now(), OpResponses, false, 0,
+		func(value attribute.KeyValue) { errorType = value })
+
+	_, err := io.CopyN(io.Discard, reader, int64(len(data)))
+	require.NoError(t, err)
+	require.Empty(t, recorder.Ended())
+	require.NoError(t, reader.Close())
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, codes.Error, spans[0].Status().Code)
+	assertAttribute(t, spans[0].Attributes(), "error.type", "stream_aborted")
+	assert.Equal(t, attribute.String("error.type", "stream_aborted"), errorType)
+}
+
+func TestResponsesStreamOversizedTerminalLeavesStatusUnset(t *testing.T) {
+	data := "event: response.completed\ndata: " +
+		`{"type":"response.completed","response":{"id":"resp_123","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"` +
+		strings.Repeat("x", 5<<20) + `"}]}]}}` + "\n\n"
+
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		close   bool
+		want    codes.Code
+	}{
+		{name: "EOF", want: codes.Unset},
+		{name: "Close", close: true, want: codes.Unset},
+		{name: "transport error", readErr: io.ErrUnexpectedEOF, want: codes.Error},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			_, span := provider.Tracer("test").Start(t.Context(), "test-stream")
+
+			var body io.Reader = strings.NewReader(data)
+			if tc.readErr != nil {
+				body = io.MultiReader(body, iotest.ErrReader(tc.readErr))
+			}
+			var errorType attribute.KeyValue
+			reader := NewStreamingReader(io.NopCloser(body), span, time.Now(), OpResponses, false, 0,
+				func(value attribute.KeyValue) { errorType = value })
+			var received strings.Builder
+			if tc.close {
+				_, err := io.CopyN(&received, reader, int64(len(data)))
+				require.NoError(t, err)
+				require.Empty(t, recorder.Ended())
+			} else {
+				_, err := io.Copy(&received, reader)
+				require.ErrorIs(t, err, tc.readErr)
+			}
+			require.NoError(t, reader.Close())
+			require.Equal(t, data, received.String())
+
+			spans := recorder.Ended()
+			require.Len(t, spans, 1)
+			assert.Equal(t, tc.want, spans[0].Status().Code)
+			assertAttributeAbsent(t, spans[0].Attributes(), "gen_ai.response.id")
+			if tc.readErr == nil {
+				assertAttributeAbsent(t, spans[0].Attributes(), "error.type")
+				assert.False(t, errorType.Valid())
+			} else {
+				assertAttribute(t, spans[0].Attributes(), "error.type", errorType.Value.AsString())
+				assert.NotEqual(t, "stream_aborted", errorType.Value.AsString())
+			}
+		})
 	}
 }

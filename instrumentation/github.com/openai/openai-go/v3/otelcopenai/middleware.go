@@ -5,7 +5,6 @@ package v3
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -95,6 +94,7 @@ const (
 	opChat operationType = iota
 	opCompletion
 	opEmbedding
+	opResponses
 	opUnknown
 )
 
@@ -107,6 +107,9 @@ func classifyOperation(path string) operationType {
 	}
 	if strings.HasSuffix(path, "embeddings") {
 		return opEmbedding
+	}
+	if strings.HasSuffix(path, "/responses") {
+		return opResponses
 	}
 	return opUnknown
 }
@@ -123,7 +126,7 @@ var (
 
 func operationName(op operationType) string {
 	switch op {
-	case opChat:
+	case opChat, opResponses:
 		return "chat"
 	case opCompletion:
 		return "text_completion"
@@ -177,7 +180,7 @@ func otelMiddleware(
 		}
 
 		op := classifyOperation(req.URL.Path)
-		if op == opUnknown {
+		if op == opUnknown || (op == opResponses && req.Method != http.MethodPost) {
 			return next(req)
 		}
 
@@ -210,9 +213,14 @@ func otelMiddleware(
 				model, spanAttrs, prompts = parseCompletionRequest(bodyBytes, captureContent)
 			case opEmbedding:
 				model, spanAttrs = parseEmbeddingRequest(bodyBytes)
+			case opResponses:
+				model, spanAttrs, prompts, err = streaming.ParseResponsesRequest(bodyBytes, captureContent)
+				if err != nil {
+					return next(req)
+				}
 			}
 
-			if model == "" {
+			if model == "" && op != opResponses {
 				return next(req)
 			}
 		}
@@ -248,40 +256,40 @@ func otelMiddleware(
 		ctx = runtime.SuppressHTTPClientInstrumentation(ctx)
 		req = req.WithContext(ctx)
 
-		// Record the operation duration on every exit path below.
-		// For streaming responses, the duration metric is recorded when the stream
-		// finishes (mirroring the span lifetime) via newStreamingReader.
-		// errorAttrs carries error.type on error paths and is empty on success.
-		var errorAttrs []attribute.KeyValue
-		isStreaming := false
-		defer func() {
-			if isStreaming {
+		recordDuration := func(errorType attribute.KeyValue) {
+			if operationDuration == nil {
 				return
 			}
-			if operationDuration != nil {
-				attrs := slices.Concat(baseAttrs, errorAttrs)
-				operationDuration.Record(ctx, time.Since(start).Seconds(),
-					metric.WithAttributes(attrs...))
+			attrs := baseAttrs
+			if errorType.Valid() {
+				attrs = slices.Concat(attrs, []attribute.KeyValue{errorType})
+			}
+			operationDuration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attrs...))
+		}
+		var errorType attribute.KeyValue
+		isStreaming := false
+		defer func() {
+			if !isStreaming {
+				recordDuration(errorType)
 			}
 		}()
 
 		resp, err := next(req)
 		if err != nil {
-			errorTypeAttr := otelsemconv.ErrorType(err)
+			errorType = otelsemconv.ErrorType(err)
 			span.SetStatus(codes.Error, err.Error())
 			span.RecordError(err)
-			span.SetAttributes(errorTypeAttr)
+			span.SetAttributes(errorType)
 			span.End()
-			errorAttrs = []attribute.KeyValue{errorTypeAttr}
 			return resp, err
 		}
 
 		if resp.StatusCode >= 400 {
 			span.RecordError(errors.New(resp.Status))
 			span.SetStatus(codes.Error, resp.Status)
-			span.SetAttributes(otelsemconv.ErrorTypeKey.String(strconv.Itoa(resp.StatusCode)))
+			errorType = otelsemconv.ErrorTypeKey.String(strconv.Itoa(resp.StatusCode))
+			span.SetAttributes(errorType)
 			span.End()
-			errorAttrs = []attribute.KeyValue{otelsemconv.ErrorTypeKey.String(strconv.Itoa(resp.StatusCode))}
 			return resp, nil
 		}
 
@@ -290,15 +298,9 @@ func otelMiddleware(
 
 		if isStreaming {
 			span.SetAttributes(otelcconv.GenAIRequestIsStream(true))
-			resp.Body = newStreamingReader(resp.Body, span, start, op, captureContent, func() {
-				if operationDuration != nil {
-					attrs := slices.Concat(baseAttrs, errorAttrs)
-					operationDuration.Record(ctx, time.Since(start).Seconds(),
-						metric.WithAttributes(attrs...))
-				}
-			})
+			resp.Body = newStreamingReader(resp.Body, span, start, op, captureContent, recordDuration)
 		} else {
-			handleNonStreamingResponse(ctx, resp, span, start, op, captureContent)
+			errorType = handleNonStreamingResponse(resp, span, op, captureContent)
 		}
 
 		return resp, nil
@@ -306,27 +308,25 @@ func otelMiddleware(
 }
 
 func handleNonStreamingResponse(
-	_ context.Context,
 	resp *http.Response,
 	span trace.Span,
-	_ time.Time,
 	op operationType,
 	captureContent bool,
-) {
+) attribute.KeyValue {
 	defer span.End()
 
 	// Read a bounded preview for parsing, but reassemble the full body for callers.
 	bodyBytes, truncated, reassembledBody, err := readBounded(resp.Body, maxResponseBodySize)
 	resp.Body = reassembledBody
 	if err != nil {
-		return
+		return attribute.KeyValue{}
 	}
 	if truncated {
 		responseTruncatedWarnOnce[op].Do(func() {
 			logger.Warn("openai response body exceeded size cap, skipping response attributes",
 				"operation", operationName(op), "cap_bytes", maxResponseBodySize)
 		})
-		return
+		return attribute.KeyValue{}
 	}
 
 	switch op {
@@ -336,7 +336,10 @@ func handleNonStreamingResponse(
 		parseCompletionResponse(bodyBytes, span, captureContent)
 	case opEmbedding:
 		parseEmbeddingResponse(bodyBytes, span)
+	case opResponses:
+		return streaming.RecordResponsesResponse(bodyBytes, span, captureContent)
 	}
+	return attribute.KeyValue{}
 }
 
 func parseChatRequest(body []byte, captureContent bool) (string, []attribute.KeyValue, []string) {
