@@ -179,6 +179,16 @@ func BeforeRoundTrip(ictx hook.HookContext, transport *http.Transport, req *http
 		newReq.Header = req.Header.Clone()
 	}
 
+	// A forwarded or reused request may still carry the previous hop's
+	// propagation headers. Inject only writes the fields the new context has,
+	// so a stale tracestate would otherwise travel with this request's
+	// traceparent.
+	if len(newReq.Header) > 0 {
+		for _, f := range propagator.Fields() {
+			newReq.Header.Del(f)
+		}
+	}
+
 	// Inject trace context into the outgoing request's headers
 	propagator.Inject(ctx, propagation.HeaderCarrier(newReq.Header))
 
