@@ -141,8 +141,10 @@ func TestReadMessageParentPrecedence(t *testing.T) {
 	}{
 		{name: "explicit caller context without headers", wantParent: caller.SpanContext()},
 		{
-			name:       "valid message context takes precedence",
-			headers:    []kafka.Header{{Key: "traceparent", Value: []byte("00-11111111111111111111111111111111-2222222222222222-01")}},
+			name: "valid message context takes precedence",
+			headers: []kafka.Header{
+				{Key: "traceparent", Value: []byte("00-11111111111111111111111111111111-2222222222222222-01")},
+			},
 			wantParent: remote,
 		},
 		{
