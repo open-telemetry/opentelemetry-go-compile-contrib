@@ -896,10 +896,11 @@ func TestBeforeRoundTrip_ReplacesNonCanonicalForwardedTraceHeaders(t *testing.T)
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/ok", nil)
 	require.NoError(t, err)
-	req.Header["x-app"] = []string{"keep"}
-	req.Header["traceparent"] = []string{"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
-	req.Header["tracestate"] = []string{"vendor=old-hop"}
-	req.Header["BAGGAGE"] = []string{"tenant=old"}
+	rawReq := map[string][]string(req.Header)
+	rawReq["x-app"] = []string{"keep"}
+	rawReq["traceparent"] = []string{"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+	rawReq["tracestate"] = []string{"vendor=old-hop"}
+	rawReq["BAGGAGE"] = []string{"tenant=old"}
 
 	mockCtx := hooktest.NewMockHookContext()
 	BeforeRoundTrip(mockCtx, &http.Transport{}, req)
@@ -909,13 +910,14 @@ func TestBeforeRoundTrip_ReplacesNonCanonicalForwardedTraceHeaders(t *testing.T)
 	spans := sr.Started()
 	require.Len(t, spans, 1)
 
+	rawOut := map[string][]string(outReq.Header)
 	assert.Contains(t, outReq.Header.Get("Traceparent"), spans[0].SpanContext().SpanID().String())
-	assert.NotContains(t, outReq.Header, "traceparent")
-	assert.NotContains(t, outReq.Header, "tracestate")
-	assert.NotContains(t, outReq.Header, "BAGGAGE")
+	assert.NotContains(t, rawOut, "traceparent")
+	assert.NotContains(t, rawOut, "tracestate")
+	assert.NotContains(t, rawOut, "BAGGAGE")
 	assert.Empty(t, outReq.Header.Get("Tracestate"))
 	assert.Empty(t, outReq.Header.Get("Baggage"))
-	assert.Equal(t, []string{"keep"}, outReq.Header["x-app"])
-	assert.Equal(t, []string{"vendor=old-hop"}, req.Header["tracestate"])
-	assert.Equal(t, []string{"tenant=old"}, req.Header["BAGGAGE"])
+	assert.Equal(t, []string{"keep"}, rawOut["x-app"])
+	assert.Equal(t, []string{"vendor=old-hop"}, rawReq["tracestate"])
+	assert.Equal(t, []string{"tenant=old"}, rawReq["BAGGAGE"])
 }
