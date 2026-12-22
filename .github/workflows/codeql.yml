@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - 'release/v*.*.x'
+  merge_group:
   schedule:
     - cron: '25 23 * * 4' # weekly at 23:25 (UTC) on Thursday
   workflow_dispatch:
