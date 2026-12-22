@@ -63,13 +63,21 @@ follow-up.
 ### Manual consumer loops
 
 `amqp.Delivery` has no `Context()` field, so zero-code consumer loops do not
-receive the extracted producer context automatically. Use
-`amqp091.ExtractContext` when you want downstream spans or outbound calls to
-continue the producer trace and baggage:
+receive the extracted producer context automatically. Both this package and
+`github.com/rabbitmq/amqp091-go` declare `package amqp091`, so alias the
+import when calling `ExtractContext`:
 
 ```go
+import (
+	amqp "github.com/rabbitmq/amqp091-go"
+	otelcamqp091 "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/rabbitmq/amqp091-go/otelcamqp091"
+)
+
+// deliveries from (*amqp.Channel).Consume or ConsumeWithContext.
+// For (*amqp.Channel).Get, call otelcamqp091.ExtractContext(msg) directly.
+var deliveries <-chan amqp.Delivery
 for d := range deliveries {
-	ctx := amqp091.ExtractContext(d)
+	ctx := otelcamqp091.ExtractContext(d)
 	// Downstream spans and outbound calls using ctx continue the producer trace.
 }
 ```
