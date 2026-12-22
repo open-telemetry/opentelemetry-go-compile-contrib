@@ -132,7 +132,7 @@ func BeforeRequest(
 
 	sreq := semconv.Request{
 		Method:        req.Method,
-		Path:          req.URL.Path,
+		Path:          requestPath(req.URL),
 		ServerAddress: req.URL.Hostname(),
 		ServerPort:    serverPort(req.URL),
 	}
@@ -210,6 +210,16 @@ func AfterRequest(
 	}
 
 	logger.Debug("AfterRequest completed", "status", statusCode)
+}
+
+// requestPath returns the request path while keeping percent-encoded path
+// separators (such as %2F produced by stripe.FormatURLPath) intact so a single
+// caller-supplied identifier cannot inject extra path segments into templating.
+func requestPath(u *url.URL) string {
+	if u.RawPath != "" && u.EscapedPath() == u.RawPath {
+		return u.RawPath
+	}
+	return u.Path
 }
 
 // serverPort resolves the request's port, falling back to the scheme default so
