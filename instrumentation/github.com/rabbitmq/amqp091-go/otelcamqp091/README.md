@@ -60,6 +60,24 @@ spans.
 This instrumentation is trace-only. Ack, nack, and sent metrics are a
 follow-up.
 
+### Manual consumer loops
+
+`amqp.Delivery` has no `Context()` field, so zero-code consumer loops do not
+receive the extracted producer context automatically. Use
+`amqp091.ExtractContext` when you want downstream spans or outbound calls to
+continue the producer trace and baggage:
+
+```go
+for d := range deliveries {
+	ctx := amqp091.ExtractContext(d)
+	// Downstream spans and outbound calls using ctx continue the producer trace.
+}
+```
+
+The returned context disables the GLS fallback so a headerless delivery starts
+a new trace instead of inheriting an unrelated span from the consumer
+goroutine.
+
 ### Enable / disable
 
 ```bash

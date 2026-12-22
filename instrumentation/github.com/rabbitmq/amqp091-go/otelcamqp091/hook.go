@@ -394,6 +394,30 @@ func startDeliverySpan(
 	return d
 }
 
+// ExtractContext extracts the trace context and baggage from a RabbitMQ
+// delivery's headers and returns a context.Context carrying them.
+//
+// Use this with deliveries returned by (*amqp.Channel).Consume,
+// (*amqp.Channel).ConsumeWithContext, or (*amqp.Channel).Get to continue the
+// trace in downstream message-processing code:
+//
+//	for d := range deliveries {
+//		ctx := amqp091.ExtractContext(d)
+//		// spans created with ctx will be children of the producer span.
+//	}
+//
+// The returned context disables the GLS fallback so a headerless delivery
+// starts a new trace instead of inheriting an unrelated span from the
+// consumer goroutine.
+func ExtractContext(d amqp.Delivery) context.Context {
+	base := runtime.WithoutGLSFallback(context.Background())
+	if !runtime.Ready() {
+		return base
+	}
+	initInstrumentation()
+	return propagator.Extract(base, amqprop.NewTableCarrier(&d.Headers))
+}
+
 // -----------------------------------------------------------------------------
 // Settlement: Channel.Ack / Nack / Reject
 // -----------------------------------------------------------------------------
