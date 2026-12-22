@@ -481,3 +481,34 @@ func TestBeforeNext_InnerDeeperRouteOverridesOuterGin(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/proxy/orders/{id}", got)
 }
+
+func TestBeforeNext_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	httpsemconv.EnterServerRoute(ctx)
+	httpsemconv.SetServerRoute(ctx, "/outer/*")
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ictx := hooktest.NewMockHookContext(c)
+		BeforeNext(ictx, c)
+		c.Next()
+		AfterNext(ictx)
+	})
+	r.GET("/g/users/:id", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/g/users/5", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	httpsemconv.LeaveServerRoute(ctx)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/g/users/:id", got)
+}

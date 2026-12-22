@@ -491,3 +491,29 @@ func TestRouteHTTP_InnerDeeperRoutePreserved(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/items/{id}", got)
 }
+
+func TestRouteHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	httpsemconv.EnterServerRoute(ctx)
+	httpsemconv.SetServerRoute(ctx, "/outer/*")
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	req := httptest.NewRequest(http.MethodGet, "/c/items/8", nil).
+		WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+
+	ictx := hooktest.NewMockHookContext(mx, rec, req)
+	BeforeRouteHTTP(ictx, mx, rec, req)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/c/items/{id}")
+	AfterRouteHTTP(ictx)
+	httpsemconv.LeaveServerRoute(ctx)
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/c/items/{id}", got)
+}

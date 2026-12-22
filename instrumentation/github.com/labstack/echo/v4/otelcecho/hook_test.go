@@ -577,3 +577,32 @@ func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
 	BeforeServeHTTP(serveCtx, e, rec, req)
 	AfterServeHTTP(serveCtx)
 }
+
+func TestServeHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	httpsemconv.EnterServerRoute(ctx)
+	httpsemconv.SetServerRoute(ctx, "/outer/*")
+
+	e := echo.New()
+	e.GET("/e/items/:id", func(c echo.Context) error {
+		AfterFind(hooktest.NewMockHookContext(c))
+		return c.NoContent(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(e, rec, req)
+	BeforeServeHTTP(serveCtx, e, rec, req)
+	e.ServeHTTP(rec, req)
+	AfterServeHTTP(serveCtx)
+	httpsemconv.LeaveServerRoute(ctx)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/e/items/:id", got)
+}
