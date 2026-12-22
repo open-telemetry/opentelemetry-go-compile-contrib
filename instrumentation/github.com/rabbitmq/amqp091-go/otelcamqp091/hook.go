@@ -368,7 +368,10 @@ func startDeliverySpan(
 		Operation:       op,
 		MessageBodySize: len(d.Body),
 	}
-	parent := propagator.Extract(context.Background(), amqprop.NewTableCarrier(&d.Headers))
+	// The delivery's headers are its only parent. Consume reads deliveries on
+	// a goroutine it spawned, which inherits the caller's GLS span, so a
+	// headerless delivery would otherwise join that unrelated trace.
+	parent := ExtractContext(d)
 	_, span := startSpan(parent, req, trace.SpanKindConsumer)
 	if autoAck {
 		// Auto-ack span ends when the Delivery is read. See README.md.

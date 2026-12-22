@@ -74,6 +74,26 @@ func TestKafkaClient(t *testing.T) {
 		require.Equal(t, "0", attrs["messaging.destination.partition.id"])
 		require.Contains(t, attrs, "messaging.kafka.offset")
 	})
+
+	t.Run("HeaderlessReadUnderOpenSpan", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("KAFKA_BROKERS", strings.Join(brokers, ","))
+
+		// The app has no producer instrumentation, so the seeded message
+		// carries no trace headers.
+		out := f.Run("kafkaconsumer", "-topic=headerless", "-read-under-span")
+		require.Contains(t, out, "consumed message")
+
+		spawner := testutil.RequireSpan(t, f.Traces(),
+			func(s ptrace.Span) bool { return s.Name() == "spawner" },
+		)
+		receive := testutil.RequireSpan(t, f.Traces(),
+			func(s ptrace.Span) bool { return s.Kind() == ptrace.SpanKindConsumer },
+		)
+		require.True(t, receive.ParentSpanID().IsEmpty(), "a headerless message must start a new trace")
+		require.NotEqual(t, spawner.TraceID(), receive.TraceID(),
+			"a headerless message must not join the trace of the span that spawned the reader goroutine")
+	})
 }
 
 func startKafkaContainer(t *testing.T) []string {
