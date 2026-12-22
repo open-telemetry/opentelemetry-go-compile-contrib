@@ -27,6 +27,12 @@ func TestSplitHostPort(t *testing.T) {
 		{"IPv6 brackets", "[::1]", "::1", -1},
 		{"IPv6 brackets:port", "[::1]:8080", "::1", 8080},
 		{"port only", ":8080", "", 8080},
+		{"max valid port", "example.com:65535", "example.com", 65535},
+		{"port zero", "example.com:0", "example.com", 0},
+		{"empty port", "example.com:", "example.com", -1},
+		{"signed port", "example.com:+80", "example.com", -1},
+		{"port out of range", "example.com:70000", "example.com", -1},
+		{"unclosed IPv6 bracket", "[bad", "", -1},
 		{"empty", "", "", -1},
 	}
 
@@ -175,7 +181,7 @@ func TestRequestMethodAttrs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			method, original := requestMethodAttrs(tt.method)
+			method, original := RequestMethodAttrs(tt.method)
 			assert.Equal(t, "http.request.method", string(method.Key))
 			assert.Equal(t, tt.wantMethod, method.Value.AsString())
 			if tt.wantNoOriginal {
@@ -322,7 +328,28 @@ func TestRedactQuery(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, redactQuery(tt.rawQuery))
+			assert.Equal(t, tt.want, RedactQuery(tt.rawQuery))
+		})
+	}
+}
+
+func TestRedactQueryNoSensitiveKeysAllocatesNothing(t *testing.T) {
+	queries := []string{
+		"",
+		"color=blue&size=large",
+		"q=opentelemetry&page=2&limit=25",
+		"sig&color=blue",
+		"SIG=secret",
+		"x-amz-signature=secret",
+	}
+
+	for _, rawQuery := range queries {
+		t.Run(rawQuery, func(t *testing.T) {
+			allocs := testing.AllocsPerRun(100, func() {
+				_ = RedactQuery(rawQuery)
+			})
+			assert.Zero(t, allocs, "query %q must not allocate", rawQuery)
+			assert.Equal(t, rawQuery, RedactQuery(rawQuery))
 		})
 	}
 }
