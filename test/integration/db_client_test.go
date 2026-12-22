@@ -7,6 +7,7 @@ package test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -588,7 +589,10 @@ func requireRowsSpan(t *testing.T, td ptrace.Traces, query ptrace.Span, name str
 	require.Equal(t, ptrace.SpanKindInternal, s.Kind())
 	require.Equal(t, query.TraceID(), s.TraceID())
 	require.Equal(t, query.SpanID(), s.ParentSpanID(), "the rows span is a child of the query span")
-	require.GreaterOrEqual(t, s.StartTimestamp(), query.EndTimestamp(), "the read starts when the query returns")
+	// The SDK derives the query end from a monotonic duration, while the rows
+	// start is captured separately from the wall clock. Allow for clock rounding.
+	require.GreaterOrEqual(t, uint64(s.StartTimestamp())+uint64(time.Microsecond), uint64(query.EndTimestamp()),
+		"the read starts when the query returns")
 	require.GreaterOrEqual(t, s.EndTimestamp(), s.StartTimestamp())
 	testutil.RequireAttribute(t, s, string(semconv.DBResponseReturnedRowsKey), rows)
 	return s
