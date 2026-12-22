@@ -66,7 +66,7 @@ type call struct {
 	// db.query.text, db.collection.name and network.transport, to keep the
 	// cardinality bounded.
 	attrs []attribute.KeyValue
-	// err is the first error a query of a batch returned, see
+	// err is the last error a query of a batch returned, see
 	// TraceBatchQuery. It is used when the batch itself ends without one.
 	err error
 }
