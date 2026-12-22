@@ -23,6 +23,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func newEchoContextWithRoute(t *testing.T, method, routePattern, url string, span trace.Span) echo.Context {
@@ -503,4 +505,27 @@ func TestBeforeError_NonRecordingSpanSkipsRecording(t *testing.T) {
 	BeforeError(hooktest.NewMockHookContext(c), c, errors.New("should not be recorded"))
 
 	assert.Empty(t, sr.Ended())
+}
+
+func TestAfterFind_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	var captured echo.Context
+	e := echo.New()
+	e.GET("/e/items/:id", func(c echo.Context) error {
+		captured = c
+		return nil
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	e.ServeHTTP(httptest.NewRecorder(), req)
+	require.NotNil(t, captured)
+
+	AfterFind(hooktest.NewMockHookContext(captured))
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/e/items/:id", got)
 }

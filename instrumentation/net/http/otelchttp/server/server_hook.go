@@ -119,6 +119,7 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 
 	// Extract trace context from incoming request headers
 	ctx := propagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+	ctx = httpsemconv.WithServerRoute(ctx)
 
 	// Get trace attributes from semconv
 	attrs := httpsemconv.HTTPServerRequestTraceAttrs("", r)
@@ -178,15 +179,24 @@ func AfterServeHTTP(ictx hook.HookContext) {
 	span := data.span
 	defer span.End()
 
-	// ServeMux fills in r.Pattern on the same request after the span was created.
-	// Stays empty for routers that name the span themselves (gin, chi).
-	route := ""
-	if r, _ := ictx.GetParam(requestIndex).(*http.Request); r != nil {
+	// Inner routers (nested ServeMux, Gin, Echo, Chi, Mux) resolve their
+	// route before any enclosing ServeMux finishes and record it on the
+	// context's route holder, which survives r.WithContext / http.StripPrefix
+	// request copies. Fall back to r.Pattern when no route holder resolved one.
+	r, _ := ictx.GetParam(requestIndex).(*http.Request)
+	route, resolved := httpsemconv.ServerRoute(ctx)
+	if !resolved && r != nil {
 		route = httpsemconv.HTTPRoute(r.Pattern)
-		if route != "" && span.IsRecording() {
-			span.SetName(httpsemconv.HTTPServerSpanName(r.Method, route))
-			span.SetAttributes(httpsemconv.HTTPServerRoute(route))
+	}
+	if route != "" && span.IsRecording() {
+		method := ""
+		if r != nil {
+			method = r.Method
+		} else if data.req != nil {
+			method = data.req.Method
 		}
+		span.SetName(httpsemconv.HTTPServerSpanName(method, route))
+		span.SetAttributes(httpsemconv.HTTPServerRoute(route))
 	}
 
 	// Extract status code from wrapped ResponseWriter
@@ -234,5 +244,22 @@ func AfterServeHTTP(ictx hook.HookContext) {
 		logger.Debug("AfterServeHTTP called",
 			"status_code", statusCode,
 			"duration_ms", time.Since(data.start).Milliseconds())
+	}
+}
+
+// AfterMuxServeHTTP runs after (*http.ServeMux).ServeHTTP returns. Because
+// nested ServeMux handlers unwind from inner to outer, recording the matched
+// pattern here ensures the innermost matched pattern wins and survives
+// request copies made by middleware such as http.StripPrefix or r.WithContext.
+func AfterMuxServeHTTP(ictx hook.HookContext) {
+	if !runtime.Ready() || !serverEnabler.Enable() || ictx == nil {
+		return
+	}
+	r, ok := ictx.GetParam(requestIndex).(*http.Request)
+	if !ok || r == nil {
+		return
+	}
+	if route := httpsemconv.HTTPRoute(r.Pattern); route != "" {
+		httpsemconv.SetServerRoute(r.Context(), route)
 	}
 }

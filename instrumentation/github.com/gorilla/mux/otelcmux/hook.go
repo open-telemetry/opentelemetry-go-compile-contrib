@@ -118,6 +118,8 @@ func AfterMatch(ictx hook.HookContext, matched bool) {
 		return
 	}
 
+	httpsemconv.SetServerRoute(data.req.Context(), route)
+
 	span := trace.SpanFromContext(data.req.Context())
 	if !span.IsRecording() {
 		return

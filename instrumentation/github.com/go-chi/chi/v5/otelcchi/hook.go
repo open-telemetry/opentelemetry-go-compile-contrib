@@ -106,6 +106,8 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 		return
 	}
 
+	httpsemconv.SetServerRoute(data.req.Context(), route)
+
 	span := trace.SpanFromContext(data.req.Context())
 	if !span.IsRecording() {
 		return

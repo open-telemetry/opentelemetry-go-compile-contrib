@@ -22,6 +22,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func init() {
@@ -425,4 +427,26 @@ func TestAfterNext_StatusDependsOnResponseCode(t *testing.T) {
 			assert.Len(t, ended.Events(), tc.wantEvents)
 		})
 	}
+}
+
+func TestBeforeNext_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	var captured *gin.Context
+	r := gin.New()
+	r.GET("/g/users/:id", func(c *gin.Context) {
+		captured = c
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/g/users/5", nil).WithContext(ctx)
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	require.NotNil(t, captured)
+
+	BeforeNext(hooktest.NewMockHookContext(captured), captured)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/g/users/:id", got)
 }

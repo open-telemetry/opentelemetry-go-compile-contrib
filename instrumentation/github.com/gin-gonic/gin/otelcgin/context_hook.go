@@ -72,6 +72,8 @@ func BeforeNext(ictx hook.HookContext, c *gin.Context) {
 		return
 	}
 
+	httpsemconv.SetServerRoute(c.Request.Context(), route)
+
 	span := trace.SpanFromContext(c.Request.Context())
 	if !span.IsRecording() {
 		return

@@ -20,6 +20,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
@@ -485,4 +487,22 @@ func TestMatch_ConcurrentRequests(t *testing.T) {
 		assert.Equal(t, "GET /items/{id}", s.Name())
 		assert.Equal(t, "/items/{id}", spanAttrsMap(s)["http.route"])
 	}
+}
+
+func TestMatch_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	r := mux.NewRouter()
+	r.HandleFunc("/m/items/{id}", func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodGet)
+
+	req := httptest.NewRequest(http.MethodGet, "/m/items/8", nil).WithContext(ctx)
+	var match mux.RouteMatch
+	require.True(t, runHookedMatch(r, req, &match))
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/m/items/{id}", got)
 }

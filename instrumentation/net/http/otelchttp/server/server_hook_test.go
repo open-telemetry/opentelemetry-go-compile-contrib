@@ -28,6 +28,8 @@ import (
 
 	"go.opentelemetry.io/otelc/pkg/hook"
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func setupTestTracer(t *testing.T) (*tracetest.SpanRecorder, *sdktrace.TracerProvider) {
@@ -766,4 +768,185 @@ func TestServeHTTPSkipsOTELExporterRequests(t *testing.T) {
 	AfterServeHTTP(normalCtx)
 	require.Len(t, sr.Ended(), 1)
 	assert.Equal(t, len(exporterUserAgents), strings.Count(logBuf.String(), `"msg":"Skipping OTel exporter request"`))
+}
+
+func collectDurationRoute(t *testing.T, reader *sdkmetric.ManualReader) (string, bool) {
+	t.Helper()
+	var got metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &got))
+	for _, scope := range got.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "http.server.request.duration" {
+				continue
+			}
+			hist, ok := m.Data.(metricdata.Histogram[float64])
+			require.True(t, ok)
+			require.Len(t, hist.DataPoints, 1)
+			val, exists := hist.DataPoints[0].Attributes.Value(semconv.HTTPRouteKey)
+			if !exists {
+				return "", false
+			}
+			return val.AsString(), true
+		}
+	}
+	t.Fatal("http.server.request.duration metric not recorded")
+	return "", false
+}
+
+func TestServeHTTP_NestedServeMuxPreservesInnerRoute(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	outerReq := httptest.NewRequest(http.MethodGet, "http://example.com/mw/orders/9", nil)
+	serverCtx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(serverCtx, nil, httptest.NewRecorder(), outerReq)
+
+	// Simulate an outer ServeMux matching "/mw/" and middleware copying the
+	// request with r.WithContext before dispatching to an inner ServeMux.
+	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
+	require.True(t, ok)
+	serverReq.Pattern = "/mw/"
+
+	type ctxKey struct{}
+	innerReq := serverReq.WithContext(context.WithValue(serverReq.Context(), ctxKey{}, "req-id"))
+	innerReq.Pattern = "GET /mw/orders/{id}"
+
+	// Inner ServeMux unwinds before outer ServeMux.
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, innerReq))
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterServeHTTP(serverCtx)
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "GET /mw/orders/{id}", ended[0].Name())
+
+	var gotRoute string
+	for _, a := range ended[0].Attributes() {
+		if a.Key == semconv.HTTPRouteKey {
+			gotRoute = a.Value.AsString()
+		}
+	}
+	assert.Equal(t, "/mw/orders/{id}", gotRoute)
+
+	metricRoute, hasMetricRoute := collectDurationRoute(t, reader)
+	require.True(t, hasMetricRoute)
+	assert.Equal(t, "/mw/orders/{id}", metricRoute)
+}
+
+func TestServeHTTP_StripPrefixPreservesInnerRoute(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	outerReq := httptest.NewRequest(http.MethodGet, "http://example.com/v2/items/3", nil)
+	serverCtx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(serverCtx, nil, httptest.NewRecorder(), outerReq)
+
+	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
+	require.True(t, ok)
+	serverReq.Pattern = "/v2/"
+
+	// http.StripPrefix copies the request and strips the prefix before inner ServeMux.
+	innerReq := serverReq.Clone(serverReq.Context())
+	innerReq.URL.Path = "/items/3"
+	innerReq.Pattern = "GET /items/{id}"
+
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, innerReq))
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterServeHTTP(serverCtx)
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "GET /items/{id}", ended[0].Name())
+
+	metricRoute, hasMetricRoute := collectDurationRoute(t, reader)
+	require.True(t, hasMetricRoute)
+	assert.Equal(t, "/items/{id}", metricRoute)
+}
+
+func TestServeHTTP_InnerUnmatchedFallsBackToOuterRoute(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	outerReq := httptest.NewRequest(http.MethodGet, "http://example.com/mw/missing", nil)
+	serverCtx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(serverCtx, nil, httptest.NewRecorder(), outerReq)
+
+	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
+	require.True(t, ok)
+	serverReq.Pattern = "/mw/"
+
+	innerReq := serverReq.Clone(serverReq.Context())
+	innerReq.Pattern = "" // unmatched 404 in inner mux
+
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, innerReq))
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterServeHTTP(serverCtx)
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "GET /mw/", ended[0].Name())
+
+	metricRoute, hasMetricRoute := collectDurationRoute(t, reader)
+	require.True(t, hasMetricRoute)
+	assert.Equal(t, "/mw/", metricRoute)
+}
+
+func TestServeHTTP_FrameworkRouteNotOverwrittenByOuterServeMux(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	outerReq := httptest.NewRequest(http.MethodGet, "http://example.com/g/users/5", nil)
+	serverCtx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(serverCtx, nil, httptest.NewRecorder(), outerReq)
+
+	serverReq, ok := serverCtx.GetParam(requestIndex).(*http.Request)
+	require.True(t, ok)
+	serverReq.Pattern = "/g/"
+
+	// Simulate an inner framework router (e.g. Gin, Echo, Chi, Mux) resolving its route.
+	httpsemconv.SetServerRoute(serverReq.Context(), "/g/users/:id")
+
+	// Outer ServeMux finishes afterwards and must not overwrite the framework route.
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, serverReq))
+	AfterServeHTTP(serverCtx)
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "GET /g/users/:id", ended[0].Name())
+
+	var gotRoute string
+	for _, a := range ended[0].Attributes() {
+		if a.Key == semconv.HTTPRouteKey {
+			gotRoute = a.Value.AsString()
+		}
+	}
+	assert.Equal(t, "/g/users/:id", gotRoute)
+
+	metricRoute, hasMetricRoute := collectDurationRoute(t, reader)
+	require.True(t, hasMetricRoute)
+	assert.Equal(t, "/g/users/:id", metricRoute)
+}
+
+func TestAfterMuxServeHTTP_DisabledAndNilSafe(t *testing.T) {
+	assert.NotPanics(t, func() {
+		AfterMuxServeHTTP(nil)
+		AfterMuxServeHTTP(hooktest.NewMockHookContext())
+	})
+
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "nethttp")
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/x", nil)
+	req = req.WithContext(httpsemconv.WithServerRoute(req.Context()))
+	req.Pattern = "GET /x"
+
+	AfterMuxServeHTTP(hooktest.NewMockHookContext(nil, nil, req))
+	_, resolved := httpsemconv.ServerRoute(req.Context())
+	assert.False(t, resolved)
 }
