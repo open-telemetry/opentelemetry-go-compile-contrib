@@ -3,10 +3,13 @@ groups:
   # jackc/pgx (v5) instrumentation emission contract.
   #
   # Source of truth for this file:
-  #   instrumentation/github.com/jackc/pgx/v5/otelcpgx/tracer.go (span lifecycle)
+  #   instrumentation/github.com/jackc/pgx/v5/otelcpgx/tracer.go  (span lifecycle)
+  #   instrumentation/github.com/jackc/pgx/v5/otelcpgx/metrics.go (db.client.operation.duration)
   #
-  # The pgx instrumentation is trace-only: it creates one client span per query,
-  # batch, copy from, and prepare operation, and records no metrics.
+  # The pgx instrumentation creates one client span per query, batch, copy
+  # from, and prepare operation. Each of them also records
+  # db.client.operation.duration, declared once in database.yaml because other
+  # database instrumentations emit it too.
   # Every attribute is standard upstream OpenTelemetry database telemetry,
   # referenced with `ref:`. `db.system.name` is always `postgresql`.
   # `db.namespace` is emitted when configured, `server.address` and `server.port`

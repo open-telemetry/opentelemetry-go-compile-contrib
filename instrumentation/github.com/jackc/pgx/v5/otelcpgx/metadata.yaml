@@ -1,4 +1,5 @@
 # weaver-group: span.otelc.db.pgx.client
+# weaver-group: metric.otelc.db.client.operation.duration
 name: instrumentation-github-com-jackc-pgx-v5-otelcpgx
 display_name: pgx v5
 description: Compile-time OpenTelemetry instrumentation for github.com/jackc/pgx/v5 PostgreSQL queries, batches, and connections.
@@ -55,6 +56,64 @@ telemetry:
               - java.net.UnknownHostException
               - server_certificate_invalid
               - timeout
+          - name: network.transport
+            type: string
+            examples:
+              - tcp
+              - udp
+          - name: server.address
+            type: string
+            examples:
+              - /tmp/my.sock
+              - 10.1.2.80
+              - example.com
+          - name: server.port
+            type: int
+            examples:
+              - 80
+              - 443
+              - 8080
+    metrics:
+      - name: db.client.operation.duration
+        type: histogram
+        unit: s
+        attributes:
+          - name: db.namespace
+            type: string
+            examples:
+              - customers
+              - test.users
+          - name: db.operation.name
+            type: string
+            examples:
+              - HMSET
+              - SELECT
+              - findAndModify
+          - name: db.response.status_code
+            type: string
+            examples:
+              - 08P01
+              - "102"
+              - "404"
+              - ORA-17002
+          - name: db.system.name
+            type: string
+          - name: error.type
+            type: string
+            examples:
+              - "500"
+              - java.net.UnknownHostException
+              - server_certificate_invalid
+              - timeout
+          - name: network.peer.address
+            type: string
+            examples:
+              - /tmp/my.sock
+              - 10.1.2.80
+          - name: network.peer.port
+            type: int
+            examples:
+              - 65123
           - name: network.transport
             type: string
             examples:

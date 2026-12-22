@@ -97,11 +97,13 @@ func operationName(query string) string {
 	return strings.ToUpper(trimmed)
 }
 
+// The context keys under which a Trace*Start hook stores the *call of the
+// matching Trace*End hook.
 type (
-	querySpanKey   struct{}
-	batchSpanKey   struct{}
-	copySpanKey    struct{}
-	prepareSpanKey struct{}
+	queryCallKey   struct{}
+	batchCallKey   struct{}
+	copyCallKey    struct{}
+	prepareCallKey struct{}
 )
 
 func formatSpanName(op, target string) string {
@@ -209,7 +211,8 @@ func (t *tracer) TraceQueryStart(
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return context.WithValue(ctx, querySpanKey{}, span) //nolint:spancheck // span is ended in TraceQueryEnd
+	c := newCall(span, conn, op)
+	return context.WithValue(ctx, queryCallKey{}, c) //nolint:spancheck // span is ended in TraceQueryEnd
 }
 
 func (*tracer) TraceQueryEnd(
@@ -221,16 +224,24 @@ func (*tracer) TraceQueryEnd(
 		return
 	}
 
-	span, ok := ctx.Value(querySpanKey{}).(trace.Span)
-	if !ok || !span.IsRecording() {
+	c, ok := ctx.Value(queryCallKey{}).(*call)
+	if !ok || c == nil {
+		return
+	}
+	err := data.Err
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	c.record(ctx, err)
+	if !c.span.IsRecording() {
 		return
 	}
 
-	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
-		recordSpanError(span, data.Err)
+	if err != nil {
+		recordSpanError(c.span, err)
 	}
 
-	span.End()
+	c.span.End()
 }
 
 func (t *tracer) TraceBatchStart(
@@ -254,7 +265,8 @@ func (t *tracer) TraceBatchStart(
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return context.WithValue(ctx, batchSpanKey{}, span) //nolint:spancheck // span is ended in TraceBatchEnd
+	c := newCall(span, conn, "BATCH")
+	return context.WithValue(ctx, batchCallKey{}, c) //nolint:spancheck // span is ended in TraceBatchEnd
 }
 
 func (*tracer) TraceBatchQuery(
@@ -266,12 +278,18 @@ func (*tracer) TraceBatchQuery(
 		return
 	}
 
-	span, ok := ctx.Value(batchSpanKey{}).(trace.Span)
-	if !ok || !span.IsRecording() {
+	c, ok := ctx.Value(batchCallKey{}).(*call)
+	if !ok || c == nil {
 		return
 	}
-	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
-		recordSpanError(span, data.Err)
+	if data.Err == nil || errors.Is(data.Err, pgx.ErrNoRows) {
+		return
+	}
+	// The last failed query sets the batch error, as it sets the span's
+	// error attributes, and it is kept whether or not the span is sampled.
+	c.err = data.Err
+	if c.span.IsRecording() {
+		recordSpanError(c.span, data.Err)
 	}
 }
 
@@ -284,16 +302,29 @@ func (*tracer) TraceBatchEnd(
 		return
 	}
 
-	span, ok := ctx.Value(batchSpanKey{}).(trace.Span)
-	if !ok || !span.IsRecording() {
+	c, ok := ctx.Value(batchCallKey{}).(*call)
+	if !ok || c == nil {
+		return
+	}
+	err := data.Err
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	// A batch whose query failed is measured as failed, like its span.
+	measured := err
+	if measured == nil {
+		measured = c.err
+	}
+	c.record(ctx, measured)
+	if !c.span.IsRecording() {
 		return
 	}
 
-	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
-		recordSpanError(span, data.Err)
+	if err != nil {
+		recordSpanError(c.span, err)
 	}
 
-	span.End()
+	c.span.End()
 }
 
 func (t *tracer) TraceCopyFromStart(
@@ -324,7 +355,8 @@ func (t *tracer) TraceCopyFromStart(
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return context.WithValue(ctx, copySpanKey{}, span) //nolint:spancheck // span is ended in TraceCopyFromEnd
+	c := newCall(span, conn, "COPY")
+	return context.WithValue(ctx, copyCallKey{}, c) //nolint:spancheck // span is ended in TraceCopyFromEnd
 }
 
 func (*tracer) TraceCopyFromEnd(
@@ -336,16 +368,20 @@ func (*tracer) TraceCopyFromEnd(
 		return
 	}
 
-	span, ok := ctx.Value(copySpanKey{}).(trace.Span)
-	if !ok || !span.IsRecording() {
+	c, ok := ctx.Value(copyCallKey{}).(*call)
+	if !ok || c == nil {
+		return
+	}
+	c.record(ctx, data.Err)
+	if !c.span.IsRecording() {
 		return
 	}
 
 	if data.Err != nil {
-		recordSpanError(span, data.Err)
+		recordSpanError(c.span, data.Err)
 	}
 
-	span.End()
+	c.span.End()
 }
 
 func (t *tracer) TracePrepareStart(
@@ -372,7 +408,8 @@ func (t *tracer) TracePrepareStart(
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
-	return context.WithValue(ctx, prepareSpanKey{}, span) //nolint:spancheck // span is ended in TracePrepareEnd
+	c := newCall(span, conn, "PREPARE")
+	return context.WithValue(ctx, prepareCallKey{}, c) //nolint:spancheck // span is ended in TracePrepareEnd
 }
 
 func (*tracer) TracePrepareEnd(
@@ -384,16 +421,20 @@ func (*tracer) TracePrepareEnd(
 		return
 	}
 
-	span, ok := ctx.Value(prepareSpanKey{}).(trace.Span)
-	if !ok || !span.IsRecording() {
+	c, ok := ctx.Value(prepareCallKey{}).(*call)
+	if !ok || c == nil {
+		return
+	}
+	c.record(ctx, data.Err)
+	if !c.span.IsRecording() {
 		return
 	}
 
 	if data.Err != nil {
-		recordSpanError(span, data.Err)
+		recordSpanError(c.span, data.Err)
 	}
 
-	span.End()
+	c.span.End()
 }
 
 func (*tracer) TraceConnectStart(ctx context.Context, _ pgx.TraceConnectStartData) context.Context {
