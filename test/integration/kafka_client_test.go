@@ -50,6 +50,32 @@ func TestKafkaClient(t *testing.T) {
 		require.NotEmpty(t, attrs["server.address"])
 	})
 
+	t.Run("ConsumerGLSIsolation", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.Run("kafkaconsumer", "-gls-regression")
+
+		traces := f.Traces()
+		require.Len(t, testutil.AllSpans(traces), 3)
+
+		parent := testutil.RequireSpan(t, traces,
+			func(s ptrace.Span) bool { return s.Name() == "unrelated" },
+		)
+		headerless := testutil.RequireSpan(t, traces,
+			func(s ptrace.Span) bool { return s.Name() == "headerless receive" },
+		)
+		explicit := testutil.RequireSpan(t, traces,
+			func(s ptrace.Span) bool { return s.Name() == "explicit receive" },
+		)
+
+		require.Equal(t, ptrace.SpanKindConsumer, headerless.Kind())
+		require.Equal(t, ptrace.SpanKindConsumer, explicit.Kind())
+		require.True(t, headerless.ParentSpanID().IsEmpty(),
+			"headerless read must not inherit a GLS parent")
+		require.NotEqual(t, parent.TraceID(), headerless.TraceID())
+		require.Equal(t, parent.TraceID(), explicit.TraceID())
+		require.Equal(t, parent.SpanID(), explicit.ParentSpanID())
+	})
+
 	t.Run("Consume", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
 		f.SetEnv("KAFKA_BROKERS", strings.Join(brokers, ","))

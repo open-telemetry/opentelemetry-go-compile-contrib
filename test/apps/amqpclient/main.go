@@ -15,6 +15,7 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -28,7 +29,13 @@ func main() {
 	autoAck := flag.Bool("auto-ack", false, "consume with auto-ack")
 	canceledFirst := flag.Bool("canceled-publish-first", false,
 		"call PublishWithContext with a canceled context first, then publish with Publish")
+	glsRegression := flag.Bool("gls-regression", false, "test asynchronous delivery parent isolation")
 	flag.Parse()
+
+	if *glsRegression {
+		runGLSRegression(*url, *queue)
+		return
+	}
 
 	conn, err := amqp.Dial(*url)
 	if err != nil {
@@ -113,4 +120,53 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func runGLSRegression(url, queue string) {
+	conn, err := amqp.Dial(url)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer conn.Close()
+
+	ch, err := conn.Channel()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer ch.Close()
+
+	q, err := ch.QueueDeclare(queue, false, true, true, false, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := os.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "amqp"); err != nil {
+		log.Fatal(err)
+	}
+	if err := ch.Publish("", q.Name, false, false, amqp.Publishing{
+		Body: []byte("headerless"),
+	}); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", ""); err != nil {
+		log.Fatal(err)
+	}
+
+	_, unrelated := otel.Tracer("gls-regression").Start(context.Background(), "unrelated")
+	defer unrelated.End()
+
+	deliveries, err := ch.Consume(q.Name, "", true, false, false, false, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	select {
+	case d, ok := <-deliveries:
+		if !ok || len(d.Headers) != 0 {
+			log.Fatal("expected a headerless delivery")
+		}
+		slog.Info("consumed headerless message")
+	case <-time.After(10 * time.Second):
+		log.Fatal("delivery timed out")
+	}
 }

@@ -112,6 +112,25 @@ func TestAmqpClient(t *testing.T) {
 		require.Equal(t, send.SpanID(), process.ParentSpanID())
 	})
 
+	t.Run("AsyncDeliveryGLSIsolation", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		out := f.Run("amqpclient", "-amqp-url="+amqpURL, "-queue=glsisolation", "-gls-regression")
+		require.Contains(t, out, "consumed headerless message")
+
+		traces := f.Traces()
+		require.Len(t, testutil.AllSpans(traces), 2)
+
+		unrelated := testutil.RequireSpan(t, traces,
+			func(s ptrace.Span) bool { return s.Name() == "unrelated" },
+		)
+		consumer := testutil.RequireSpan(t, traces,
+			func(s ptrace.Span) bool { return s.Kind() == ptrace.SpanKindConsumer },
+		)
+		require.True(t, consumer.ParentSpanID().IsEmpty(),
+			"headerless delivery must not inherit a GLS parent")
+		require.NotEqual(t, unrelated.TraceID(), consumer.TraceID())
+	})
+
 	t.Run("Disabled", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
 		f.SetEnv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "amqp")

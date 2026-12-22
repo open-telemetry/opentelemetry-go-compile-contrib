@@ -114,6 +114,61 @@ func TestReadMessage_LinksToProducerAndSetsAttrs(t *testing.T) {
 	assert.Equal(t, int64(42), m["messaging.kafka.offset"])
 }
 
+func TestReadMessageParentPrecedence(t *testing.T) {
+	sr := setupTest(t)
+
+	callerCtx, caller := tracer.Start(context.Background(), "caller")
+	defer caller.End()
+
+	remoteTraceID, err := trace.TraceIDFromHex("11111111111111111111111111111111")
+	require.NoError(t, err)
+	remoteSpanID, err := trace.SpanIDFromHex("2222222222222222")
+	require.NoError(t, err)
+	remote := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    remoteTraceID,
+		SpanID:     remoteSpanID,
+		TraceFlags: trace.FlagsSampled,
+		Remote:     true,
+	})
+
+	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{"localhost:9092"}, Topic: "orders"})
+	t.Cleanup(func() { _ = r.Close() })
+
+	tests := []struct {
+		name       string
+		headers    []kafka.Header
+		wantParent trace.SpanContext
+	}{
+		{name: "explicit caller context without headers", wantParent: caller.SpanContext()},
+		{
+			name:       "valid message context takes precedence",
+			headers:    []kafka.Header{{Key: "traceparent", Value: []byte("00-11111111111111111111111111111111-2222222222222222-01")}},
+			wantParent: remote,
+		},
+		{
+			name:       "malformed message context leaves caller context",
+			headers:    []kafka.Header{{Key: "traceparent", Value: []byte("not-a-traceparent")}},
+			wantParent: caller.SpanContext(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := len(sr.Ended())
+			ictx := hooktest.NewMockHookContext(r, callerCtx)
+			BeforeReadMessage(ictx, r, callerCtx)
+			AfterReadMessage(ictx, kafka.Message{Topic: "orders", Headers: tt.headers}, nil)
+
+			spans := sr.Ended()
+			require.Len(t, spans, before+1)
+			receive := spans[before]
+			require.Equal(t, trace.SpanKindConsumer, receive.SpanKind())
+			require.Equal(t, tt.wantParent.TraceID(), receive.Parent().TraceID())
+			require.Equal(t, tt.wantParent.SpanID(), receive.Parent().SpanID())
+		})
+	}
+}
+
 func TestReadMessage_InvalidUTF8MessageKey(t *testing.T) {
 	sr := setupTest(t)
 

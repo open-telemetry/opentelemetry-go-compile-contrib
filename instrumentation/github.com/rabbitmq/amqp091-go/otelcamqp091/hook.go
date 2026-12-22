@@ -327,7 +327,7 @@ func AfterGet(ictx hook.HookContext, msg amqp.Delivery, ok bool, err error) {
 	if !got || data == nil || err != nil || !ok {
 		return
 	}
-	ictx.SetReturnVal(0, startDeliverySpan(data.ch, data.queue, data.autoAck, msg, nil))
+	ictx.SetReturnVal(0, startDeliverySpan(context.Background(), data.ch, data.queue, data.autoAck, msg, nil))
 }
 
 func wrapDeliveries(ch *amqp.Channel, queue string, autoAck bool, in <-chan amqp.Delivery) <-chan amqp.Delivery {
@@ -339,14 +339,17 @@ func wrapDeliveries(ch *amqp.Channel, queue string, autoAck bool, in <-chan amqp
 	go func() {
 		defer close(out)
 		defer pending.endAll()
+		// The consumer goroutine may inherit an unrelated span from its creator.
+		ctx := runtime.WithoutGLSFallback(context.Background())
 		for d := range in {
-			out <- startDeliverySpan(ch, queue, autoAck, d, pending)
+			out <- startDeliverySpan(ctx, ch, queue, autoAck, d, pending)
 		}
 	}()
 	return out
 }
 
 func startDeliverySpan(
+	ctx context.Context,
 	ch *amqp.Channel,
 	queue string,
 	autoAck bool,
@@ -368,7 +371,7 @@ func startDeliverySpan(
 		Operation:       op,
 		MessageBodySize: len(d.Body),
 	}
-	parent := propagator.Extract(context.Background(), amqprop.NewTableCarrier(&d.Headers))
+	parent := propagator.Extract(ctx, amqprop.NewTableCarrier(&d.Headers))
 	_, span := startSpan(parent, req, trace.SpanKindConsumer)
 	if autoAck {
 		// Auto-ack span ends when the Delivery is read. See README.md.

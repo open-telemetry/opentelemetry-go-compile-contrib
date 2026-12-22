@@ -15,6 +15,7 @@ import (
 	"time"
 
 	kafka "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
 )
 
 var (
@@ -30,7 +31,13 @@ func brokers() []string {
 }
 
 func main() {
+	glsRegression := flag.Bool("gls-regression", false, "test consumer parent isolation")
 	flag.Parse()
+
+	if *glsRegression {
+		runGLSRegression()
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -91,5 +98,35 @@ func writeMessage(ctx context.Context, key, value string) {
 
 	if err := w.WriteMessages(ctx, kafka.Message{Key: []byte(key), Value: []byte(value)}); err != nil {
 		log.Fatalf("failed to write messages: %v", err)
+	}
+}
+
+func runGLSRegression() {
+	ctx, parent := otel.Tracer("gls-regression").Start(context.Background(), "unrelated")
+	defer parent.End()
+
+	for _, tc := range []struct {
+		topic string
+		ctx   context.Context
+	}{
+		{"headerless", context.Background()},
+		{"explicit", ctx},
+	} {
+		reader := kafka.NewReader(kafka.ReaderConfig{
+			Brokers: []string{"localhost:1"},
+			Topic:   tc.topic,
+		})
+		if err := reader.Close(); err != nil {
+			log.Fatal(err)
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := reader.FetchMessage(tc.ctx)
+			done <- err
+		}()
+		if err := <-done; err == nil {
+			log.Fatal("expected closed reader error")
+		}
 	}
 }

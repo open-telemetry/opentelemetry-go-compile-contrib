@@ -135,7 +135,8 @@ func AfterReadMessage(ictx hook.HookContext, msg kafka.Message, err error) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	parent = propagator.Extract(parent, kafkaprop.NewHeaderCarrier(&msg.Headers))
+	// A headerless message must not inherit an unrelated goroutine-local span.
+	parent = propagator.Extract(runtime.WithoutGLSFallback(parent), kafkaprop.NewHeaderCarrier(&msg.Headers))
 
 	req := semconv.KafkaRequest{
 		Endpoint:        data.endpoint,
