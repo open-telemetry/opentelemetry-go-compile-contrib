@@ -312,21 +312,20 @@ func MetricAttributes(req Request, statusCode int) []attribute.KeyValue {
 // for the metric label.
 //
 // TemplatePath's shape heuristic cannot catch every user-chosen ID: values on
-// endpoints such as /v1/coupons/summer or /v1/products/my-product don't look
+// endpoints such as /v1/coupons/summer, /v1/products/my-product, or nested
+// sub-resource paths such as /v1/customers/cus_.../sources/my-source don't look
 // like a Stripe-generated ID, so TemplatePath leaves them untouched, and the
 // resulting template is unbounded. That is tolerable on a span (one value per
 // request, and url.path already carries the exact resource), but not on a
 // metric label, where every distinct value becomes a permanent series.
 //
-// The unbounded case can only start at one place: the first segment after the
-// fixed version/namespace/resource prefix, which is the sole point where a
-// caller-supplied value can stand where a Stripe-generated ID was expected. If
-// TemplatePath resolved that segment to IDPlaceholder, the request is
-// confirmed to be addressing a real Stripe object, and everything after it
-// (further IDs, or the small fixed vocabulary of sub-resource names) is kept
-// as-is, matching TemplatePath exactly. If it did not, this stops right there
-// instead of guessing, so a request the heuristic could not classify never
-// contributes an unbounded label value.
+// After the fixed version/namespace/resource prefix, Stripe REST paths
+// alternate between resource IDs and lowercase sub-resource or action names
+// (e.g. /v1/customers/{id}/sources/{id}/verify). Walking every segment from
+// prefixLen onward and stopping at the first ID slot that TemplatePath did not
+// resolve to IDPlaceholder — or any segment in a sub-resource slot that does
+// not match a resource name — preserves resolved templates while ensuring that
+// unresolved identifiers at any nesting depth never produce an unbounded label.
 func metricURLTemplate(path string) string {
 	tmpl := TemplatePath(path)
 	if tmpl == "" {
@@ -337,10 +336,35 @@ func metricURLTemplate(path string) string {
 	if len(segments) > 1 && segments[1] == "v2" {
 		prefixLen = 4 // "", version, namespace, resource
 	}
-	if len(segments) <= prefixLen || segments[prefixLen] == IDPlaceholder {
+	if len(segments) <= prefixLen {
 		return tmpl
 	}
-	return strings.Join(segments[:prefixLen], "/")
+	expectID := true
+	for i := prefixLen; i < len(segments); i++ {
+		if expectID && segments[i] != IDPlaceholder {
+			return strings.Join(segments[:i], "/")
+		}
+		if !expectID && !isResourceName(segments[i]) {
+			return strings.Join(segments[:i], "/")
+		}
+		expectID = !expectID
+	}
+	return tmpl
+}
+
+// isResourceName reports whether a path segment matches a Stripe sub-resource
+// collection or action name: lowercase ASCII letters and underscores, starting
+// with a letter (e.g. "sources", "payment_methods", "verify").
+func isResourceName(s string) bool {
+	if s == "" || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for _, r := range s[1:] {
+		if (r < 'a' || r > 'z') && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // RecordRequestDuration records the duration of a logical Stripe API request.

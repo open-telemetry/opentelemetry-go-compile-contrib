@@ -180,23 +180,105 @@ func TestMetricAttributesAreBounded(t *testing.T) {
 }
 
 // TemplatePath's ID-shape heuristic cannot catch every user-chosen value (see
-// its own doc comment): a coupon, plan, product or SKU ID the caller picked
-// rather than one Stripe generated does not match the shape and survives as a
-// literal. That is fine on a span (one value per request), but on a metric
-// label it would mean an unbounded number of series. metricURLTemplate must
-// stop the label at the first unresolved segment rather than let it through.
+// its own doc comment): a coupon, plan, product, SKU, capability or nested
+// sub-resource ID the caller picked rather than one Stripe generated does not
+// match the shape and survives as a literal. That is fine on a span (one value
+// per request), but on a metric label it would mean an unbounded number of
+// series. metricURLTemplate must stop the label at the first unresolved or
+// malformed segment rather than let it through.
 func TestMetricURLTemplateStopsAtUnresolvedID(t *testing.T) {
-	for _, path := range []string{
-		"/v1/coupons/summer",
-		"/v1/products/my-product",
-	} {
-		attrs := attrMap(MetricAttributes(Request{Method: "GET", Path: path}, 200))
-		assert.NotContains(t, attrs["url.template"], "summer")
-		assert.NotContains(t, attrs["url.template"], "my-product")
+	tests := []struct {
+		name      string
+		path      string
+		want      string
+		forbidden string
+	}{
+		{"v1 coupon", "/v1/coupons/summer", "/v1/coupons", "summer"},
+		{"v1 product", "/v1/products/my-product", "/v1/products", "my-product"},
+		{"v2 event", "/v2/core/events/custom-event", "/v2/core/events", "custom-event"},
+		{
+			"v1 nested hyphenated",
+			"/v1/customers/cus_NffrFeUfNV2Hib/sources/my-source",
+			"/v1/customers/{id}/sources",
+			"my-source",
+		},
+		{
+			"v1 nested snake_case",
+			"/v1/customers/cus_NffrFeUfNV2Hib/payment_methods/custom_pm",
+			"/v1/customers/{id}/payment_methods",
+			"custom_pm",
+		},
+		{
+			"v1 nested capability",
+			"/v1/accounts/acct_1MvoiJ2eZvKYlo2C/capabilities/card_payments",
+			"/v1/accounts/{id}/capabilities",
+			"card_payments",
+		},
+		{
+			"v1 nested unresolved before action",
+			"/v1/customers/cus_NffrFeUfNV2Hib/sources/my-source/verify",
+			"/v1/customers/{id}/sources",
+			"my-source",
+		},
+		{
+			"v2 nested unresolved",
+			"/v2/core/events/evt_1MvoiJ2eZvKYlo2C/items/custom-item",
+			"/v2/core/events/{id}/items",
+			"custom-item",
+		},
+		{
+			"deeply nested unresolved",
+			"/v1/customers/cus_NffrFeUfNV2Hib/sources/card_1Mvo/items/custom-item",
+			"/v1/customers/{id}/sources/{id}/items",
+			"custom-item",
+		},
+		{
+			"trailing slash after id",
+			"/v1/customers/cus_NffrFeUfNV2Hib/",
+			"/v1/customers/{id}",
+			"",
+		},
+		{
+			"trailing slash after subresource",
+			"/v1/customers/cus_NffrFeUfNV2Hib/sources/",
+			"/v1/customers/{id}/sources",
+			"",
+		},
+		{
+			"double slash parity shift",
+			"/v1/customers/cus_NffrFeUfNV2Hib//card_1Mvo/custom-item",
+			"/v1/customers/{id}",
+			"custom-item",
+		},
+		{
+			"consecutive ids",
+			"/v1/customers/cus_NffrFeUfNV2Hib/card_1Mvo/custom-item",
+			"/v1/customers/{id}",
+			"custom-item",
+		},
+		{
+			"hyphenated subresource slot",
+			"/v1/customers/cus_NffrFeUfNV2Hib/custom-action",
+			"/v1/customers/{id}",
+			"custom-action",
+		},
+		{
+			"leading underscore subresource slot",
+			"/v1/customers/cus_NffrFeUfNV2Hib/_internal",
+			"/v1/customers/{id}",
+			"_internal",
+		},
 	}
-
-	assert.Equal(t, "/v1/coupons", metricURLTemplate("/v1/coupons/summer"))
-	assert.Equal(t, "/v1/products", metricURLTemplate("/v1/products/my-product"))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, metricURLTemplate(tt.path))
+			attrs := attrMap(MetricAttributes(Request{Method: "GET", Path: tt.path}, 200))
+			assert.Equal(t, tt.want, attrs["url.template"])
+			if tt.forbidden != "" {
+				assert.NotContains(t, attrs["url.template"], tt.forbidden)
+			}
+		})
+	}
 }
 
 // The truncation must not cost anything when TemplatePath did resolve the
@@ -205,11 +287,16 @@ func TestMetricURLTemplateStopsAtUnresolvedID(t *testing.T) {
 // name), all keep their full template on the metric label.
 func TestMetricURLTemplateKeepsResolvedIDs(t *testing.T) {
 	cases := map[string]string{
-		"/v1/customers/cus_NffrFeUfNV2Hib":                   "/v1/customers/{id}",
-		"/v1/customers/cus_NffrFeUfNV2Hib/sources/card_1Mvo": "/v1/customers/{id}/sources/{id}",
-		"/v1/payment_intents":                                "/v1/payment_intents",
-		"/v2/core/events/evt_1MvoiJ2eZvKYlo2C":               "/v2/core/events/{id}",
-		"/v2/core/events":                                    "/v2/core/events",
+		"/v1/customers/cus_NffrFeUfNV2Hib":                                "/v1/customers/{id}",
+		"/v1/customers/cus_NffrFeUfNV2Hib/payment_methods":                "/v1/customers/{id}/payment_methods",
+		"/v1/payment_intents/pi_1MvoiJ2eZvKYlo2C/confirm":                 "/v1/payment_intents/{id}/confirm",
+		"/v1/customers/cus_NffrFeUfNV2Hib/sources/card_1Mvo":              "/v1/customers/{id}/sources/{id}",
+		"/v1/customers/cus_NffrFeUfNV2Hib/sources/card_1Mvo/verify":       "/v1/customers/{id}/sources/{id}/verify",
+		"/v1/payment_intents":                                             "/v1/payment_intents",
+		"/v2/core/events/evt_1MvoiJ2eZvKYlo2C":                            "/v2/core/events/{id}",
+		"/v2/core/event_destinations/ed_1MvoiJ2eZvKYlo2C/ping":            "/v2/core/event_destinations/{id}/ping",
+		"/v2/core/events/evt_1MvoiJ2eZvKYlo2C/items/itm_1MvoiJ2eZvKYlo2C": "/v2/core/events/{id}/items/{id}",
+		"/v2/core/events": "/v2/core/events",
 	}
 	for path, want := range cases {
 		assert.Equal(t, want, metricURLTemplate(path), "path=%s", path)
