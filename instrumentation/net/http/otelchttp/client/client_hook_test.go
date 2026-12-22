@@ -876,3 +876,46 @@ func TestBeforeRoundTrip_ReplacesForwardedTraceHeaders(t *testing.T) {
 	assert.Equal(t, "vendor=old-hop", req.Header.Get("Tracestate"), "caller's headers must stay unchanged")
 	assert.Equal(t, "tenant=old", req.Header.Get("Baggage"), "caller's baggage header must stay unchanged")
 }
+
+// Callers occasionally assign non-canonical keys directly in req.Header, which
+// http.Header.Del misses. BeforeRoundTrip must remove those keys too without
+// disturbing unrelated non-canonical headers or mutating the caller's map.
+func TestBeforeRoundTrip_ReplacesNonCanonicalForwardedTraceHeaders(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+	t.Cleanup(func() {
+		otel.SetTextMapPropagator(prevProp)
+		initOnce = sync.Once{}
+	})
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/ok", nil)
+	require.NoError(t, err)
+	req.Header["x-app"] = []string{"keep"}
+	req.Header["traceparent"] = []string{"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+	req.Header["tracestate"] = []string{"vendor=old-hop"}
+	req.Header["BAGGAGE"] = []string{"tenant=old"}
+
+	mockCtx := hooktest.NewMockHookContext()
+	BeforeRoundTrip(mockCtx, &http.Transport{}, req)
+
+	outReq, ok := mockCtx.GetParam(requestParamIndex).(*http.Request)
+	require.True(t, ok)
+	spans := sr.Started()
+	require.Len(t, spans, 1)
+
+	assert.Contains(t, outReq.Header.Get("Traceparent"), spans[0].SpanContext().SpanID().String())
+	assert.NotContains(t, outReq.Header, "traceparent")
+	assert.NotContains(t, outReq.Header, "tracestate")
+	assert.NotContains(t, outReq.Header, "BAGGAGE")
+	assert.Empty(t, outReq.Header.Get("Tracestate"))
+	assert.Empty(t, outReq.Header.Get("Baggage"))
+	assert.Equal(t, []string{"keep"}, outReq.Header["x-app"])
+	assert.Equal(t, []string{"vendor=old-hop"}, req.Header["tracestate"])
+	assert.Equal(t, []string{"tenant=old"}, req.Header["BAGGAGE"])
+}
