@@ -581,7 +581,11 @@ func beforeTxCommitInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 }
 
 func afterTxCommitInstrumentation(ictx hook.HookContext, err error) {
-	markTxDone(ictx)
+	// On a cancelled context Commit returns before database/sql sets its done
+	// flag, so a Rollback that follows can still reach the database.
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		markTxDone(ictx)
+	}
 	instrumentEnd(ictx, err)
 }
 
@@ -597,12 +601,12 @@ func beforeTxRollbackInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 	instrumentStart(ictx, txContext(tx), "ROLLBACK", tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName)
 }
 
-// markTxDone records on the Tx that Commit or Rollback was called on it. It is
-// called by the after hooks of both, whose receiver is their first parameter.
-// database/sql finishes the Tx whatever the call returns: it sets its done flag
-// before calling the driver, so a driver error still leaves the Tx done, and a
-// Commit that fails on a cancelled context is followed by the rollback that
-// database/sql does itself. A later Rollback sends nothing to the database.
+// markTxDone records on the Tx that it is finished, so that a later Rollback,
+// which sends nothing to the database, gets no span. The after hooks of Commit
+// and Rollback call it, and their receiver is their first parameter.
+// database/sql sets its done flag before calling the driver, so a driver error
+// still leaves the Tx done. The exception is a Commit on a cancelled context,
+// which the Commit hook leaves unmarked.
 func markTxDone(ictx hook.HookContext) {
 	if tx, ok := ictx.GetParam(0).(*sql.Tx); ok && tx != nil {
 		tx.OtelDone.Store(true)

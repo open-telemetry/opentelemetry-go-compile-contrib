@@ -35,6 +35,11 @@ func TestDBClientTxFinished(t *testing.T) {
 		{end: "rollback-twice", wantSpans: []string{"START", "ROLLBACK"}},
 		{end: "commit-twice", wantSpans: []string{"START", "COMMIT", "COMMIT"}, wantErrors: []string{"COMMIT"}},
 		{end: "cancel-rollback", wantSpans: []string{"START", "ROLLBACK"}},
+		{
+			end:        "cancel-commit-rollback",
+			wantSpans:  []string{"START", "COMMIT", "ROLLBACK"},
+			wantErrors: []string{"COMMIT"},
+		},
 	}
 
 	for _, tc := range testCases {

@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"runtime"
+	"runtime/debug"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -36,7 +38,7 @@ var (
 	begin = flag.String("begin", "db", "BeginTx receiver: db or conn")
 	end   = flag.String("end", "commit",
 		"how the transaction ends: commit, rollback, commit-deferred-rollback, "+
-			"rollback-twice, commit-twice or cancel-rollback")
+			"rollback-twice, commit-twice, cancel-rollback or cancel-commit-rollback")
 )
 
 func main() {
@@ -94,6 +96,8 @@ func main() {
 				err = expectTxDone(tx.Rollback())
 			}
 		}
+	case "cancel-commit-rollback":
+		err = cancelCommitRollback(tx, cancel)
 	default:
 		log.Fatalf("unknown end: %s", *end)
 	}
@@ -112,6 +116,24 @@ func main() {
 func commitWithDeferredRollback(tx *sql.Tx) error {
 	defer func() { _ = tx.Rollback() }()
 	return tx.Commit()
+}
+
+// cancelCommitRollback commits on a cancelled context and then rolls back. One
+// P keeps database/sql's own rollback goroutine from running before Commit, so
+// Commit returns the context error rather than sql.ErrTxDone. Rollback may or
+// may not win the race against that goroutine.
+func cancelCommitRollback(tx *sql.Tx, cancel context.CancelFunc) error {
+	runtime.GOMAXPROCS(1)
+	debug.SetGCPercent(-1)
+	runtime.Gosched() // start a fresh time slice
+	cancel()
+	if err := tx.Commit(); !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("want context.Canceled from Commit, got %w", err)
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
+	return nil
 }
 
 // expectTxDone checks that a call on a finished transaction returned
