@@ -6,6 +6,7 @@ package server
 import (
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gorilla/mux"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
@@ -26,7 +27,7 @@ import (
 var activeMatches sync.Map
 
 type matchState struct {
-	matchFailed bool
+	matchFailed atomic.Bool
 }
 
 type matchHookData struct {
@@ -101,7 +102,7 @@ func AfterMatch(ictx hook.HookContext, matched bool) {
 	// match.Route. Record the failure before the parent clears it.
 	if !data.isRoot {
 		if matched && data.match.MatchErr != nil {
-			data.state.matchFailed = true
+			data.state.matchFailed.Store(true)
 		}
 		return
 	}
@@ -109,7 +110,7 @@ func AfterMatch(ictx hook.HookContext, matched bool) {
 	if !matched || data.match.MatchErr != nil || data.match.Route == nil {
 		return
 	}
-	if data.state.matchFailed && data.match.Route.GetHandler() == nil {
+	if data.state.matchFailed.Load() && data.match.Route.GetHandler() == nil {
 		return
 	}
 

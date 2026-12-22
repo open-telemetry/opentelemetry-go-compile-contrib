@@ -486,3 +486,47 @@ func TestMatch_ConcurrentRequests(t *testing.T) {
 		assert.Equal(t, "/items/{id}", spanAttrsMap(s)["http.route"])
 	}
 }
+
+func TestMatch_ConcurrentSharedRouteMatch(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), http.MethodGet)
+	defer span.End()
+
+	r := mux.NewRouter()
+	route := r.PathPrefix("/api").Path("/items/{id}")
+	req := newRequestWithSpan(http.MethodGet, "/api/items/7", span)
+
+	var match mux.RouteMatch
+	match.Route = route
+	match.MatchErr = mux.ErrMethodMismatch
+
+	rootCtx := hooktest.NewMockHookContext(r, req, &match)
+	BeforeMatch(rootCtx, r, req, &match)
+
+	const workers = 16
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range workers {
+		childCtx := hooktest.NewMockHookContext(r, req, &match)
+		BeforeMatch(childCtx, r, req, &match)
+		if data, ok := childCtx.GetData().(*matchHookData); ok && data != nil {
+			// Give each child its own RouteMatch copy so children write matchFailed
+			// without racing on match.MatchErr itself.
+			childMatch := match
+			data.match = &childMatch
+		}
+		wg.Go(func() {
+			<-start
+			AfterMatch(childCtx, true)
+		})
+	}
+
+	match.MatchErr = nil
+	close(start)
+	AfterMatch(rootCtx, true)
+	wg.Wait()
+
+	_, stillStored := activeMatches.Load(&match)
+	assert.False(t, stillStored, "root AfterMatch must clean up activeMatches entry")
+	_ = sr
+}
