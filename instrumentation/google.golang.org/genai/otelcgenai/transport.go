@@ -289,10 +289,11 @@ type generateContentResponse struct {
 }
 
 type usageMetadata struct {
-	PromptTokenCount     int64 `json:"promptTokenCount"`
-	CandidatesTokenCount int64 `json:"candidatesTokenCount"`
-	ThoughtsTokenCount   int64 `json:"thoughtsTokenCount"`
-	TotalTokenCount      int64 `json:"totalTokenCount"`
+	PromptTokenCount        int64 `json:"promptTokenCount"`
+	CachedContentTokenCount int64 `json:"cachedContentTokenCount"`
+	CandidatesTokenCount    int64 `json:"candidatesTokenCount"`
+	ThoughtsTokenCount      int64 `json:"thoughtsTokenCount"`
+	TotalTokenCount         int64 `json:"totalTokenCount"`
 }
 
 // responseSummary collects the response attributes across one
@@ -371,11 +372,17 @@ func (s *responseSummary) attrs() []attribute.KeyValue {
 		totalTokens = usage.PromptTokenCount + outputTokens
 	}
 
-	return append(attrs,
+	attrs = append(attrs,
 		otelsemconv.GenAIUsageInputTokensKey.Int64(usage.PromptTokenCount),
 		otelsemconv.GenAIUsageOutputTokensKey.Int64(outputTokens),
 		otelcconv.GenAIUsageTotalTokensKey.Int64(totalTokens),
 	)
+	// A breakdown of the input tokens above, recorded only when the request
+	// read from the cache, like the other GenAI instrumentations.
+	if usage.CachedContentTokenCount > 0 {
+		attrs = append(attrs, otelcconv.GenAIUsageCacheReadInputTokensKey.Int64(usage.CachedContentTokenCount))
+	}
+	return attrs
 }
 
 func responseAttrs(body []byte) []attribute.KeyValue {
