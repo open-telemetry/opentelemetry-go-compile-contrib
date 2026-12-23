@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
 
 	kafkaprop "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/segmentio/kafka-go/otelckafka/internal/propagation"
+	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
 // setupTest wires the package-level tracer/propagator to an in-memory span
@@ -394,4 +395,103 @@ func TestFetchMessage_DirectCallIsUnaffectedByNestedCallDetection(t *testing.T) 
 	AfterFetchMessage(ictx, kafka.Message{Topic: "orders"}, nil)
 
 	require.Len(t, sr.Ended(), 1)
+}
+
+// parentCtxSampler records the context each span is started with, so a test
+// can check that the GLS fallback is disabled on it. Unit tests are not built
+// with otelc, so the SpanFromContext hook that reads GLS is not woven in, and
+// the span's parent alone cannot show the fallback is off.
+type parentCtxSampler struct {
+	mu   sync.Mutex
+	ctxs []context.Context
+}
+
+func (s *parentCtxSampler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
+	s.mu.Lock()
+	s.ctxs = append(s.ctxs, p.ParentContext)
+	s.mu.Unlock()
+	return sdktrace.AlwaysSample().ShouldSample(p)
+}
+
+func (*parentCtxSampler) Description() string { return "parentCtxSampler" }
+
+func (s *parentCtxSampler) started() []context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]context.Context(nil), s.ctxs...)
+}
+
+// useParentCtxSampler points the package tracer at a provider that records
+// span start contexts and exports to sr.
+func useParentCtxSampler(t *testing.T, sr *tracetest.SpanRecorder) *parentCtxSampler {
+	t.Helper()
+	smp := &parentCtxSampler{}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(smp), sdktrace.WithSpanProcessor(sr))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	tracer = tp.Tracer("test")
+	return smp
+}
+
+// registerGLSSpan makes span the goroutine's GLS span for the rest of the test.
+func registerGLSSpan(t *testing.T, span trace.Span) {
+	t.Helper()
+	runtime.RegisterSpanFromGLSFunc(func() trace.Span { return span })
+	t.Cleanup(func() { runtime.RegisterSpanFromGLSFunc(func() trace.Span { return nil }) })
+}
+
+func TestConsumerSpan_HeaderlessDisablesGLSFallback(t *testing.T) {
+	sr := setupTest(t)
+
+	_, glsSpan := tracer.Start(context.Background(), "spawner")
+	t.Cleanup(func() { glsSpan.End() })
+	registerGLSSpan(t, glsSpan)
+
+	smp := useParentCtxSampler(t, sr)
+
+	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{"localhost:9092"}, Topic: "orders"})
+	t.Cleanup(func() { _ = r.Close() })
+	msg := kafka.Message{Topic: "orders", Value: []byte("hello")}
+
+	readCtx := hooktest.NewMockHookContext(r, context.Background())
+	BeforeReadMessage(readCtx, r, context.Background())
+	AfterReadMessage(readCtx, msg, nil)
+
+	fetchCtx := hooktest.NewMockHookContext(r, context.Background())
+	BeforeFetchMessage(fetchCtx, r, context.Background())
+	AfterFetchMessage(fetchCtx, msg, nil)
+
+	started := smp.started()
+	require.Len(t, started, 2)
+	for _, ctx := range started {
+		assert.True(t, runtime.IsGLSFallbackDisabled(ctx), "a consumer span must not fall back to the GLS span")
+	}
+	spans := sr.Ended()
+	require.Len(t, spans, 2)
+	for _, s := range spans {
+		assert.False(t, s.Parent().IsValid(), "a headerless message starts a new trace")
+		assert.NotEqual(t, glsSpan.SpanContext().TraceID(), s.SpanContext().TraceID())
+	}
+}
+
+func TestConsumerSpan_KeepsExplicitContextSpan(t *testing.T) {
+	sr := setupTest(t)
+
+	_, glsSpan := tracer.Start(context.Background(), "spawner")
+	t.Cleanup(func() { glsSpan.End() })
+	registerGLSSpan(t, glsSpan)
+
+	callerCtx, callerSpan := tracer.Start(context.Background(), "caller")
+	t.Cleanup(func() { callerSpan.End() })
+
+	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{"localhost:9092"}, Topic: "orders"})
+	t.Cleanup(func() { _ = r.Close() })
+
+	ictx := hooktest.NewMockHookContext(r, callerCtx)
+	BeforeReadMessage(ictx, r, callerCtx)
+	AfterReadMessage(ictx, kafka.Message{Topic: "orders", Value: []byte("hello")}, nil)
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, callerSpan.SpanContext().SpanID(), spans[0].Parent().SpanID(),
+		"a span stored in the reader's ctx is still the parent")
 }
