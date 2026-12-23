@@ -1,0 +1,12 @@
+version: "v1.2.0"
+
+semaphore_acquire_hook:
+  target: golang.org/x/sync/semaphore
+  where:
+    func: Acquire
+    recv: "*Weighted"
+  do:
+    - inject_hooks:
+        before: BeforeAcquire
+        after: AfterAcquire
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore"
