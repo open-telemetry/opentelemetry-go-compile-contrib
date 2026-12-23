@@ -4,10 +4,13 @@ groups:
   #
   # Source of truth for this file:
   #   instrumentation/github.com/redis/go-redis/v9/hook.go          (span lifecycle)
+  #   instrumentation/github.com/redis/go-redis/v9/metrics.go       (db.client.operation.duration)
   #   instrumentation/github.com/redis/go-redis/v9/semconv/client.go (RedisClientRequestTraceAttrs)
   #
-  # The go-redis instrumentation is trace-only: it creates one client span per
-  # command (and one per pipeline) and records no metrics. Every attribute is
+  # The go-redis instrumentation creates one client span per command (and one
+  # per pipeline). Each of them also records db.client.operation.duration,
+  # declared once in database.yaml because other database instrumentations
+  # emit it too. Every attribute is
   # standard upstream OpenTelemetry database telemetry, referenced with `ref:`.
   # `db.system.name` is always `redis`. `server.port` is emitted only when the
   # endpoint carries a parseable port.

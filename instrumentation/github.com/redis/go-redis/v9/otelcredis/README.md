@@ -48,9 +48,20 @@ unknown-command errors. If a pipeline returns `redis.Nil`, its span still
 records the first command failure other than `redis.Nil`. The error returned
 to the caller is unchanged.
 
-This instrumentation currently emits traces only. Tracing begins once the
-OpenTelemetry runtime is ready, so commands issued earlier during package
-initialization run without spans. See the
+Every traced command and pipeline also records `db.client.operation.duration`,
+a histogram in seconds with the bucket boundaries the database semantic
+conventions recommend (`0.001` to `10`). It is recorded whether or not the span
+is sampled, and each measurement covers the same time as its span. A pipeline
+is measured once.
+
+The measurement has the span's attributes without `db.query.text` and
+`network.transport`, to keep the cardinality bounded: `db.system.name`,
+`db.operation.name`, and when known `server.address` and `server.port`. A
+failed command or pipeline adds `error.type`, set as on the span, and
+`redis.Nil` is not a failure.
+
+Telemetry begins once the OpenTelemetry runtime is ready, so commands issued
+earlier during package initialization run without spans or measurements. See the
 [Weaver schema](../../../../../../schemas/otelc-contrib/groups/redis.yaml) for
 the emitted attributes.
 
