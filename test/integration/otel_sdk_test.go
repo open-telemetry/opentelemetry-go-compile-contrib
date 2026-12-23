@@ -155,6 +155,20 @@ func TestOtelSDKSpanFromContext(t *testing.T) {
 	require.Contains(t, output, "GLS span state tracker at capacity, evicting oldest entry",
 		"eviction must be logged at debug level")
 
+	t.Run("EarlyTracerProvider", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTELSDK_EARLY_PROVIDER", "1")
+		f.Run("otelsdk")
+		testutil.RequireSpan(t, f.Traces(), testutil.HasName("guard-span"))
+	})
+
+	t.Run("NoTraceExporter", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTELSDK_EARLY_PROVIDER", "1")
+		f.SetEnv("OTEL_TRACES_EXPORTER", "none")
+		require.Contains(t, f.Run("otelsdk"), "application provider installed=true")
+	})
+
 	t.Run("ExitFromMetricCallbackDuringShutdown", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()

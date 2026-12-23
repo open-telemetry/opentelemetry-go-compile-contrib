@@ -1,11 +1,42 @@
 version: "v1.2.0"
 
-# Function hook for go.opentelemetry.io/otel
+tracer_provider_guard:
+  target: go.opentelemetry.io/otel/internal/global
+  do:
+    - add_file:
+        file: tracer_provider.go
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/otelcotel"
+
+# Serialize the check and store, not the preceding delegation to application code.
 hook_set_tracer_provider:
-  target: go.opentelemetry.io/otel
+  target: go.opentelemetry.io/otel/internal/global
   where:
     func: SetTracerProvider
+    pattern: '^globalTracer\.Store\('
   do:
-    - inject_hooks:
-        before: beforeSetTracerProvider
+    - inject_code:
+        raw: |
+          otelcGuard.Lock()
+          defer otelcGuard.Unlock()
+          if configured := otelcGuard.provider; configured != nil && configured != tp {
+            return
+          }
+
+protect_tracer_provider_linker:
+  target: go.opentelemetry.io/otelc-contrib/pkg/runtime
+  do:
+    - add_file:
+        file: protect.go
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/otelcotel"
+
+# Publish the SDK provider under providersMu, before the public setter runs.
+# Disabled or failed trace setup never reaches this assignment.
+protect_tracer_provider:
+  target: go.opentelemetry.io/otelc-contrib/pkg/runtime
+  where:
+    func: setupTraceProvider
+    pattern: '^tracerProvider = provider$'
+  do:
+    - inject_code:
+        raw: |
+          otelcProtectTracerProvider(provider)
