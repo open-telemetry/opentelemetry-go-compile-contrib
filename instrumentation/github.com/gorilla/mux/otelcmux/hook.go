@@ -36,6 +36,28 @@ type matchHookData struct {
 	isRoot bool
 }
 
+// BeforeServeHTTP runs before (*Router).ServeHTTP and enters a routing scope on
+// the request context so deeper nested routers take precedence over Gorilla
+// Mux's outer route.
+func BeforeServeHTTP(ictx hook.HookContext, _ *mux.Router, _ http.ResponseWriter, req *http.Request) {
+	if !runtime.Ready() || !(muxEnabler{}).Enable() || ictx == nil || req == nil {
+		return
+	}
+	ictx.SetData(req)
+	httpsemconv.EnterServerRoute(req.Context())
+}
+
+// AfterServeHTTP runs after (*Router).ServeHTTP and exits the routing scope
+// entered by BeforeServeHTTP.
+func AfterServeHTTP(ictx hook.HookContext) {
+	if !runtime.Ready() || ictx == nil {
+		return
+	}
+	if req, ok := ictx.GetData().(*http.Request); ok && req != nil {
+		httpsemconv.LeaveServerRoute(req.Context())
+	}
+}
+
 // BeforeMatch runs before (*mux.Router).Match. It checks the runtime enabler
 // once for the Match call and claims root ownership of the *mux.RouteMatch so
 // AfterMatch enriches the enclosing net/http server span once routing completes.
@@ -117,6 +139,8 @@ func AfterMatch(ictx hook.HookContext, matched bool) {
 	if err != nil || route == "" {
 		return
 	}
+
+	httpsemconv.SetServerRoute(data.req.Context(), route)
 
 	span := trace.SpanFromContext(data.req.Context())
 	if !span.IsRecording() {
