@@ -135,7 +135,7 @@ func AfterReadMessage(ictx hook.HookContext, msg kafka.Message, err error) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	parent = propagator.Extract(parent, kafkaprop.NewHeaderCarrier(&msg.Headers))
+	parent = propagator.Extract(runtime.WithoutGLSFallback(parent), kafkaprop.NewHeaderCarrier(&msg.Headers))
 
 	req := semconv.KafkaRequest{
 		Endpoint:        data.endpoint,
@@ -206,5 +206,5 @@ func ExtractContext(msg kafka.Message) context.Context {
 		return context.Background()
 	}
 	initInstrumentation()
-	return propagator.Extract(context.Background(), kafkaprop.NewHeaderCarrier(&msg.Headers))
+	return propagator.Extract(runtime.WithoutGLSFallback(context.Background()), kafkaprop.NewHeaderCarrier(&msg.Headers))
 }

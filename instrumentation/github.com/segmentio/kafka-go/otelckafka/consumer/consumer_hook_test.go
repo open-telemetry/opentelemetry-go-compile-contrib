@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
 
 	kafkaprop "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/segmentio/kafka-go/otelckafka/internal/propagation"
+	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
 // setupTest wires the package-level tracer/propagator to an in-memory span
@@ -394,4 +395,59 @@ func TestFetchMessage_DirectCallIsUnaffectedByNestedCallDetection(t *testing.T) 
 	AfterFetchMessage(ictx, kafka.Message{Topic: "orders"}, nil)
 
 	require.Len(t, sr.Ended(), 1)
+}
+
+// capturePropagator records the context passed to Extract so tests can check
+// how the consumer hook prepares the parent context.
+type capturePropagator struct {
+	inner propagation.TextMapPropagator
+	ctx   *context.Context
+}
+
+func (p capturePropagator) Inject(ctx context.Context, carrier propagation.TextMapCarrier) {
+	p.inner.Inject(ctx, carrier)
+}
+
+func (p capturePropagator) Extract(ctx context.Context, carrier propagation.TextMapCarrier) context.Context {
+	*p.ctx = ctx
+	return p.inner.Extract(ctx, carrier)
+}
+
+func (p capturePropagator) Fields() []string { return p.inner.Fields() }
+
+func TestReadMessage_DisablesGLSFallbackAndKeepsExplicitSpan(t *testing.T) {
+	sr := setupTest(t)
+
+	var seen context.Context
+	propagator = capturePropagator{inner: propagation.TraceContext{}, ctx: &seen}
+
+	tid, err := trace.TraceIDFromHex("0102030405060708090a0b0c0d0e0f10")
+	require.NoError(t, err)
+	sid, err := trace.SpanIDFromHex("0102030405060708")
+	require.NoError(t, err)
+	sc := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    tid,
+		SpanID:     sid,
+		TraceFlags: trace.FlagsSampled,
+	})
+	ctx := trace.ContextWithSpanContext(context.Background(), sc)
+
+	r := kafka.NewReader(kafka.ReaderConfig{
+		Brokers: []string{"localhost:9092"},
+		Topic:   "orders",
+	})
+	t.Cleanup(func() { _ = r.Close() })
+
+	ictx := hooktest.NewMockHookContext(r, ctx)
+	BeforeReadMessage(ictx, r, ctx)
+	// A headerless message delivered while a spawning span is active.
+	AfterReadMessage(ictx, kafka.Message{Topic: "orders"}, nil)
+
+	require.NotNil(t, seen)
+	assert.True(t, runtime.IsGLSFallbackDisabled(seen),
+		"consumer parent context must not use the GLS span fallback")
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, tid, spans[0].Parent().TraceID(), "explicit span in data.ctx must be kept")
+	assert.Equal(t, sid, spans[0].Parent().SpanID())
 }

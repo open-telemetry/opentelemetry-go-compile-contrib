@@ -750,3 +750,51 @@ func TestParentContext_GLSFallbackPreservesBaggageAndRespectsWithoutGLSFallback(
 
 	require.Empty(t, sr.Ended())
 }
+
+// capturePropagator records the context passed to Extract so tests can check
+// how the consumer hook prepares the parent context.
+type capturePropagator struct {
+	inner propagation.TextMapPropagator
+	ctx   *context.Context
+}
+
+func (p capturePropagator) Inject(ctx context.Context, carrier propagation.TextMapCarrier) {
+	p.inner.Inject(ctx, carrier)
+}
+
+func (p capturePropagator) Extract(ctx context.Context, carrier propagation.TextMapCarrier) context.Context {
+	*p.ctx = ctx
+	return p.inner.Extract(ctx, carrier)
+}
+
+func (p capturePropagator) Fields() []string { return p.inner.Fields() }
+
+func TestStartDeliverySpan_DisablesGLSFallback(t *testing.T) {
+	sr := setupTest(t)
+
+	var seen context.Context
+	propagator = capturePropagator{inner: propagation.TraceContext{}, ctx: &seen}
+
+	startDeliverySpan(nil, "orders", true, amqp.Delivery{Body: []byte("hi")}, nil)
+
+	require.NotNil(t, seen)
+	assert.True(t, runtime.IsGLSFallbackDisabled(seen),
+		"consumer parent context must not use the GLS span fallback")
+	require.Len(t, sr.Ended(), 1)
+}
+
+func TestStartDeliverySpan_ContinuesParentFromHeaders(t *testing.T) {
+	sr := setupTest(t)
+
+	startDeliverySpan(nil, "orders", true, amqp.Delivery{
+		Body: []byte("hi"),
+		Headers: amqp.Table{
+			"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+		},
+	}, nil)
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "0af7651916cd43dd8448eb211c80319c", spans[0].Parent().TraceID().String())
+	assert.Equal(t, "b7ad6b7169203331", spans[0].Parent().SpanID().String())
+}

@@ -368,7 +368,7 @@ func startDeliverySpan(
 		Operation:       op,
 		MessageBodySize: len(d.Body),
 	}
-	parent := propagator.Extract(context.Background(), amqprop.NewTableCarrier(&d.Headers))
+	parent := propagator.Extract(runtime.WithoutGLSFallback(context.Background()), amqprop.NewTableCarrier(&d.Headers))
 	_, span := startSpan(parent, req, trace.SpanKindConsumer)
 	if autoAck {
 		// Auto-ack span ends when the Delivery is read. See README.md.
