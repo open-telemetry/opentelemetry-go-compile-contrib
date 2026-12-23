@@ -788,3 +788,83 @@ func TestExtractContext_NilHeadersDisablesGLSFallback(t *testing.T) {
 	assert.False(t, trace.SpanContextFromContext(ctx).IsValid())
 	assert.True(t, runtime.IsGLSFallbackDisabled(ctx))
 }
+
+// parentCtxSampler records the context each span is started with, so a test
+// can check that the GLS fallback is disabled on it. Unit tests are not built
+// with otelc, so the SpanFromContext hook that reads GLS is not woven in, and
+// the span's parent alone cannot show the fallback is off.
+type parentCtxSampler struct {
+	mu   sync.Mutex
+	ctxs []context.Context
+}
+
+func (s *parentCtxSampler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
+	s.mu.Lock()
+	s.ctxs = append(s.ctxs, p.ParentContext)
+	s.mu.Unlock()
+	return sdktrace.AlwaysSample().ShouldSample(p)
+}
+
+func (*parentCtxSampler) Description() string { return "parentCtxSampler" }
+
+func (s *parentCtxSampler) started() []context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]context.Context(nil), s.ctxs...)
+}
+
+// useParentCtxSampler points the package tracer at a provider that records
+// span start contexts and exports to sr.
+func useParentCtxSampler(t *testing.T, sr *tracetest.SpanRecorder) *parentCtxSampler {
+	t.Helper()
+	smp := &parentCtxSampler{}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(smp), sdktrace.WithSpanProcessor(sr))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	tracer = tp.Tracer("test")
+	return smp
+}
+
+func TestDeliverySpan_DisablesGLSFallback(t *testing.T) {
+	sr := setupTest(t)
+
+	_, glsSpan := tracer.Start(context.Background(), "spawner")
+	t.Cleanup(func() {
+		glsSpan.End()
+		runtime.RegisterSpanFromGLSFunc(func() trace.Span { return nil })
+	})
+	runtime.RegisterSpanFromGLSFunc(func() trace.Span { return glsSpan })
+
+	smp := useParentCtxSampler(t, sr)
+
+	// Consume: the delivery goroutine is spawned while glsSpan is open.
+	in := make(chan amqp.Delivery, 1)
+	in <- amqp.Delivery{Acknowledger: stubAck{}, Body: []byte("consume")}
+	close(in)
+	consumeCtx := hooktest.NewMockHookContext()
+	consumeCtx.SetData(&consumeData{queue: "orders"})
+	AfterConsume(consumeCtx, in, nil)
+	wrapped, ok := consumeCtx.GetReturnVal(0).(<-chan amqp.Delivery)
+	require.True(t, ok)
+	d := <-wrapped
+	require.NoError(t, d.Ack(false))
+
+	// Get shares the delivery span path with Consume.
+	getCtx := hooktest.NewMockHookContext()
+	getCtx.SetData(&consumeData{queue: "orders"})
+	AfterGet(getCtx, amqp.Delivery{Acknowledger: stubAck{}, Body: []byte("get")}, true, nil)
+	got, ok := getCtx.GetReturnVal(0).(amqp.Delivery)
+	require.True(t, ok)
+	require.NoError(t, got.Ack(false))
+
+	started := smp.started()
+	require.Len(t, started, 2)
+	for _, ctx := range started {
+		assert.True(t, runtime.IsGLSFallbackDisabled(ctx), "a delivery span must not fall back to the GLS span")
+	}
+	spans := sr.Ended()
+	require.Len(t, spans, 2)
+	for _, s := range spans {
+		assert.False(t, s.Parent().IsValid(), "a headerless delivery starts a new trace")
+		assert.NotEqual(t, glsSpan.SpanContext().TraceID(), s.SpanContext().TraceID())
+	}
+}

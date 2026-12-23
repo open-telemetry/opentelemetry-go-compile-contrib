@@ -17,6 +17,12 @@ The hook injects W3C `traceparent` into a copy of `Publishing.Headers` and
 extracts it from `Delivery.Headers`. It does not change the caller's header
 map. The copy is shallow. Only top-level keys are added.
 
+A process or receive span takes its parent only from `Delivery.Headers`. A
+delivery without trace headers starts a new trace, from `Consume` and from
+`Get`. The GLS span is not used: the goroutine that `Consume` starts inherits
+the span that was open when `Consume` was called, which is unrelated to the
+message.
+
 The library drops the `PublishWithContext` context before
 `PublishWithDeferredConfirm`. The WithContext before-hooks store that
 context so the send span uses it as the parent. If that context has no span,
