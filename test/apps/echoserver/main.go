@@ -68,11 +68,12 @@ func main() {
 		return fmt.Errorf("handler returned error")
 	})
 
-	// A plain error that the custom handler above maps to 400.
+	// An error the custom handler above writes nothing for (implicit 200).
 	e.GET("/ignored-error", func(echo.Context) error {
 		return fmt.Errorf("handle request: %w", errIgnored)
 	})
 
+	// A plain error that the custom handler above maps to 400.
 	e.GET("/validation-error", func(echo.Context) error {
 		return fmt.Errorf("validate request: %w", errValidation)
 	})

@@ -23,8 +23,8 @@ const (
 	routeSetKey       = "otel.echo.route.set"
 	errRecordedKey    = "otel.echo.err.recorded"
 	handlerWrappedKey = "otel.echo.handler.wrapped"
-	// errFinishKey holds a func that the code otelc.yaml injects after Echo
-	// calls its HTTPErrorHandler runs. The string must match otelc.yaml.
+	// errFinishKey holds a func that the code otelc.yaml injects at the end
+	// of (*Echo).ServeHTTP runs. The string must match otelc.yaml.
 	errFinishKey = "otel.echo.err.finish"
 )
 
@@ -141,7 +141,7 @@ func wrapHandler(c echo.Context) {
 // once the final status is set. The callback list is reset for every request,
 // so nothing is shared between requests. If the error handler writes nothing,
 // Response.Before never runs and net/http sends an implicit 200, so the error
-// is recorded once the error handler returns instead.
+// is recorded at the end of the request instead.
 func recordRequestError(c echo.Context, err error) {
 	if err == nil || c == nil || c.Request() == nil {
 		return
