@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -20,6 +21,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
@@ -385,4 +388,132 @@ func TestRouteHTTP_ConcurrentRequests(t *testing.T) {
 		assert.Equal(t, "GET /items/{id}", s.Name())
 		assert.Equal(t, "/items/{id}", spanAttrsMap(s)["http.route"])
 	}
+}
+
+type countingSpan struct {
+	trace.Span
+	setNameCalls atomic.Int32
+}
+
+func (s *countingSpan) SetName(name string) {
+	s.setNameCalls.Add(1)
+	s.Span.SetName(name)
+}
+
+func TestRouteHTTP_ConcurrentSharedRouteContext(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, rawSpan := tr.Start(context.Background(), http.MethodGet)
+	span := &countingSpan{Span: rawSpan}
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rootReq, rctx := newChiRequestWithContext(http.MethodGet, "/shared/42", span)
+	rootCtx := hooktest.NewMockHookContext(mx, rec, rootReq)
+	BeforeRouteHTTP(rootCtx, mx, rec, rootReq)
+	// Simulate a route match already recorded on the shared RouteContext.
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/shared/{id}")
+
+	const workers = 16
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range workers {
+		childReq := rootReq.Clone(rootReq.Context())
+		childCtx := hooktest.NewMockHookContext(mx, rec, childReq)
+		BeforeRouteHTTP(childCtx, mx, rec, childReq)
+		// Ensure prevLen < len(rctx.RoutePatterns) for every worker if it won the race.
+		if data, ok := childCtx.GetData().(*routeHookData); ok && data != nil {
+			data.prevLen = 0
+		}
+		wg.Go(func() {
+			<-start
+			AfterRouteHTTP(childCtx)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	AfterRouteHTTP(rootCtx)
+	_, stillStored := activeRoutes.Load(rctx)
+	assert.False(t, stillStored, "root AfterRouteHTTP must clean up activeRoutes entry")
+
+	rawSpan.End()
+	require.Len(t, sr.Ended(), 1)
+	assert.Equal(t, int32(1), span.setNameCalls.Load(), "route resolution must update the span exactly once")
+	assert.Equal(t, "GET /shared/{id}", sr.Ended()[0].Name())
+	assert.Equal(t, "/shared/{id}", spanAttrsMap(sr.Ended()[0])["http.route"])
+}
+
+func TestRouteHTTP_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	req := httptest.NewRequest(http.MethodGet, "/c/items/8", nil).
+		WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+
+	ictx := hooktest.NewMockHookContext(mx, rec, req)
+	BeforeRouteHTTP(ictx, mx, rec, req)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/c/items/{id}")
+	AfterRouteHTTP(ictx)
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/c/items/{id}", got)
+}
+
+func TestRouteHTTP_InnerDeeperRoutePreserved(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	req := httptest.NewRequest(http.MethodGet, "/c/items/8", nil).
+		WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+
+	ictx := hooktest.NewMockHookContext(mx, rec, req)
+	BeforeRouteHTTP(ictx, mx, rec, req)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/c/*")
+
+	httpsemconv.EnterServerRoute(req.Context())
+	httpsemconv.SetServerRoute(req.Context(), "/items/{id}")
+	httpsemconv.LeaveServerRoute(req.Context())
+
+	AfterRouteHTTP(ictx)
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/items/{id}", got)
+}
+
+func TestRouteHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	httpsemconv.EnterServerRoute(ctx)
+	httpsemconv.SetServerRoute(ctx, "/outer/*")
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	req := httptest.NewRequest(http.MethodGet, "/c/items/8", nil).
+		WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+
+	ictx := hooktest.NewMockHookContext(mx, rec, req)
+	BeforeRouteHTTP(ictx, mx, rec, req)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/c/items/{id}")
+	AfterRouteHTTP(ictx)
+	httpsemconv.LeaveServerRoute(ctx)
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/c/items/{id}", got)
 }

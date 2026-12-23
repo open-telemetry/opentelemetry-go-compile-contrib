@@ -1,5 +1,17 @@
 version: "v1.2.0"
 
+echo_serve_http_hook:
+  target: github.com/labstack/echo/v4
+  version: v4.2.0
+  where:
+    func: ServeHTTP
+    recv: "*Echo"
+  do:
+    - inject_hooks:
+        before: BeforeServeHTTP
+        after: AfterServeHTTP
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/labstack/echo/v4/otelcecho"
+
 # Echo has no Context.Next. ServeHTTP matches the route with Router.Find,
 # then runs the handler chain. After Find, Context.Path() is the template.
 echo_router_find_hook:

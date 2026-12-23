@@ -819,3 +819,65 @@ func TestDialHook_Error(t *testing.T) {
 	assert.Equal(t, expectedErr, err)
 	assert.Nil(t, conn)
 }
+
+func TestProcessPipelineHook_CacheMissBeforeFailure(t *testing.T) {
+	const secret = "private-payload"
+	failure := errors.New("ERR unknown command 'x', with args beginning with: '" + secret + "'")
+	for _, tc := range []struct {
+		name      string
+		results   []error
+		wantError bool
+	}{
+		{"miss then success", []error{redis.Nil, nil}, false},
+		{"only misses", []error{redis.Nil, redis.Nil}, false},
+		{"miss then failure", []error{redis.Nil, failure}, true},
+		{"success then miss then failures", []error{nil, redis.Nil, failure, errors.New("second failure")}, true},
+		{"failure then miss", []error{failure, redis.Nil}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initOnce = sync.Once{}
+			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "redis")
+			sr := setupTestTracer(t)
+			ctx := t.Context()
+			cmds := make([]redis.Cmder, len(tc.results))
+			for i := range cmds {
+				cmds[i] = redis.NewCmd(ctx, "get", "key")
+			}
+			hook := newOtelRedisHook("localhost:6379", "tcp")
+			// Exec returns the first non-nil result, even if it is a cache miss.
+			var first error
+			run := hook.ProcessPipelineHook(func(_ context.Context, batch []redis.Cmder) error {
+				for i, err := range tc.results {
+					batch[i].SetErr(err)
+					if first == nil {
+						first = err
+					}
+				}
+				return first
+			})
+			got := run(ctx, cmds)
+			require.Equal(t, first, got)
+			for i, cmd := range cmds {
+				require.Equal(t, tc.results[i], cmd.Err())
+			}
+			spans := sr.Ended()
+			require.Len(t, spans, 1)
+			span := spans[0]
+			if !tc.wantError {
+				assert.Equal(t, codes.Unset, span.Status().Code)
+				assert.Empty(t, spanErrorType(span))
+				assert.Empty(t, span.Events())
+				return
+			}
+			assert.Equal(t, codes.Error, span.Status().Code)
+			assert.Contains(t, span.Status().Description, "unknown command")
+			assert.NotContains(t, span.Status().Description, secret)
+			assert.Equal(t, "*errors.errorString", spanErrorType(span))
+			require.Len(t, span.Events(), 1)
+			assert.Equal(t, "exception", span.Events()[0].Name)
+			for _, attr := range span.Events()[0].Attributes {
+				assert.NotContains(t, attr.Value.AsString(), secret)
+			}
+		})
+	}
+}

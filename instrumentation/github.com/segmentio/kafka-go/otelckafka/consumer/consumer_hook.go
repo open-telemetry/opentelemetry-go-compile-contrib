@@ -131,10 +131,11 @@ func AfterReadMessage(ictx hook.HookContext, msg kafka.Message, err error) {
 		topic = data.topic
 	}
 
-	parent := data.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
+	// A span stored in the caller's ctx can still be the parent, but the GLS
+	// fallback is off: a reader goroutine inherits the GLS span of the code
+	// that spawned it, so a headerless message would otherwise join that
+	// unrelated trace.
+	parent := runtime.WithoutGLSFallback(data.ctx)
 	parent = propagator.Extract(parent, kafkaprop.NewHeaderCarrier(&msg.Headers))
 
 	req := semconv.KafkaRequest{

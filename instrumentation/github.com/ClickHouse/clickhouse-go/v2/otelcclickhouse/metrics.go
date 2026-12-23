@@ -16,9 +16,11 @@ import (
 	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
-// Query and Select record db.client.operation.duration, so that their latency
-// can be watched whatever the trace sampler keeps. The measurement is taken
-// for every call the instrumentation handles, sampled or not.
+// Every native call the instrumentation traces records
+// db.client.operation.duration, so that its latency can be watched whatever
+// the trace sampler keeps. The measurement is taken for every call the
+// instrumentation handles, sampled or not, and covers the same time as the
+// span of the call.
 
 //nolint:gochecknoglobals // created once, on the first measurement
 var (

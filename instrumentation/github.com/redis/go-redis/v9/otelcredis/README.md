@@ -44,7 +44,9 @@ redacts later values. It redacts AUTH and HELLO credentials and EVAL script
 contents. Unredacted arguments are capped at 256 bytes before the truncation
 marker. Pipelines summarize up to the first ten command names. Spans record
 command errors other than `redis.Nil` and redact argument values echoed in
-unknown-command errors.
+unknown-command errors. If a pipeline returns `redis.Nil`, its span still
+records the first command failure other than `redis.Nil`. The error returned
+to the caller is unchanged.
 
 This instrumentation currently emits traces only. Tracing begins once the
 OpenTelemetry runtime is ready, so commands issued earlier during package

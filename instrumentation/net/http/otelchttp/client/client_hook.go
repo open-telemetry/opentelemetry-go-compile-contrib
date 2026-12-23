@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -177,6 +178,24 @@ func BeforeRoundTrip(ictx hook.HookContext, transport *http.Transport, req *http
 		newReq.Header = make(http.Header)
 	} else {
 		newReq.Header = req.Header.Clone()
+	}
+
+	// A forwarded or reused request may still carry the previous hop's
+	// propagation headers. Inject only writes the fields the new context has,
+	// so a stale tracestate would otherwise travel with this request's
+	// traceparent.
+	// Use a case-insensitive scan because http.Header.Del only deletes
+	// canonical keys and misses non-canonical map entries set directly.
+	if len(newReq.Header) > 0 {
+		fields := propagator.Fields()
+		for k := range newReq.Header {
+			for _, f := range fields {
+				if strings.EqualFold(k, f) {
+					delete(newReq.Header, k)
+					break
+				}
+			}
+		}
 	}
 
 	// Inject trace context into the outgoing request's headers

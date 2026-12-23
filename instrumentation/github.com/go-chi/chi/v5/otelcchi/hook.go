@@ -6,6 +6,7 @@ package server
 import (
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/go-chi/chi/v5"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
@@ -25,7 +26,7 @@ import (
 var activeRoutes sync.Map
 
 type routeState struct {
-	resolved bool
+	resolved atomic.Bool
 }
 
 type routeHookData struct {
@@ -78,6 +79,7 @@ func BeforeRouteHTTP(ictx hook.HookContext, _ *chi.Mux, _ http.ResponseWriter, r
 		prevLen: len(rctx.RoutePatterns),
 		isRoot:  isRoot,
 	})
+	httpsemconv.EnterServerRoute(r.Context())
 }
 
 // AfterRouteHTTP runs after (*Mux).routeHTTP returns. When a route matched, it
@@ -89,13 +91,13 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 	if !ok || data == nil || data.state == nil || data.rctx == nil || data.req == nil {
 		return
 	}
+	defer httpsemconv.LeaveServerRoute(data.req.Context())
 	if data.isRoot {
 		defer activeRoutes.Delete(data.rctx)
 	}
-	if data.state.resolved {
+	if !data.state.resolved.CompareAndSwap(false, true) {
 		return
 	}
-	data.state.resolved = true
 
 	if len(data.rctx.RoutePatterns) <= data.prevLen {
 		return
@@ -105,6 +107,8 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 	if route == "" {
 		return
 	}
+
+	httpsemconv.SetServerRoute(data.req.Context(), route)
 
 	span := trace.SpanFromContext(data.req.Context())
 	if !span.IsRecording() {

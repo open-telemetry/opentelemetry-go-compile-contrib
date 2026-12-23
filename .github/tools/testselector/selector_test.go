@@ -513,3 +513,47 @@ func assertGitSuiteFixtureAndDeleteSelection(
 		}
 	}
 }
+
+// TestGitChangedFilesUsesThreeDotRange locks the diff merge_group needs:
+// base_sha...head_sha, not the two-dot range. Two commits that diverged from
+// the same parent must report only the head side. A two-dot diff would also
+// report the base side as deleted.
+func TestGitChangedFilesUsesThreeDotRange(t *testing.T) {
+	dir := t.TempDir()
+	gitRun := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitRun("init", "-b", "main")
+	gitRun("config", "user.name", "Test")
+	gitRun("config", "user.email", "test@example.com")
+	writeSyntheticFile(t, dir, "base.txt", "base\n")
+	gitRun("add", ".")
+	gitRun("commit", "-m", "base")
+
+	gitRun("checkout", "-b", "left")
+	writeSyntheticFile(t, dir, "left.txt", "left\n")
+	gitRun("add", ".")
+	gitRun("commit", "-m", "left")
+	left := gitRun("rev-parse", "HEAD")
+
+	gitRun("checkout", "main")
+	gitRun("checkout", "-b", "right")
+	writeSyntheticFile(t, dir, "right.txt", "right\n")
+	gitRun("add", ".")
+	gitRun("commit", "-m", "right")
+	right := gitRun("rev-parse", "HEAD")
+
+	files, err := gitChangedFiles(t.Context(), dir, left, right)
+	if err != nil {
+		t.Fatalf("gitChangedFiles: %v", err)
+	}
+	if !reflect.DeepEqual(files, []string{"right.txt"}) {
+		t.Fatalf("changed files = %#v, want [right.txt]", files)
+	}
+}

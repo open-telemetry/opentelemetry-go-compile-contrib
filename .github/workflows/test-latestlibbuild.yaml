@@ -5,6 +5,7 @@ on:
       - main
       - 'release/v*.*.x'
   pull_request:
+  merge_group:
 permissions:
   contents: read
 # proxy.golang.org and sum.golang.org intermittently reset HTTP/2 streams
@@ -39,7 +40,11 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # pull_request: temporary merge commit against the PR base.
+          # merge_group: merge_group.base_sha...merge_group.head_sha. testselector
+          # diffs from the merge base, so this is the three-dot range.
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
           force_all=false
@@ -57,7 +62,7 @@ jobs:
             go -C .github/tools run ./testselector \
               -root ../.. \
               -base "$BASE_SHA" \
-              -head HEAD \
+              -head "$HEAD_SHA" \
               -github-output "$GITHUB_OUTPUT"
           fi
 
