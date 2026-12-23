@@ -399,10 +399,12 @@ func startDeliverySpan(
 //
 // Use this with deliveries returned by (*amqp.Channel).Consume,
 // (*amqp.Channel).ConsumeWithContext, or (*amqp.Channel).Get to continue the
-// trace in downstream message-processing code:
+// trace in downstream message-processing code. Both this package and
+// github.com/rabbitmq/amqp091-go declare package amqp091, so import this
+// package with an alias such as otelcamqp091:
 //
 //	for d := range deliveries {
-//		ctx := amqp091.ExtractContext(d)
+//		ctx := otelcamqp091.ExtractContext(d)
 //		// spans created with ctx will be children of the producer span.
 //	}
 //
