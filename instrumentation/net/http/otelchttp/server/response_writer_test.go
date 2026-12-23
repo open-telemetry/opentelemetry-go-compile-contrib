@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -304,6 +306,91 @@ func TestWriterWrapper_ReadFrom_NotSupported(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(len("payload")), n)
 	assert.Equal(t, "payload", recorder.Body.String())
+}
+
+func TestWriterWrapper_ReadFromBeforeFirstByte(t *testing.T) {
+	for _, fast := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		var dst http.ResponseWriter = rec
+		if fast {
+			dst = &mockReaderFrom{ResponseWriter: rec}
+		}
+		w := &writerWrapper{ResponseWriter: dst, statusCode: http.StatusOK}
+		_, err := io.Copy(w, bodyReader(""))
+		require.NoError(t, err)
+		assert.False(t, w.wroteHeader)
+		_, err = io.Copy(w, iotest.ErrReader(io.ErrUnexpectedEOF))
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		w.Header().Set("X-After-Copy", "present")
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+		resp := rec.Result()
+		assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+		assert.Equal(t, "present", resp.Header.Get("X-After-Copy"))
+		assert.Equal(t, resp.StatusCode, w.statusCode)
+		require.NoError(t, resp.Body.Close())
+	}
+}
+
+func TestWriterWrapper_ReadFromRejectedWrite(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		wrapper := &writerWrapper{ResponseWriter: w, statusCode: http.StatusOK}
+		wrapper.Header().Set("Content-Length", "0")
+		n, err := io.Copy(wrapper, bodyReader(strings.Repeat("x", 512)))
+		assert.ErrorIs(t, err, http.ErrContentLength)
+		assert.Zero(t, n)
+		// Unlike a read error, the failed write already committed the response.
+		wrapper.WriteHeader(http.StatusBadGateway)
+		assert.Equal(t, http.StatusOK, wrapper.statusCode)
+	}))
+	defer ts.Close()
+
+	resp, err := ts.Client().Get(ts.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestWriterWrapper_ReadFromLimitedSocket(t *testing.T) {
+	var cfg net.ListenConfig
+	ln, err := cfg.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	var d net.Dialer
+	out, err := d.DialContext(t.Context(), "tcp", ln.Addr().String())
+	require.NoError(t, err)
+	defer out.Close()
+	in, err := ln.Accept()
+	require.NoError(t, err)
+	defer in.Close()
+	require.NoError(t, in.SetReadDeadline(time.Now().Add(10*time.Second)))
+
+	// Long enough for the connection to copy directly after content sniffing.
+	payload := strings.Repeat("x", 1024)
+	_, err = io.WriteString(out, payload+"tail")
+	require.NoError(t, err)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		wrapper := &writerWrapper{ResponseWriter: w, statusCode: http.StatusOK}
+		src := &io.LimitedReader{R: in, N: int64(len(payload))}
+		n, copyErr := io.Copy(wrapper, src)
+		assert.NoError(t, copyErr)
+		assert.Equal(t, int64(len(payload)), n)
+		assert.Equal(t, n, wrapper.written)
+		assert.Zero(t, src.N)
+		assert.Same(t, in, src.R)
+	}))
+	defer ts.Close()
+
+	resp, err := ts.Client().Get(ts.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, payload, string(body))
+	tail := make([]byte, len("tail"))
+	_, err = io.ReadFull(in, tail)
+	require.NoError(t, err)
+	assert.Equal(t, "tail", string(tail))
 }
 
 func TestWriterWrapper_ReadFrom_ImplicitStatusOK(t *testing.T) {

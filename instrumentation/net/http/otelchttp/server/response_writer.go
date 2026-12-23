@@ -6,6 +6,7 @@ package server
 import (
 	"bufio"
 	"io"
+	"math"
 	"net"
 	"net/http"
 )
@@ -66,6 +67,30 @@ type writeOnly struct {
 	io.Writer
 }
 
+// initialRead lets net/http choose its initial buffer size. Only commit a
+// response when the source produces data, before the first write (which
+// can commit headers even if it rejects the whole body).
+type initialRead struct {
+	src   io.Reader
+	w     *writerWrapper
+	limit io.LimitedReader
+	more  bool
+}
+
+func (r *initialRead) Read(p []byte) (int, error) {
+	n, err := r.src.Read(p)
+	if n > 0 {
+		r.w.WriteHeader(http.StatusOK)
+		if n == len(p) {
+			// LimitedReader subtracts n after Read. Stop here so that
+			// the connection can copy from the original source.
+			r.limit.N = int64(n)
+			r.more = err == nil
+		}
+	}
+	return n, err
+}
+
 // ReadFrom implements io.ReaderFrom so that io.Copy keeps reaching the
 // underlying ResponseWriter's own ReadFrom. net/http's *response implements
 // io.ReaderFrom and hands the body to the connection, which lets the kernel
@@ -73,16 +98,24 @@ type writeOnly struct {
 // capability from io.Copy, and http.ServeFile/http.ServeContent silently fall
 // back to a 32KiB user-space copy loop on every instrumented server.
 func (w *writerWrapper) ReadFrom(src io.Reader) (int64, error) {
-	// http.ResponseWriter.Write implies a 200 when no status was set; ReadFrom
-	// writes the body the same way, so record it before handing the body off.
-	if !w.wroteHeader {
-		w.WriteHeader(http.StatusOK)
-	}
-
 	if rf, ok := w.ResponseWriter.(io.ReaderFrom); ok {
+		var prefix int64
+		if !w.wroteHeader {
+			// Let net/http read its initial buffer before handing the
+			// original source back for sendfile or splice. Do not wrap
+			// or change the caller's LimitedReader for the remainder.
+			r := &initialRead{src: src, w: w}
+			r.limit = io.LimitedReader{R: r, N: math.MaxInt64}
+			n, err := rf.ReadFrom(&r.limit)
+			w.written += n
+			if err != nil || !r.more {
+				return n, err
+			}
+			prefix = n
+		}
 		n, err := rf.ReadFrom(src)
 		w.written += n
-		return n, err
+		return prefix + n, err
 	}
 
 	// The underlying writer has no fast path, so fall back to a plain copy
