@@ -1,10 +1,12 @@
 groups:
   # ---------------------------------------------------------------------------
-  # redis/go-redis (v9) instrumentation emission contract.
+  # go-redis (v8 / v9) instrumentation emission contract.
   #
   # Source of truth for this file:
-  #   instrumentation/github.com/redis/go-redis/v9/hook.go          (span lifecycle)
-  #   instrumentation/github.com/redis/go-redis/v9/semconv/client.go (RedisClientRequestTraceAttrs)
+  #   instrumentation/github.com/go-redis/redis/v8/otelcredis/hook.go
+  #   instrumentation/github.com/go-redis/redis/v8/otelcredis/semconv/client.go
+  #   instrumentation/github.com/redis/go-redis/v9/otelcredis/hook.go
+  #   instrumentation/github.com/redis/go-redis/v9/otelcredis/semconv/client.go
   #
   # The go-redis instrumentation is trace-only: it creates one client span per
   # command (and one per pipeline) and records no metrics. Every attribute is
