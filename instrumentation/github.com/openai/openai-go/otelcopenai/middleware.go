@@ -515,7 +515,8 @@ func parseChatResponse(body []byte, span trace.Span, captureContent bool) {
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
-		Usage struct {
+		// Pointer so a missing usage object is distinguishable from 0 tokens.
+		Usage *struct {
 			PromptTokens        int64           `json:"prompt_tokens"`
 			CompletionTokens    int64           `json:"completion_tokens"`
 			TotalTokens         int64           `json:"total_tokens"`
@@ -540,6 +541,12 @@ func parseChatResponse(body []byte, span trace.Span, captureContent bool) {
 		otelsemconv.GenAIResponseID(resp.ID),
 		otelsemconv.GenAIResponseModel(resp.Model),
 		otelsemconv.GenAIResponseFinishReasonsKey.StringSlice(reasons),
+	)
+	if resp.Usage == nil {
+		return
+	}
+
+	span.SetAttributes(
 		otelsemconv.GenAIUsageInputTokensKey.Int64(resp.Usage.PromptTokens),
 		otelsemconv.GenAIUsageOutputTokensKey.Int64(resp.Usage.CompletionTokens),
 		otelcconv.GenAIUsageTotalTokensKey.Int64(resp.Usage.TotalTokens),
@@ -564,7 +571,8 @@ func parseCompletionResponse(body []byte, span trace.Span, captureContent bool) 
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
-		Usage struct {
+		// Pointer so a missing usage object is distinguishable from 0 tokens.
+		Usage *struct {
 			PromptTokens        int64           `json:"prompt_tokens"`
 			CompletionTokens    int64           `json:"completion_tokens"`
 			TotalTokens         int64           `json:"total_tokens"`
@@ -589,6 +597,12 @@ func parseCompletionResponse(body []byte, span trace.Span, captureContent bool) 
 		otelsemconv.GenAIResponseID(resp.ID),
 		otelsemconv.GenAIResponseModel(resp.Model),
 		otelsemconv.GenAIResponseFinishReasonsKey.StringSlice(reasons),
+	)
+	if resp.Usage == nil {
+		return
+	}
+
+	span.SetAttributes(
 		otelsemconv.GenAIUsageInputTokensKey.Int64(resp.Usage.PromptTokens),
 		otelsemconv.GenAIUsageOutputTokensKey.Int64(resp.Usage.CompletionTokens),
 		otelcconv.GenAIUsageTotalTokensKey.Int64(resp.Usage.TotalTokens),
@@ -661,7 +675,8 @@ func parseCompletionContents(body []byte) []string {
 func parseEmbeddingResponse(body []byte, span trace.Span) {
 	var resp struct {
 		Model string `json:"model"`
-		Usage struct {
+		// Pointer so a missing usage object is distinguishable from 0 tokens.
+		Usage *struct {
 			PromptTokens int64 `json:"prompt_tokens"`
 			TotalTokens  int64 `json:"total_tokens"`
 		} `json:"usage"`
@@ -670,8 +685,12 @@ func parseEmbeddingResponse(body []byte, span trace.Span) {
 		return
 	}
 
+	span.SetAttributes(otelsemconv.GenAIResponseModel(resp.Model))
+	if resp.Usage == nil {
+		return
+	}
+
 	span.SetAttributes(
-		otelsemconv.GenAIResponseModel(resp.Model),
 		otelsemconv.GenAIUsageInputTokensKey.Int64(resp.Usage.PromptTokens),
 		otelcconv.GenAIUsageTotalTokensKey.Int64(resp.Usage.TotalTokens),
 	)
