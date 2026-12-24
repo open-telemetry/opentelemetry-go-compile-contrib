@@ -27,8 +27,10 @@ import (
 )
 
 const (
-	maxRequestBodySize  = 1 << 20 // 1 MB
-	maxResponseBodySize = 4 << 20 // 4 MB
+	// maxRequestBodySize has room for images and documents. The SDK writes model
+	// and stream after messages, so a cut-off body has neither.
+	maxRequestBodySize  = 32 << 20 // 32 MB
+	maxResponseBodySize = 4 << 20  // 4 MB
 )
 
 // providerEntries is an ordered slice so keyword matching has deterministic
@@ -101,15 +103,13 @@ func OtelMiddleware() func(*http.Request, func(*http.Request) (*http.Response, e
 		opName := operationName(op)
 
 		// Read a bounded copy for attribute parsing, but preserve the full body for the SDK.
-		var buf bytes.Buffer
-		tee := io.TeeReader(req.Body, &buf)
-		bodyBytes, err := io.ReadAll(io.LimitReader(tee, maxRequestBodySize))
+		bodyBytes, err := io.ReadAll(io.LimitReader(req.Body, maxRequestBodySize))
 		// Reassemble regardless of the read outcome so the SDK always sees
 		// the full body: buffered bytes + remaining unread body.
 		req.Body = struct {
 			io.Reader
 			io.Closer
-		}{io.MultiReader(&buf, req.Body), req.Body}
+		}{io.MultiReader(bytes.NewReader(bodyBytes), req.Body), req.Body}
 		if err != nil {
 			return next(req)
 		}
