@@ -395,7 +395,8 @@ func TestWriterWrapper_ReadFromLimitedSocket(t *testing.T) {
 
 func TestWriterWrapper_ReadFrom_ImplicitStatusOK(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	mock := &mockReaderFrom{ResponseWriter: recorder}
+	tracker := &writeHeaderTrackingFlusher{ResponseWriter: recorder}
+	mock := &mockReaderFrom{ResponseWriter: tracker}
 	wrapper := &writerWrapper{ResponseWriter: mock}
 
 	_, err := wrapper.ReadFrom(bodyReader("payload"))
@@ -404,6 +405,7 @@ func TestWriterWrapper_ReadFrom_ImplicitStatusOK(t *testing.T) {
 	assert.True(t, wrapper.wroteHeader)
 	assert.Equal(t, http.StatusOK, wrapper.statusCode)
 	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Zero(t, tracker.writeHeaderCalls, "ReadFrom must leave header commitment to the underlying writer")
 }
 
 func TestWriterWrapper_ReadFrom_KeepsExplicitStatus(t *testing.T) {

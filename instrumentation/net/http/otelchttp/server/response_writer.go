@@ -67,9 +67,9 @@ type writeOnly struct {
 	io.Writer
 }
 
-// initialRead lets net/http choose its initial buffer size. Only commit a
-// response when the source produces data, before the first write (which
-// can commit headers even if it rejects the whole body).
+// initialRead lets net/http choose its initial buffer size. Record the
+// implicit status when the source produces data, since the first write
+// can commit headers even if it rejects the whole body.
 type initialRead struct {
 	src   io.Reader
 	w     *writerWrapper
@@ -80,7 +80,11 @@ type initialRead struct {
 func (r *initialRead) Read(p []byte) (int, error) {
 	n, err := r.src.Read(p)
 	if n > 0 {
-		r.w.WriteHeader(http.StatusOK)
+		// Leave the actual header write to the underlying ReaderFrom.
+		if !r.w.wroteHeader {
+			r.w.wroteHeader = true
+			r.w.statusCode = http.StatusOK
+		}
 		if n == len(p) {
 			// LimitedReader subtracts n after Read. Stop here so that
 			// the connection can copy from the original source.
