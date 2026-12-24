@@ -25,12 +25,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/opensearch-project/opensearch-go/v5"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/semconv/v1.37.0/dbconv"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook"
@@ -64,18 +67,40 @@ func (openSearchEnabler) Enable() bool {
 
 var enabler = openSearchEnabler{}
 
+//nolint:gochecknoglobals // created once, by initInstrumentation
+var operationDuration dbconv.ClientOperationDuration
+
+// operationDurationBuckets returns the bucket boundaries, in seconds, that the
+// database semantic conventions recommend for db.client.operation.duration.
+func operationDurationBuckets() []float64 {
+	return []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}
+}
+
 func initInstrumentation() {
 	initOnce.Do(func() {
 		tracer = otel.GetTracerProvider().Tracer(
 			instrumentationName,
 			trace.WithInstrumentationVersion(runtime.ModuleVersion()),
 		)
+		meter := otel.GetMeterProvider().Meter(
+			instrumentationName,
+			metric.WithInstrumentationVersion(runtime.ModuleVersion()),
+		)
+		var err error
+		operationDuration, err = dbconv.NewClientOperationDuration(meter,
+			metric.WithExplicitBucketBoundaries(operationDurationBuckets()...))
+		if err != nil {
+			// The instrument is a no-op then, and the spans are still recorded.
+			otel.Handle(err)
+		}
 		logger.Info("opensearch-go v5 client instrumentation initialized")
 	})
 }
 
 type hookData struct {
-	span trace.Span
+	span      trace.Span
+	start     time.Time
+	operation string
 }
 
 // BeforeRequest runs before (*Client).Request.
@@ -102,6 +127,7 @@ func BeforeRequest(
 	}
 
 	operation, index := parseOpenSearchPath(req.Method, req.URL.Path)
+	start := time.Now()
 	spanCtx, span := tracer.Start(ctx,
 		osemconv.SpanName(operation, index),
 		trace.WithSpanKind(trace.SpanKindClient),
@@ -116,7 +142,7 @@ func BeforeRequest(
 	)
 	spanCtx = runtime.SuppressHTTPClientInstrumentation(spanCtx)
 	ictx.SetParam(reqParamIndex, req.WithContext(spanCtx))
-	ictx.SetData(&hookData{span: span})
+	ictx.SetData(&hookData{span: span, start: start, operation: operation})
 
 	logger.Debug("BeforeRequest",
 		"method", req.Method,
@@ -126,7 +152,10 @@ func BeforeRequest(
 	)
 }
 
-// AfterRequest runs after (*Client).Request and ends the span.
+// AfterRequest runs after (*Client).Request, records its duration and ends the
+// span. The duration is recorded whether or not the span is sampled. The index
+// is left out of the measurement: applications create indexes over time, such
+// as one per day, and each would add a time series.
 func AfterRequest(ictx hook.HookContext, resp *http.Response, err error) {
 	data, ok := ictx.GetData().(*hookData)
 	if !ok || data == nil || data.span == nil {
@@ -140,6 +169,20 @@ func AfterRequest(ictx hook.HookContext, resp *http.Response, err error) {
 	span := data.span
 	defer span.End()
 
+	// metricAttrs collects what the span and the measurement share.
+	metricAttrs := []attribute.KeyValue{semconv.DBSystemNameOpenSearch}
+	if data.operation != "" {
+		metricAttrs = append(metricAttrs, semconv.DBOperationName(data.operation))
+	}
+	defer func() {
+		// The span in the context lets the SDK attach an exemplar.
+		operationDuration.RecordSet(
+			trace.ContextWithSpan(context.Background(), span),
+			time.Since(data.start).Seconds(),
+			attribute.NewSet(metricAttrs...),
+		)
+	}()
+
 	// internal/build.Request hands the hook a relative URL, so BeforeRequest
 	// cannot see the host for the standard opensearchapi calls. The transport
 	// fills in the node it contacts before the request goes out, so record the
@@ -151,6 +194,7 @@ func AfterRequest(ictx hook.HookContext, resp *http.Response, err error) {
 				attrs = append(attrs, semconv.ServerPort(p))
 			}
 			span.SetAttributes(attrs...)
+			metricAttrs = append(metricAttrs, attrs...)
 		}
 	}
 
@@ -162,15 +206,21 @@ func AfterRequest(ictx hook.HookContext, resp *http.Response, err error) {
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		span.SetAttributes(semconv.ErrorTypeKey.String(openSearchErrorType(err, status)))
+		errType := semconv.ErrorTypeKey.String(openSearchErrorType(err, status))
+		span.SetAttributes(errType)
+		metricAttrs = append(metricAttrs, errType)
 		logger.Debug("AfterRequest error", "error", err)
 	} else if status >= 400 {
 		span.SetStatus(codes.Error, "")
-		span.SetAttributes(semconv.ErrorTypeKey.String(strconv.Itoa(status)))
+		errType := semconv.ErrorTypeKey.String(strconv.Itoa(status))
+		span.SetAttributes(errType)
+		metricAttrs = append(metricAttrs, errType)
 	}
 
 	if status > 0 {
-		span.SetAttributes(semconv.DBResponseStatusCode(strconv.Itoa(status)))
+		code := semconv.DBResponseStatusCode(strconv.Itoa(status))
+		span.SetAttributes(code)
+		metricAttrs = append(metricAttrs, code)
 	}
 }
 

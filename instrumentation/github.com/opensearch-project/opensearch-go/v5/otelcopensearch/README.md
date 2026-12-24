@@ -18,9 +18,17 @@ Node discovery and health checks live on the transport and never reach
 Inner `net/http` client spans are suppressed so the datastore hop is not
 duplicated as a generic GET/POST.
 
+Each call also records the `db.client.operation.duration` histogram, in
+seconds, whether or not its span is sampled. It covers the same time as the
+span. Its attributes are `db.system.name`, `db.operation.name`,
+`db.response.status_code`, `error.type`, and `server.address`/`server.port`
+when the transport reports the node it contacted. The index is left out,
+because an application that creates one per day would add new time series
+every day.
+
 The official [`osotel`](https://github.com/opensearch-project/opensearch-go/tree/main/osotel)
-package ships low-cardinality RED *metrics*; this hook adds the *trace* side
-with database semantics.
+package can also record client metrics, with its own `opensearch.client.*`
+names, once the application registers its observers on the client.
 
 ### Enable / disable
 
