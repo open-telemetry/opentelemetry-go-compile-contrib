@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"golang.org/x/sync/semaphore"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
 )
@@ -151,7 +152,7 @@ func TestAcquireRecordsWait(t *testing.T) {
 			wantOutcome: outcomeSuccess,
 		},
 		{
-			name:        "failed acquisition",
+			name:        "failed acquisition when context is canceled",
 			acquireErr:  context.Canceled,
 			wantOutcome: outcomeFailure,
 		},
@@ -163,7 +164,7 @@ func TestAcquireRecordsWait(t *testing.T) {
 			reader := setupMetrics(t)
 
 			ictx := hooktest.NewMockHookContext()
-			BeforeAcquire(ictx, nil, context.Background(), 1)
+			BeforeAcquire(ictx, semaphore.NewWeighted(1), context.Background(), 1)
 			time.Sleep(2 * time.Millisecond)
 			AfterAcquire(ictx, tt.acquireErr)
 
@@ -180,13 +181,57 @@ func TestAcquireRecordsWait(t *testing.T) {
 	}
 }
 
+func TestBeforeAcquireSkipsInvalidCalls(t *testing.T) {
+	tests := []struct {
+		name string
+		sem  *semaphore.Weighted
+		ctx  context.Context
+		n    int64
+	}{
+		{
+			name: "nil semaphore",
+			sem:  nil,
+			ctx:  context.Background(),
+			n:    1,
+		},
+		{
+			name: "nil context",
+			sem:  semaphore.NewWeighted(1),
+			ctx:  nil,
+			n:    1,
+		},
+		{
+			name: "negative weight",
+			sem:  semaphore.NewWeighted(1),
+			ctx:  context.Background(),
+			n:    -1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			enableSemaphore(t)
+			reader := setupMetrics(t)
+
+			ictx := hooktest.NewMockHookContext()
+			BeforeAcquire(ictx, tt.sem, tt.ctx, tt.n)
+			time.Sleep(2 * time.Millisecond)
+			AfterAcquire(ictx, nil)
+
+			assert.Empty(t, acquireWaitPoints(t, reader),
+				"a panicking Acquire must not record a wait measurement")
+		})
+	}
+}
+
 func TestAcquireRecordsGroupedByOutcome(t *testing.T) {
 	enableSemaphore(t)
 	reader := setupMetrics(t)
 
+	sem := semaphore.NewWeighted(1)
 	record := func(err error) {
 		ictx := hooktest.NewMockHookContext()
-		BeforeAcquire(ictx, nil, context.Background(), 1)
+		BeforeAcquire(ictx, sem, context.Background(), 1)
 		AfterAcquire(ictx, err)
 	}
 	record(nil)
@@ -233,7 +278,7 @@ func TestAcquireRecordsNothingWhenDisabled(t *testing.T) {
 			reader := setupMetrics(t)
 
 			ictx := hooktest.NewMockHookContext()
-			BeforeAcquire(ictx, nil, context.Background(), 1)
+			BeforeAcquire(ictx, semaphore.NewWeighted(1), context.Background(), 1)
 			AfterAcquire(ictx, nil)
 
 			assert.Empty(t, acquireWaitPoints(t, reader))
@@ -262,7 +307,7 @@ func TestAfterAcquireUsesEnableStateFromBefore(t *testing.T) {
 	reader := setupMetrics(t)
 
 	ictx := hooktest.NewMockHookContext()
-	BeforeAcquire(ictx, nil, context.Background(), 1)
+	BeforeAcquire(ictx, semaphore.NewWeighted(1), context.Background(), 1)
 	// Disabling the instrumentation mid-flight must not desync the pair.
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "another-instrumentation")
 	AfterAcquire(ictx, nil)

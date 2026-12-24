@@ -81,11 +81,15 @@ func initMetrics() {
 //	func (s *Weighted) Acquire(ctx context.Context, n int64) error
 func BeforeAcquire(
 	ictx hook.HookContext,
-	_ *semaphore.Weighted,
+	s *semaphore.Weighted,
 	ctx context.Context,
-	_ int64,
+	n int64,
 ) {
 	if !runtime.Ready() || !enabler.Enable() {
+		return
+	}
+
+	if s == nil || ctx == nil || n < 0 {
 		return
 	}
 
