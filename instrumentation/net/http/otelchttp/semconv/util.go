@@ -193,10 +193,12 @@ func StandardizeHTTPMethod(method string) string {
 	return HTTPMethodOther
 }
 
-// requestMethodAttrs returns http.request.method and, when needed,
+// RequestMethodAttrs returns http.request.method and, when needed,
 // http.request.method_original. Unknown and empty methods use _OTHER.
 // method_original is omitted when it would equal http.request.method.
-func requestMethodAttrs(method string) (attribute.KeyValue, attribute.KeyValue) {
+//
+//nolint:revive // nonamedreturns forbids named returns; return order is documented above
+func RequestMethodAttrs(method string) (attribute.KeyValue, attribute.KeyValue) {
 	if method == "" {
 		return upstream.HTTPRequestMethodOther, attribute.KeyValue{}
 	}
@@ -227,58 +229,80 @@ func SpanMethod(method string) string {
 	return standardized
 }
 
-// sensitiveQueryParams lists the query parameter keys whose values are redacted
-// from url.full and url.query by default, per the OpenTelemetry URL semantic
-// conventions (https://opentelemetry.io/docs/specs/semconv/registry/attributes/url/).
-// Matching is case-sensitive.
-var sensitiveQueryParams = map[string]struct{}{ //nolint:gochecknoglobals // fixed spec-defined lookup table
-	"X-Amz-Signature":      {},
-	"X-Amz-Credential":     {},
-	"X-Amz-Security-Token": {},
-	"sig":                  {},
-	"X-Goog-Signature":     {},
-	"AWSAccessKeyId":       {},
-	"Signature":            {},
-}
-
 // redactedQueryValue is the placeholder written in place of a sensitive query
 // parameter value.
 const redactedQueryValue = "REDACTED"
 
-// redactQuery returns rawQuery with the values of sensitive query parameters
+// RedactQuery returns rawQuery with the values of sensitive query parameters
 // replaced by REDACTED. Key order and every other parameter are preserved, and
 // key matching is case-sensitive, following the URL semantic conventions. Input
 // with no sensitive keys is returned unchanged so the common case allocates
-// nothing.
-func redactQuery(rawQuery string) string {
-	if rawQuery == "" {
+// nothing when keys contain no percent- or plus-encoding.
+func RedactQuery(rawQuery string) string {
+	if rawQuery == "" || !hasSensitiveQueryParam(rawQuery) {
 		return rawQuery
 	}
-	parts := strings.Split(rawQuery, "&")
-	redacted := false
-	for i, part := range parts {
+	var b strings.Builder
+	b.Grow(len(rawQuery))
+	first := true
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		if !first {
+			_ = b.WriteByte('&')
+		}
+		first = false
 		key, _, found := strings.Cut(part, "=")
-		if !found {
+		if !found || !isSensitiveQueryKey(key) {
+			_, _ = b.WriteString(part)
 			continue
 		}
-		// A key may be percent encoded and the server decodes it before use, so
-		// s%69g names the same parameter as sig. Match on the decoded form, or an
-		// encoded key slips its value past the filter. The original spelling is
-		// written back so nothing but the value changes, and a key that does not
-		// decode is matched as written.
-		lookup := key
+		_, _ = b.WriteString(key)
+		_ = b.WriteByte('=')
+		_, _ = b.WriteString(redactedQueryValue)
+	}
+	return b.String()
+}
+
+func hasSensitiveQueryParam(rawQuery string) bool {
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		key, _, found := strings.Cut(part, "=")
+		if found && isSensitiveQueryKey(key) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSensitiveQueryKey matches a raw query key against the default sensitive key
+// set. A server decodes the key before using it, so s%69g names the same
+// parameter as sig: the decoded form is matched while the caller writes back
+// the original spelling. A key that does not decode is matched as written.
+func isSensitiveQueryKey(key string) bool {
+	if strings.ContainsAny(key, "%+") {
 		if decoded, err := url.QueryUnescape(key); err == nil {
-			lookup = decoded
-		}
-		if _, ok := sensitiveQueryParams[lookup]; ok {
-			parts[i] = key + "=" + redactedQueryValue
-			redacted = true
+			key = decoded
 		}
 	}
-	if !redacted {
-		return rawQuery
+	return isDefaultSensitiveQueryParam(key)
+}
+
+// isDefaultSensitiveQueryParam reports whether key is one of the query
+// parameter keys whose values are redacted from url.full and url.query by
+// default, per the OpenTelemetry URL semantic conventions
+// (https://opentelemetry.io/docs/specs/semconv/registry/attributes/url/).
+// Matching is case-sensitive.
+func isDefaultSensitiveQueryParam(key string) bool {
+	switch key {
+	case "X-Amz-Signature",
+		"X-Amz-Credential",
+		"X-Amz-Security-Token",
+		"sig",
+		"X-Goog-Signature",
+		"AWSAccessKeyId",
+		"Signature":
+		return true
+	default:
+		return false
 	}
-	return strings.Join(parts, "&")
 }
 
 // IsOTELExporterUserAgent reports whether userAgent identifies an
