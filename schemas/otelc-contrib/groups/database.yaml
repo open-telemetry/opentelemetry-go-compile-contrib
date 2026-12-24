@@ -39,6 +39,13 @@ groups:
   #     a client span, whether or not its span is sampled, covering the
   #     observed interval. It sets the client span attributes without
   #     db.query.text or db.operation.batch.size.
+  #   github.com/opensearch-project/opensearch-go/v5 (opensearch.yaml): one
+  #     measurement per (*Client).Request call, whether or not its span is
+  #     sampled, covering the same time as the span. It sets db.system.name,
+  #     db.operation.name, db.response.status_code, error.type, and
+  #     server.address/server.port when the transport reports the node.
+  #     db.collection.name is left out, because indexes are often created per
+  #     day.
   # ---------------------------------------------------------------------------
 
   - id: metric.otelc.db.client.operation.duration
@@ -48,7 +55,7 @@ groups:
     unit: s
     stability: development
     brief: Duration of database client operations (database/sql operations, MongoDB v2 commands, pgx v5 operations, native
-      clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects).
+      clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects, opensearch-go requests).
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
