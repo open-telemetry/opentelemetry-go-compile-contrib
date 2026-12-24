@@ -467,6 +467,53 @@ func TestChannelAck_MultipleEndsOlderTags(t *testing.T) {
 	require.Len(t, sr.Ended(), 2)
 }
 
+// Delivery tag 0 with multiple=true settles every outstanding delivery.
+func TestChannelSettle_MultipleTagZeroEndsAll(t *testing.T) {
+	settle := map[string]func(ch *amqp.Channel){
+		"ack": func(ch *amqp.Channel) {
+			ictx := hooktest.NewMockHookContext()
+			BeforeAck(ictx, ch, 0, true)
+			AfterAck(ictx, nil)
+		},
+		"nack": func(ch *amqp.Channel) {
+			ictx := hooktest.NewMockHookContext()
+			BeforeNack(ictx, ch, 0, true, false)
+			AfterNack(ictx, nil)
+		},
+	}
+	for name, settleAll := range settle {
+		t.Run(name, func(t *testing.T) {
+			sr := setupTest(t)
+
+			ch := &amqp.Channel{}
+			for _, tag := range []uint64{1, 2} {
+				ictx := hooktest.NewMockHookContext()
+				ictx.SetData(&consumeData{ch: ch, queue: "orders", autoAck: false})
+				AfterGet(ictx, amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: tag}, true, nil)
+			}
+			require.Empty(t, sr.Ended())
+
+			settleAll(ch)
+			require.Len(t, sr.Ended(), 2)
+		})
+	}
+}
+
+// Without multiple, tag 0 names no delivery, so nothing is settled.
+func TestChannelAck_SingleTagZeroEndsNothing(t *testing.T) {
+	sr := setupTest(t)
+
+	ch := &amqp.Channel{}
+	get := hooktest.NewMockHookContext()
+	get.SetData(&consumeData{ch: ch, queue: "orders", autoAck: false})
+	AfterGet(get, amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: 1}, true, nil)
+
+	ack := hooktest.NewMockHookContext()
+	BeforeAck(ack, ch, 0, false)
+	AfterAck(ack, nil)
+	require.Empty(t, sr.Ended())
+}
+
 func TestWrapDeliveries_NackErrorSetsStatus(t *testing.T) {
 	sr := setupTest(t)
 
