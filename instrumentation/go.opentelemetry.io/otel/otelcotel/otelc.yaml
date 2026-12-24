@@ -1,11 +1,61 @@
 version: "v1.2.0"
 
-# Function hook for go.opentelemetry.io/otel
-hook_set_tracer_provider:
-  target: go.opentelemetry.io/otel
+# Keep the v1.47.0 floor in go.mod. A rule version would skip local OTel
+# replacements and leave the pkg/runtime linkname without a definition.
+tracer_provider_guard:
+  target: go.opentelemetry.io/otel/internal/global
+  do:
+    - add_file:
+        file: tracer_provider.go
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/otelcotel"
+
+# Reject a competing registration before it can bind previously acquired tracers.
+# Delegation can call application code, so release the lock before it runs.
+guard_tracer_delegation:
+  target: go.opentelemetry.io/otel/internal/global
   where:
     func: SetTracerProvider
+    pattern: '^delegateTraceOnce\.Do\('
   do:
-    - inject_hooks:
-        before: beforeSetTracerProvider
+    - inject_code:
+        raw: |
+          otelcGuard.Lock()
+          configured := otelcGuard.provider
+          otelcGuard.Unlock()
+          if configured != nil && configured != tp {
+            return
+          }
+
+# Recheck under the lock in case SDK setup started during delegation.
+hook_set_tracer_provider:
+  target: go.opentelemetry.io/otel/internal/global
+  where:
+    func: SetTracerProvider
+    pattern: '^globalTracer\.Store\('
+  do:
+    - inject_code:
+        raw: |
+          otelcGuard.Lock()
+          defer otelcGuard.Unlock()
+          if configured := otelcGuard.provider; configured != nil && configured != tp {
+            return
+          }
+
+protect_tracer_provider_linker:
+  target: go.opentelemetry.io/otelc-contrib/pkg/runtime
+  do:
+    - add_file:
+        file: protect.go
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/otelcotel"
+
+# Publish the SDK provider under providersMu, before the public setter runs.
+# Disabled or failed trace setup never reaches this assignment.
+protect_tracer_provider:
+  target: go.opentelemetry.io/otelc-contrib/pkg/runtime
+  where:
+    func: setupTraceProvider
+    pattern: '^tracerProvider = provider$'
+  do:
+    - inject_code:
+        raw: |
+          otelcProtectTracerProvider(provider)
