@@ -103,12 +103,16 @@ func (o *otelRedisHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 			trace.WithSpanKind(trace.SpanKindClient),
 			trace.WithAttributes(attrs...),
 		)
+		start := time.Now()
 		defer span.End()
 
 		err := next(ctx, cmd)
+		var failure error
 		if err != nil && !errors.Is(err, redis.Nil) {
+			failure = err
 			recordRedisError(span, err)
 		}
+		recordDuration(ctx, start, metricAttrs(attrs), failure)
 		return err
 	}
 }
@@ -154,14 +158,19 @@ func (o *otelRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redi
 			trace.WithSpanKind(trace.SpanKindClient),
 			trace.WithAttributes(attrs...),
 		)
+		start := time.Now()
 		defer span.End()
 
 		err := next(ctx, cmds)
-		if err != nil && span.IsRecording() {
-			if failure := pipelineFailure(err, cmds); failure != nil {
-				recordRedisError(span, failure)
-			}
+		var failure error
+		if err != nil {
+			failure = pipelineFailure(err, cmds)
 		}
+		if failure != nil && span.IsRecording() {
+			recordRedisError(span, failure)
+		}
+		// A pipeline is measured once, with the failure its span records.
+		recordDuration(ctx, start, metricAttrs(attrs), failure)
 		return err
 	}
 }
