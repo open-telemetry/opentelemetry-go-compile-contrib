@@ -4,11 +4,13 @@ This document explains how the `go.uber.org/zap` instrumentation provided by thi
 
 ## Overview
 
-`instrumentation/go.uber.org/zap` hooks `(*zapcore.CheckedEntry).Write` to append `trace_id`/`span_id` fields when an active span is available. Every zap log line goes through that method, including `Logger` and `SugaredLogger`.
+`instrumentation/go.uber.org/zap` hooks `(*zapcore.CheckedEntry).Write` to add `trace_id`/`span_id` fields when an active span is available. Every zap log line goes through that method, including `Logger` and `SugaredLogger`.
 
 ## How trace/span ids are attached
 
 The hook calls `runtime.GetTraceAndSpanID()` (see `pkg/runtime/trace_context.go`), which returns the current goroutine's active trace/span id from goroutine-local storage (GLS), or two empty strings if none is available. If the returned trace id is empty, no fields are added.
+
+The two fields go before the fields of the log call, so a `zap.Namespace` in the call does not nest them. A namespace opened earlier, with `logger.With(zap.Namespace("request"))`, still nests everything logged through that logger, including `trace_id` and `span_id`.
 
 `GetTraceAndSpanID()` only returns real data once `go.opentelemetry.io/otel/sdk/trace`'s own instrumentation (`instrumentation/go.opentelemetry.io/otel/sdk/trace`) has registered its implementation via `runtime.RegisterTraceAndSpanIDFunc`. That registration only happens when `go.opentelemetry.io/otel/sdk/trace` is applied — which, in turn, requires the package to be part of the application's build graph.
 
