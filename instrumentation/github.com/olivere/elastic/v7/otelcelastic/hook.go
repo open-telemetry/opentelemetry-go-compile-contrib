@@ -21,6 +21,11 @@
 // that BulkService and MgetService pass to PerformRequest. A Get of a
 // missing document (404 with "found":false) is not recorded as an error,
 // the same way olivere's Exists ignores 404.
+//
+// Each call also records db.client.operation.duration, whether or not its
+// span is sampled. The index is left out of the measurement: applications
+// create indexes over time, such as one per day, and each would add a time
+// series.
 package v7
 
 import (
@@ -32,12 +37,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/olivere/elastic/v7"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/semconv/v1.37.0/dbconv"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook"
@@ -66,6 +74,9 @@ var (
 	initOnce sync.Once
 )
 
+//nolint:gochecknoglobals // created once, by initInstrumentation
+var operationDuration dbconv.ClientOperationDuration
+
 type elasticEnabler struct{}
 
 func (elasticEnabler) Enable() bool {
@@ -74,18 +85,36 @@ func (elasticEnabler) Enable() bool {
 
 var enabler = elasticEnabler{}
 
+// operationDurationBuckets returns the bucket boundaries, in seconds, that the
+// database semantic conventions recommend for db.client.operation.duration.
+func operationDurationBuckets() []float64 {
+	return []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}
+}
+
 func initInstrumentation() {
 	initOnce.Do(func() {
 		tracer = otel.GetTracerProvider().Tracer(
 			instrumentationName,
 			trace.WithInstrumentationVersion(runtime.ModuleVersion()),
 		)
+		meter := otel.GetMeterProvider().Meter(
+			instrumentationName,
+			metric.WithInstrumentationVersion(runtime.ModuleVersion()),
+		)
+		var err error
+		operationDuration, err = dbconv.NewClientOperationDuration(meter,
+			metric.WithExplicitBucketBoundaries(operationDurationBuckets()...))
+		if err != nil {
+			// The instrument is a no-op then, and the spans are still recorded.
+			otel.Handle(err)
+		}
 		logger.Info("olivere/elastic v7 client instrumentation initialized")
 	})
 }
 
 type hookData struct {
 	span         trace.Span
+	start        time.Time
 	operation    string
 	ignoreErrors []int
 }
@@ -118,6 +147,7 @@ func BeforePerformRequest(
 		Index:     index,
 		BatchSize: batchSize(operation, opt.Body),
 	}
+	start := time.Now()
 	ctx, span := tracer.Start(ctx,
 		esemconv.SpanName(operation, index),
 		trace.WithSpanKind(trace.SpanKindClient),
@@ -125,7 +155,7 @@ func BeforePerformRequest(
 	)
 	ctx = runtime.SuppressHTTPClientInstrumentation(ctx)
 	ictx.SetParam(ctxParamIndex, ctx)
-	ictx.SetData(&hookData{span: span, operation: operation, ignoreErrors: opt.IgnoreErrors})
+	ictx.SetData(&hookData{span: span, start: start, operation: operation, ignoreErrors: opt.IgnoreErrors})
 
 	logger.Debug("BeforePerformRequest",
 		"method", opt.Method,
@@ -135,7 +165,8 @@ func BeforePerformRequest(
 	)
 }
 
-// AfterPerformRequest runs after (*Client).PerformRequest and ends the span.
+// AfterPerformRequest runs after (*Client).PerformRequest, records its duration
+// and ends the span.
 func AfterPerformRequest(ictx hook.HookContext, resp *elastic.Response, err error) {
 	data, ok := ictx.GetData().(*hookData)
 	if !ok || data == nil || data.span == nil {
@@ -154,6 +185,7 @@ func AfterPerformRequest(ictx hook.HookContext, resp *elastic.Response, err erro
 		status = resp.StatusCode
 	}
 
+	var attrs []attribute.KeyValue
 	if err != nil {
 		var esErr *elastic.Error
 		if errors.As(err, &esErr) && esErr.Status > 0 {
@@ -161,18 +193,30 @@ func AfterPerformRequest(ictx hook.HookContext, resp *elastic.Response, err erro
 		}
 		if !isDocNotFound(data.operation, esErr) {
 			span.RecordError(err)
-			span.SetAttributes(errorType(status, err))
+			attrs = append(attrs, errorType(status, err))
 			span.SetStatus(codes.Error, err.Error())
 		}
 		logger.Debug("AfterPerformRequest error", "error", err)
 	} else if status >= 400 && !slices.Contains(data.ignoreErrors, status) {
-		span.SetAttributes(errorType(status, nil))
+		attrs = append(attrs, errorType(status, nil))
 		span.SetStatus(codes.Error, "")
 	}
 
 	if status > 0 {
-		span.SetAttributes(semconv.DBResponseStatusCode(strconv.Itoa(status)))
+		attrs = append(attrs, semconv.DBResponseStatusCode(strconv.Itoa(status)))
 	}
+	span.SetAttributes(attrs...)
+
+	attrs = append(attrs, semconv.DBSystemNameElasticsearch)
+	if data.operation != "" {
+		attrs = append(attrs, semconv.DBOperationName(data.operation))
+	}
+	// The span in the context lets the SDK attach an exemplar.
+	operationDuration.RecordSet(
+		trace.ContextWithSpan(context.Background(), span),
+		time.Since(data.start).Seconds(),
+		attribute.NewSet(attrs...),
+	)
 }
 
 // errorType returns the error.type of a failed request. A request that got an
