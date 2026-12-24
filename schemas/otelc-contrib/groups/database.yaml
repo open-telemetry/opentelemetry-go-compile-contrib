@@ -54,8 +54,7 @@ groups:
     unit: s
     stability: development
     brief: Duration of database client operations (database/sql operations, MongoDB v2 commands, pgx v5 operations, native
-      clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects, olivere/elastic v7
-      requests).
+      clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects, olivere/elastic v7 requests).
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
