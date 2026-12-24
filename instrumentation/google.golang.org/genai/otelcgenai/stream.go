@@ -10,6 +10,7 @@ import (
 	"io"
 	"sync"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
@@ -38,6 +39,9 @@ var streamEventTruncatedWarnOnce sync.Once //nolint:gochecknoglobals // process-
 type streamReader struct {
 	body io.ReadCloser
 	span trace.Span
+	// recordDuration records the duration metric, with the error type if the
+	// stream failed.
+	recordDuration func(errorType attribute.KeyValue)
 
 	mu       sync.Mutex
 	line     []byte
@@ -46,8 +50,12 @@ type streamReader struct {
 	ended    bool
 }
 
-func newStreamReader(body io.ReadCloser, span trace.Span) *streamReader {
-	return &streamReader{body: body, span: span}
+func newStreamReader(
+	body io.ReadCloser,
+	span trace.Span,
+	recordDuration func(errorType attribute.KeyValue),
+) *streamReader {
+	return &streamReader{body: body, span: span, recordDuration: recordDuration}
 }
 
 func (r *streamReader) Read(p []byte) (int, error) {
@@ -151,14 +159,19 @@ func (r *streamReader) end(readErr error, aborted bool) {
 	r.ended = true
 	r.span.SetAttributes(r.summary.attrs()...)
 
+	var errorType attribute.KeyValue
 	switch {
 	case readErr != nil:
 		r.span.SetStatus(codes.Error, readErr.Error())
 		r.span.RecordError(readErr)
-		r.span.SetAttributes(otelsemconv.ErrorType(readErr))
+		errorType = otelsemconv.ErrorType(readErr)
+		r.span.SetAttributes(errorType)
 	case aborted:
 		r.span.SetStatus(codes.Error, "stream closed before completion")
+		errorType = otelsemconv.ErrorTypeKey.String("stream_aborted")
+		r.span.SetAttributes(errorType)
 	}
+	r.recordDuration(errorType)
 
 	r.span.End()
 }

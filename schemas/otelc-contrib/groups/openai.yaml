@@ -17,7 +17,7 @@ groups:
   # The openai-go instrumentation wraps the SDK HTTP transport and creates
   # one client span per chat, completion, embedding, or Responses creation call.
   # It records the `gen_ai.client.operation.duration` histogram shared with
-  # anthropic-sdk-go. Responses creation uses the chat operation name for both
+  # anthropic-sdk-go and google.golang.org/genai. Responses creation uses the chat operation name for both
   # JSON and SSE. Text content capture is opt-in.
   #
   # Most attributes are upstream OpenTelemetry GenAI attributes (referenced with `ref:`). Four
