@@ -233,14 +233,12 @@ func (*tracer) TraceQueryEnd(
 		err = nil
 	}
 	c.record(ctx, err)
-	if !c.span.IsRecording() {
-		return
-	}
-
-	if err != nil {
+	if c.span.IsRecording() && err != nil {
 		recordSpanError(c.span, err)
 	}
 
+	// The SDK instrumentation tracks non-recording spans in GLS too, so
+	// every span must be ended to remove it from the active span chain.
 	c.span.End()
 }
 
@@ -316,11 +314,7 @@ func (*tracer) TraceBatchEnd(
 		measured = c.err
 	}
 	c.record(ctx, measured)
-	if !c.span.IsRecording() {
-		return
-	}
-
-	if err != nil {
+	if c.span.IsRecording() && err != nil {
 		recordSpanError(c.span, err)
 	}
 
@@ -373,11 +367,7 @@ func (*tracer) TraceCopyFromEnd(
 		return
 	}
 	c.record(ctx, data.Err)
-	if !c.span.IsRecording() {
-		return
-	}
-
-	if data.Err != nil {
+	if c.span.IsRecording() && data.Err != nil {
 		recordSpanError(c.span, data.Err)
 	}
 
@@ -426,11 +416,7 @@ func (*tracer) TracePrepareEnd(
 		return
 	}
 	c.record(ctx, data.Err)
-	if !c.span.IsRecording() {
-		return
-	}
-
-	if data.Err != nil {
+	if c.span.IsRecording() && data.Err != nil {
 		recordSpanError(c.span, data.Err)
 	}
 
