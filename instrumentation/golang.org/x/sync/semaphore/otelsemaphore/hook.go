@@ -40,6 +40,7 @@ func (semaphoreEnabler) Enable() bool {
 }
 
 var (
+	logger = runtime.Logger()
 	//nolint:gochecknoglobals // process-wide instrumentation gate
 	enabler = semaphoreEnabler{}
 
@@ -69,8 +70,7 @@ func initMetrics() {
 			metric.WithExplicitBucketBoundaries(acquireWaitBucketBoundaries()...),
 		)
 		if err != nil {
-			otel.Handle(err)
-			return
+			logger.Error("failed to create semaphore.acquire.wait.duration histogram", "error", err)
 		}
 		acquireWait = h
 	})

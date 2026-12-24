@@ -302,6 +302,65 @@ func TestAfterAcquireWithoutBeforeRecordsNothing(t *testing.T) {
 	assert.Empty(t, acquireWaitPoints(t, reader))
 }
 
+func TestAfterAcquireWithoutHistogramRecordsNothing(t *testing.T) {
+	enableSemaphore(t)
+	reader := setupMetrics(t)
+
+	// Set the keys without calling BeforeAcquire, so the histogram stays nil.
+	ictx := hooktest.NewMockHookContext()
+	ictx.SetKeyData(enabledKey, true)
+	ictx.SetKeyData(startKey, time.Now())
+	ictx.SetKeyData(ctxKey, context.Background())
+
+	require.NotPanics(t, func() {
+		AfterAcquire(ictx, nil)
+	})
+	assert.Empty(t, acquireWaitPoints(t, reader))
+}
+
+func TestAfterAcquireFallsBackToBackgroundContext(t *testing.T) {
+	tests := []struct {
+		name   string
+		setCtx bool
+		ctx    any
+	}{
+		{
+			name: "missing context key",
+		},
+		{
+			name:   "nil context",
+			setCtx: true,
+			ctx:    nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			enableSemaphore(t)
+			reader := setupMetrics(t)
+			initMetrics()
+
+			ictx := hooktest.NewMockHookContext()
+			ictx.SetKeyData(enabledKey, true)
+			ictx.SetKeyData(startKey, time.Now())
+			if tt.setCtx {
+				ictx.SetKeyData(ctxKey, tt.ctx)
+			}
+
+			require.NotPanics(t, func() {
+				AfterAcquire(ictx, nil)
+			})
+
+			points := acquireWaitPoints(t, reader)
+			require.Len(t, points, 1)
+			assert.Equal(t, uint64(1), points[0].Count)
+			assert.Equal(t, map[attribute.Key]attribute.Value{
+				"semaphore.acquire.outcome": attribute.StringValue(outcomeSuccess),
+			}, pointAttrs(points[0]))
+		})
+	}
+}
+
 func TestAfterAcquireUsesEnableStateFromBefore(t *testing.T) {
 	enableSemaphore(t)
 	reader := setupMetrics(t)
