@@ -34,6 +34,11 @@ groups:
   #     rows; a Select measurement covers the whole call, and the Query that
   #     Select makes is not measured again. It sets the client span attributes
   #     without db.query.text, to keep the cardinality bounded.
+  #   github.com/apache/cassandra-gocql-driver/v2 (cassandra.yaml): one
+  #     measurement per observed query, batch, and connection attempt that gets
+  #     a client span, whether or not its span is sampled, covering the
+  #     observed interval. It sets the client span attributes without
+  #     db.query.text or db.operation.batch.size.
   # ---------------------------------------------------------------------------
 
   - id: metric.otelc.db.client.operation.duration
@@ -43,7 +48,7 @@ groups:
     unit: s
     stability: development
     brief: Duration of database client operations (database/sql operations, MongoDB v2 commands, pgx v5 operations, native
-      clickhouse-go calls).
+      clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects).
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
