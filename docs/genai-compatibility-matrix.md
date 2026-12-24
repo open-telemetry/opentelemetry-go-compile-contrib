@@ -72,7 +72,7 @@ One module (`otelcgenai`), built against v1.66.0. The rule declares a minimum li
 | Operations | `chat` (`generateContent` and `streamGenerateContent`) |
 | Request attributes | `gen_ai.system`, `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.provider.name`, `gen_ai.request.max_tokens`, `gen_ai.request.temperature`, `gen_ai.request.top_p`, `gen_ai.request.top_k`, `gen_ai.request.is_stream` (on streaming/SSE calls) |
 | Response attributes | `gen_ai.response.id`, `gen_ai.response.model`, `gen_ai.response.finish_reasons` |
-| Usage | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` (from `promptTokenCount`, `candidatesTokenCount` + `thoughtsTokenCount`, and `totalTokenCount` with `input + output` fallback) |
+| Usage | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` (from `promptTokenCount`, `candidatesTokenCount` + `thoughtsTokenCount`, and `totalTokenCount` with `input + output` fallback), plus `gen_ai.usage.cache_read.input_tokens` (from `cachedContentTokenCount`) |
 | Streaming | Supported for `streamGenerateContent`. Sets `gen_ai.request.is_stream`; usage comes from the latest chunk, finish reasons per candidate, and the span stays open until stream completion or close |
 | Tool / function calls | Not mapped to attributes today |
 | Metrics | None (trace-only; no metrics are recorded) |
