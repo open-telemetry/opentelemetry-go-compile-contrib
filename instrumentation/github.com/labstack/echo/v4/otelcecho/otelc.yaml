@@ -51,3 +51,23 @@ echo_default_http_error_handler_hook:
     - inject_hooks:
         before: BeforeDefaultHTTPErrorHandler
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/labstack/echo/v4/otelcecho"
+
+# A custom HTTPErrorHandler may write nothing, so Response.Before never runs
+# and net/http sends an implicit 200. Run the func recordRequestError stored
+# at the end of the request, just before the Context goes back to the pool.
+# Running it any earlier would miss a response written after c.Error.
+echo_serve_http_finish_error:
+  target: github.com/labstack/echo/v4
+  version: v4.2.0
+  where:
+    func: ServeHTTP
+    recv: "*Echo"
+    pattern: '^e\.pool\.Put\(c\)$'
+    placement: before
+  do:
+    - inject_code:
+        raw: |
+          if finish, ok := c.Get("otel.echo.err.finish").(func()); ok {
+            c.Set("otel.echo.err.finish", nil)
+            finish()
+          }
