@@ -265,7 +265,7 @@ func exitDuringMetricCollection() {
 	}
 }
 
-// Register before the injected SDK init, as an imported package might.
+// Simulate application code registering a provider during package initialization.
 func init() {
 	if os.Getenv("OTELSDK_EARLY_PROVIDER") == "1" {
 		otel.SetTracerProvider(noop.NewTracerProvider())

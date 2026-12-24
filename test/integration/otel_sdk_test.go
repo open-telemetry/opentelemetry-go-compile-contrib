@@ -71,7 +71,7 @@ func TestOtelImplicitRulesWithoutOtelImports(t *testing.T) {
 //   - net/http server instrumentation (creates the span)
 func TestOtelSDKSpanFromContext(t *testing.T) {
 	t.Parallel()
-	testutil.Build(t, "", "otelsdk", "go", "build", "-a")
+	testutil.Build(t, "", "otelsdk", "go", "build", "-a", "-tags=otelcguard")
 
 	f := testutil.NewTestFixture(t)
 	f.SetEnv("OTEL_GLS_MAX_SPANS", "3")
@@ -158,8 +158,29 @@ func TestOtelSDKSpanFromContext(t *testing.T) {
 	t.Run("EarlyTracerProvider", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
 		f.SetEnv("OTELSDK_EARLY_PROVIDER", "1")
-		f.Run("otelsdk")
+		require.Contains(t, f.Run("otelsdk"), "application provider installed=false")
 		testutil.RequireSpan(t, f.Traces(), testutil.HasName("guard-span"))
+	})
+
+	t.Run("CachedTracerDelegation", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_SDK_DISABLED", "true")
+		f.SetEnv("OTELSDK_GUARD_WINDOW", "delegation")
+		require.Contains(t, f.Run("otelsdk"), "cached tracer recording: true")
+	})
+
+	t.Run("InFlightProviderStore", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_SDK_DISABLED", "true")
+		f.SetEnv("OTELSDK_GUARD_WINDOW", "store")
+		require.Contains(t, f.Run("otelsdk"), "competing provider installed: false")
+	})
+
+	t.Run("SDKDisabled", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTELSDK_EARLY_PROVIDER", "1")
+		f.SetEnv("OTEL_SDK_DISABLED", "true")
+		require.Contains(t, f.Run("otelsdk"), "application provider installed=true")
 	})
 
 	t.Run("NoTraceExporter", func(t *testing.T) {

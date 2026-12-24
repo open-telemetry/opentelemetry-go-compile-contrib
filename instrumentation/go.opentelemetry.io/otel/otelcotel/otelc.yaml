@@ -1,5 +1,7 @@
 version: "v1.2.0"
 
+# Keep the v1.47.0 floor in go.mod. A rule version would skip local OTel
+# replacements and leave the pkg/runtime linkname without a definition.
 tracer_provider_guard:
   target: go.opentelemetry.io/otel/internal/global
   do:
@@ -7,7 +9,24 @@ tracer_provider_guard:
         file: tracer_provider.go
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/otelcotel"
 
-# Serialize the check and store, not the preceding delegation to application code.
+# Reject a competing registration before it can bind previously acquired tracers.
+# Delegation can call application code, so release the lock before it runs.
+guard_tracer_delegation:
+  target: go.opentelemetry.io/otel/internal/global
+  where:
+    func: SetTracerProvider
+    pattern: '^delegateTraceOnce\.Do\('
+  do:
+    - inject_code:
+        raw: |
+          otelcGuard.Lock()
+          configured := otelcGuard.provider
+          otelcGuard.Unlock()
+          if configured != nil && configured != tp {
+            return
+          }
+
+# Recheck under the lock in case SDK setup started during delegation.
 hook_set_tracer_provider:
   target: go.opentelemetry.io/otel/internal/global
   where:
