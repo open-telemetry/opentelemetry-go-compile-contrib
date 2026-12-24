@@ -173,6 +173,7 @@ func TestStream_ClosedBeforeFinishIsAborted(t *testing.T) {
 
 	// What arrived before the close is still recorded.
 	attrs := attrsOf(t, span)
+	assert.Equal(t, "stream_aborted", attrs["error.type"].AsString())
 	assert.Equal(t, "resp-stream-1", attrs["gen_ai.response.id"].AsString())
 	assert.Equal(t, int64(13), attrs["gen_ai.usage.total_tokens"].AsInt64())
 	assert.NotContains(t, attrs, attribute.Key("gen_ai.response.finish_reasons"))
