@@ -3,19 +3,20 @@ groups:
   # github.com/olivere/elastic/v7 instrumentation emission contract.
   #
   # Source of truth for this file:
-  #   instrumentation/github.com/olivere/elastic/v7/hook.go          (span lifecycle)
+  #   instrumentation/github.com/olivere/elastic/v7/hook.go          (span lifecycle, db.client.operation.duration)
   #   instrumentation/github.com/olivere/elastic/v7/semconv/client.go (ClientTraceAttrs)
   #
-  # The olivere/elastic instrumentation is trace-only: it creates one client
-  # span per PerformRequest call and records no metrics. db.collection.name is
-  # the target index when the path has one. db.operation.batch.size is the
-  # number of bulk actions or mget docs, set only for two or more.
-  # db.response.status_code is set from the response or from
-  # elastic.Error.Status. A Get of a missing document (404, "found":false)
-  # keeps the status code but is not an error. error.type is the status code
-  # of an error response, or the Go type of the error when no response came
-  # back. server.address and url.full are omitted: PerformRequest picks the
-  # host after the before hook.
+  # The olivere/elastic instrumentation creates one client span per
+  # PerformRequest call. Each call also records db.client.operation.duration,
+  # declared once in database.yaml because other database instrumentations emit
+  # it too. db.collection.name is the target index when the path has one.
+  # db.operation.batch.size is the number of bulk actions or mget docs, set
+  # only for two or more. db.response.status_code is set from the response or
+  # from elastic.Error.Status. A Get of a missing document (404, "found":false)
+  # keeps the status code but is not an error. error.type is the status code of
+  # an error response, or the Go type of the error when no response came back.
+  # server.address and url.full are omitted: PerformRequest picks the host
+  # after the before hook.
   # db.query.text is omitted so request bodies are not exported by default.
   # ---------------------------------------------------------------------------
 

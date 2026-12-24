@@ -28,6 +28,13 @@ status code, the same as `db.response.status_code`, for example `429`.
 When no response came back, as with a refused connection, it is the Go
 type of the error, for example `*url.Error`.
 
+Each call also records the `db.client.operation.duration` histogram, in
+seconds, whether or not its span is sampled. It covers the same time as the
+span, including olivere's retries. Its attributes are `db.system.name`,
+`db.operation.name`, `db.response.status_code` and `error.type`. The index
+is left out, because an application that creates one per day would add new
+time series every day.
+
 Inner `net/http` client spans are suppressed so the datastore hop is not
 duplicated as a generic GET/POST. The host is chosen inside `PerformRequest`
 after the before hook, so this span does not set `server.address` or
