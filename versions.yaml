@@ -13,6 +13,7 @@ module-sets:
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelcaws
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gin-gonic/gin/otelcgin
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/go-chi/chi/v5/otelcchi
+      - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/go-redis/redis/v8/otelcredis
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gofiber/fiber/v2/otelcfiber
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/gorilla/mux/otelcmux
       - go.opentelemetry.io/otelc-contrib/instrumentation/github.com/jackc/pgx/v5/otelcpgx
@@ -109,6 +110,7 @@ excluded-modules:
   - go.opentelemetry.io/otelc-contrib/test/apps/pgxclient
   - go.opentelemetry.io/otelc-contrib/test/apps/redisclient
   - go.opentelemetry.io/otelc-contrib/test/apps/redisinit
+  - go.opentelemetry.io/otelc-contrib/test/apps/redisv8client
   - go.opentelemetry.io/otelc-contrib/test/apps/stripeclient
   - go.opentelemetry.io/otelc-contrib/test/apps/stripeclientv81
   - go.opentelemetry.io/otelc-contrib/test/shared/grpcpb
