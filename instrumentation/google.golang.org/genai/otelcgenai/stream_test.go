@@ -70,7 +70,8 @@ func newTestStreamReader(t *testing.T, body io.Reader) (*streamReader, *tracetes
 	// The reader under test owns the span and ends it when the stream finishes,
 	// which is the behaviour these tests check.
 	_, span := tracer.Start(t.Context(), "chat gemini-2.5-flash") //nolint:spancheck // ended by streamReader
-	return newStreamReader(io.NopCloser(body), span), recorder    //nolint:spancheck // ended by streamReader
+	reader := newStreamReader(io.NopCloser(body), span, func(attribute.KeyValue) {})
+	return reader, recorder //nolint:spancheck // ended by streamReader
 }
 
 func singleSpan(t *testing.T, recorder *tracetest.SpanRecorder) sdktrace.ReadOnlySpan {

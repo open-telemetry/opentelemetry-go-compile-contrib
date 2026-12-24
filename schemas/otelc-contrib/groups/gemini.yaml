@@ -9,12 +9,13 @@ groups:
   # The other attribute keys come from upstream semconv v1.37.0 and from
   # pkg/otelcconv, which is generated from the `id:` attributes in schemas/otelc-contrib/.
   #
-  # The genai instrumentation is trace-only: it wraps the transport of the HTTP
-  # client the SDK issues requests through and creates one client span per
-  # generateContent or streamGenerateContent call (`gen_ai.operation.name` =
-  # `chat`). A streaming span stays open until the stream finishes. It records
-  # no metrics. `countTokens`, `embedContent` and the remaining model
-  # RPCs are not instrumented.
+  # The genai instrumentation wraps the transport of the HTTP client the SDK
+  # issues requests through and creates one client span per generateContent or
+  # streamGenerateContent call (`gen_ai.operation.name` = `chat`). A streaming
+  # span stays open until the stream finishes. It also records
+  # `gen_ai.client.operation.duration` (declared in `groups/openai.yaml`) for
+  # the same calls. `countTokens`, `embedContent` and the remaining model RPCs
+  # are not instrumented.
   #
   # Every attribute below is a standard upstream OpenTelemetry GenAI attribute,
   # except `gen_ai.usage.total_tokens` and `gen_ai.request.is_stream`, which are
@@ -44,6 +45,8 @@ groups:
   #   - `gen_ai.response.*` attributes are absent on error responses, on
   #     responses larger than the 4 MB parse cap, and on the defensive SSE
   #     path, which is passed through without accumulation.
+  #   - `error.type` is `stream_aborted` when a stream is closed before any
+  #     finish reason arrives.
   #   - `server.address` and `server.port` come from the request URL.
   # ---------------------------------------------------------------------------
 

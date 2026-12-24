@@ -75,7 +75,7 @@ One module (`otelcgenai`), built against v1.66.0. The rule declares a minimum li
 | Usage | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` (from `promptTokenCount`, `candidatesTokenCount` + `thoughtsTokenCount`, and `totalTokenCount` with `input + output` fallback) |
 | Streaming | Supported for `streamGenerateContent`. Sets `gen_ai.request.is_stream`; usage comes from the latest chunk, finish reasons per candidate, and the span stays open until stream completion or close |
 | Tool / function calls | Not mapped to attributes today |
-| Metrics | None (trace-only; no metrics are recorded) |
+| Metrics | `gen_ai.client.operation.duration` (histogram, seconds) |
 | Content capture | Not implemented. Content is never captured, including when `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` is enabled |
 | Known gaps | `countTokens`, `embedContent`, and other model RPCs pass through uninstrumented; responses or stream events exceeding the 4 MB cap omit response attributes |
 

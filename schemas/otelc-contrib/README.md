@@ -64,7 +64,7 @@ signals an undeclared instrumentation.
 | `k8s.io/client-go`                                                 | `k8s.yaml`           | Informer spans                                                         |
 | `github.com/openai/openai-go` (v1/v2/v3)                           | `openai.yaml`        | GenAI client spans + operation-duration metric                         |
 | `github.com/anthropics/anthropic-sdk-go`                           | `anthropic.yaml`     | GenAI client spans + operation-duration metric                         |
-| `google.golang.org/genai`                                          | `gemini.yaml`        | GenAI client spans                                                     |
+| `google.golang.org/genai`                                          | `gemini.yaml`        | GenAI client spans + operation-duration metric                         |
 | `go.mongodb.org/mongo-driver/mongo`                                | `mongo.yaml`         | DB client spans                                                        |
 | `go.mongodb.org/mongo-driver/v2/mongo`                             | `mongo.yaml`         | DB client spans, `db.client.operation.duration` (`database.yaml`)      |
 | `github.com/olivere/elastic/v7`                                    | `elasticsearch.yaml` | DB client spans                                                        |

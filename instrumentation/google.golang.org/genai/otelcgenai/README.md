@@ -126,7 +126,18 @@ This instrumentation emits spans following the
 | `gen_ai.usage.total_tokens` | `totalTokenCount` (derived if absent) | `192` |
 | `server.address` | Host of the request URL | `"generativelanguage.googleapis.com"` |
 | `server.port` | Port of the request URL | `443` |
-| `error.type` | HTTP status code on a failed call | `"429"` |
+| `error.type` | HTTP status code, Go error type, or `stream_aborted` on a failed call | `"429"` |
+
+### Metrics
+
+| Metric | Type | Unit | Description |
+| -------- | ------ | ------ | ------------- |
+| `gen_ai.client.operation.duration` | Histogram | `s` | Duration of each `generateContent` and `streamGenerateContent` call |
+
+A streaming call is measured until the stream ends. The metric carries
+`gen_ai.system`, `gen_ai.provider.name`, `gen_ai.operation.name`,
+`gen_ai.request.model`, `server.address` and `server.port`, plus `error.type`
+on a failed call.
 
 ### Token Accounting
 
@@ -180,7 +191,8 @@ them and passed through unchanged:
 - Each candidate's finish reason is taken from the event that ends it.
 - A stream that is closed before any finish reason arrives (for example, when
   the caller breaks out of the iterator early) ends the span with an error
-  status. A read error is recorded on the span with `error.type`.
+  status and `error.type` set to `stream_aborted`. A read error is recorded on
+  the span with `error.type`.
 - A single event larger than 4 MB is skipped for attribute parsing, and a
   warning is logged once per process.
 
@@ -188,7 +200,6 @@ them and passed through unchanged:
 
 - Only `generateContent` and `streamGenerateContent` are instrumented; `countTokens`, `embedContent`,
   image/video generation and the remaining model RPCs pass through.
-- Spans only, no metrics are recorded.
 
 ## Example
 
