@@ -112,4 +112,43 @@ func TestHTTPServer(t *testing.T) {
 		span := f.RequireSingleSpan()
 		testutil.RequireAttribute(t, span, string(semconv.URLQueryKey), "name=client")
 	})
+
+	t.Run("nested ServeMux with WithContext and StripPrefix", func(t *testing.T) {
+		nestedCases := []struct {
+			name      string
+			path      string
+			wantRoute string
+		}{
+			{
+				name:      "middleware WithContext",
+				path:      "/mw/orders/9",
+				wantRoute: "/mw/orders/{id}",
+			},
+			{
+				name:      "StripPrefix",
+				path:      "/v2/items/3",
+				wantRoute: "/items/{id}",
+			},
+		}
+
+		for _, tc := range nestedCases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := testutil.NewTestFixture(t)
+				port := testutil.FreePort(t)
+
+				f.Start("httpserver", fmt.Sprintf("-port=%d", port))
+				testutil.WaitForTCP(t, fmt.Sprintf("127.0.0.1:%d", port))
+
+				resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path))
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+
+				f.WaitForSpans(1)
+				span := f.RequireSingleSpan()
+				testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), tc.wantRoute)
+				require.Equal(t, "GET "+tc.wantRoute, span.Name())
+			})
+		}
+	})
 }

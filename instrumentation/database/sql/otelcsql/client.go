@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -613,6 +614,11 @@ func beforeTxCommitInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 }
 
 func afterTxCommitInstrumentation(ictx hook.HookContext, err error) {
+	// On a cancelled context Commit returns before database/sql sets its done
+	// flag, so a Rollback that follows can still reach the database.
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		markTxDone(ictx)
+	}
 	instrumentEnd(ictx, err)
 }
 
@@ -620,10 +626,24 @@ func beforeTxRollbackInstrumentation(ictx hook.HookContext, tx *sql.Tx) {
 	if !clientEnabler.Enable() {
 		return
 	}
-	if tx == nil {
+	// After a successful Commit or Rollback, such as with "defer tx.Rollback()",
+	// the call sends nothing to the database, so there is nothing to trace.
+	if tx == nil || tx.OtelDone.Load() {
 		return
 	}
 	instrumentStart(ictx, txContext(tx), "ROLLBACK", tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName)
+}
+
+// markTxDone records on the Tx that it is finished, so that a later Rollback,
+// which sends nothing to the database, gets no span. The after hooks of Commit
+// and Rollback call it, and their receiver is their first parameter.
+// database/sql sets its done flag before calling the driver, so a driver error
+// still leaves the Tx done. The exception is a Commit on a cancelled context,
+// which the Commit hook leaves unmarked.
+func markTxDone(ictx hook.HookContext) {
+	if tx, ok := ictx.GetParam(0).(*sql.Tx); ok && tx != nil {
+		tx.OtelDone.Store(true)
+	}
 }
 
 // txContext returns the context BeginTx was originally called with, so that
@@ -638,6 +658,13 @@ func txContext(tx *sql.Tx) context.Context {
 }
 
 func afterTxRollbackInstrumentation(ictx hook.HookContext, err error) {
+	markTxDone(ictx)
+	// Rollback returns ErrTxDone when the transaction is already finished, for
+	// example after database/sql rolled back because the BeginTx context was
+	// cancelled. The call does nothing, so it is not a failure of the span.
+	if errors.Is(err, sql.ErrTxDone) {
+		err = nil
+	}
 	instrumentEnd(ictx, err)
 }
 

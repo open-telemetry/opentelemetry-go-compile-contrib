@@ -17,6 +17,12 @@ The hook injects W3C `traceparent` into a copy of `Publishing.Headers` and
 extracts it from `Delivery.Headers`. It does not change the caller's header
 map. The copy is shallow. Only top-level keys are added.
 
+A process or receive span takes its parent only from `Delivery.Headers`. A
+delivery without trace headers starts a new trace, from `Consume` and from
+`Get`. The GLS span is not used: the goroutine that `Consume` starts inherits
+the span that was open when `Consume` was called, which is unrelated to the
+message.
+
 The library drops the `PublishWithContext` context before
 `PublishWithDeferredConfirm`. The WithContext before-hooks store that
 context so the send span uses it as the parent. If that context has no span,
@@ -63,13 +69,21 @@ follow-up.
 ### Manual consumer loops
 
 `amqp.Delivery` has no `Context()` field, so zero-code consumer loops do not
-receive the extracted producer context automatically. Use
-`amqp091.ExtractContext` when you want downstream spans or outbound calls to
-continue the producer trace and baggage:
+receive the extracted producer context automatically. Both this package and
+`github.com/rabbitmq/amqp091-go` declare `package amqp091`, so alias the
+import when calling `ExtractContext`:
 
 ```go
+import (
+	amqp "github.com/rabbitmq/amqp091-go"
+	otelcamqp091 "go.opentelemetry.io/otelc-contrib/instrumentation/github.com/rabbitmq/amqp091-go/otelcamqp091"
+)
+
+// deliveries from (*amqp.Channel).Consume or ConsumeWithContext.
+// For (*amqp.Channel).Get, call otelcamqp091.ExtractContext(msg) directly.
+var deliveries <-chan amqp.Delivery
 for d := range deliveries {
-	ctx := amqp091.ExtractContext(d)
+	ctx := otelcamqp091.ExtractContext(d)
 	// Downstream spans and outbound calls using ctx continue the producer trace.
 }
 ```

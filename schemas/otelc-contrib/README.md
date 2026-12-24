@@ -12,7 +12,7 @@ schemas/otelc-contrib/
 │   ├── http.yaml            # net/http client & server metrics
 │   ├── aws.yaml             # aws-sdk-go-v2 client spans (trace-only)
 │   ├── grpc.yaml            # google.golang.org/grpc client & server metrics + spans
-│   ├── database.yaml        # db.client.operation.duration, shared by database/sql, pgx, mongo, and clickhouse
+│   ├── database.yaml        # db.client.operation.duration, shared by database/sql, pgx, mongo, cassandra, and clickhouse
 │   ├── database-sql.yaml    # database/sql client and rows spans + operation-duration metric
 │   ├── redis.yaml           # redis/go-redis (v9) client spans
 │   ├── kafka.yaml           # segmentio/kafka-go producer & consumer spans
@@ -24,7 +24,7 @@ schemas/otelc-contrib/
 │   ├── mongo.yaml           # MongoDB client spans and v2 command durations
 │   ├── elasticsearch.yaml   # olivere/elastic (v7) client spans
 │   ├── opensearch.yaml      # opensearch-project/opensearch-go (v5) client spans
-│   ├── cassandra.yaml       # apache/cassandra-gocql-driver (v2) client spans
+│   ├── cassandra.yaml       # apache/cassandra-gocql-driver (v2) client spans + operation-duration metric
 │   ├── clickhouse.yaml      # ClickHouse/clickhouse-go (v2) native API client and rows spans + operation-duration metric
 │   ├── pgx.yaml             # jackc/pgx (v5) client spans + operation-duration metric
 │   ├── gin.yaml             # gin-gonic/gin server-span enrichment
@@ -69,7 +69,7 @@ signals an undeclared instrumentation.
 | `go.mongodb.org/mongo-driver/v2/mongo`                             | `mongo.yaml`         | DB client spans, `db.client.operation.duration` (`database.yaml`)      |
 | `github.com/olivere/elastic/v7`                                    | `elasticsearch.yaml` | DB client spans                                                        |
 | `github.com/opensearch-project/opensearch-go/v5`                   | `opensearch.yaml`    | DB client spans                                                        |
-| `github.com/apache/cassandra-gocql-driver/v2`                      | `cassandra.yaml`     | Cassandra CQL client spans                                             |
+| `github.com/apache/cassandra-gocql-driver/v2`                      | `cassandra.yaml`     | Cassandra CQL spans, operation duration (`database.yaml`)              |
 | `github.com/ClickHouse/clickhouse-go/v2`                           | `clickhouse.yaml`    | DB client and rows spans, operation duration (`database.yaml`)         |
 | `github.com/jackc/pgx/v5`                                          | `pgx.yaml`           | DB client spans, operation duration (`database.yaml`)                  |
 | `github.com/gin-gonic/gin`                                         | `gin.yaml`           | `http.route` on the enclosing `net/http` server span                   |
