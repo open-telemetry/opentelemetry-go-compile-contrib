@@ -129,8 +129,8 @@ To use the SDK's built-in tracing instead of `otelc`'s middleware, either:
 
 Message bodies are **never captured** by default. Only request parameters
 (model, temperature, etc.) and response metadata (token counts, finish reasons)
-are recorded. The request and response bodies are read through a bounded
-`io.TeeReader` (1 MB request, 4 MB response) for attribute extraction, then
+are recorded. A bounded part of the request and response bodies (32 MB request,
+4 MB response) is read for attribute extraction, then
 reassembled so the SDK always receives the full payload.
 
 ## Limitations
@@ -140,6 +140,7 @@ reassembled so the SDK always receives the full payload.
   `gen_ai.response.finish_reasons`, `gen_ai.usage.total_tokens` or the duration
   metric. Set `ANTHROPIC_OPEN_TELEMETRY=false` to turn these spans off. Older SDK
   versions emit no span for streaming calls.
+- Requests over 32 MB are passed through without instrumentation.
 - Message batches (`POST /v1/messages/batches`) are passed through without
   instrumentation. Since `otelc` disables native SDK tracing process-wide by
   default, message batches will not emit spans unless `ANTHROPIC_OPEN_TELEMETRY=true`

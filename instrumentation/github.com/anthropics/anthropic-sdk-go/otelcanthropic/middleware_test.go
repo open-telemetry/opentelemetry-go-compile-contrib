@@ -406,9 +406,8 @@ func TestOtelMiddleware_CountTokens(t *testing.T) {
 }
 
 // TestOtelMiddleware_InvalidRequestJSON verifies that a request body which
-// fails to parse (e.g. truncated by maxRequestBodySize) is passed through
-// uninstrumented rather than producing a span with an empty
-// gen_ai.request.model.
+// fails to parse is passed through uninstrumented rather than producing a span
+// with an empty gen_ai.request.model.
 func TestOtelMiddleware_InvalidRequestJSON(t *testing.T) {
 	sr := setupTestTracer(t)
 
@@ -501,6 +500,87 @@ func TestOtelMiddleware_StreamingRequestPassThrough(t *testing.T) {
 
 	assert.Equal(t, reqBody, string(received), "SDK must see the full request body")
 	assert.Empty(t, sr.Ended(), "streaming requests must not produce spans yet")
+}
+
+// requestBody returns a messages request with a prompt of the given size. It has
+// the field order of the SDK, which writes model after messages.
+func requestBody(promptSize int, extra string) string {
+	return `{"max_tokens":1024,"messages":[{"role":"user","content":[{"type":"text","text":"` +
+		strings.Repeat("a", promptSize) +
+		`"}]}],"model":"claude-sonnet-4-5"` + extra + `}`
+}
+
+// TestOtelMiddleware_LargeRequest verifies that a request with a large prompt,
+// such as one with an image, is traced like a smaller one.
+func TestOtelMiddleware_LargeRequest(t *testing.T) {
+	tests := []struct {
+		name      string
+		path      string
+		body      string
+		wantName  string
+		wantSpans int
+	}{
+		{
+			name:      "messages",
+			path:      "/v1/messages",
+			body:      requestBody(5<<20, `,"temperature":0.7`),
+			wantName:  "chat claude-sonnet-4-5",
+			wantSpans: 1,
+		},
+		{
+			name:      "count tokens",
+			path:      "/v1/messages/count_tokens",
+			body:      requestBody(5<<20, `,"temperature":0.7`),
+			wantName:  "count_tokens claude-sonnet-4-5",
+			wantSpans: 1,
+		},
+		{
+			// The SDK traces streaming calls, so a span here would be a duplicate.
+			name: "streaming messages",
+			path: "/v1/messages",
+			body: requestBody(5<<20, `,"stream":true`),
+		},
+		{
+			name: "over maxRequestBodySize",
+			path: "/v1/messages",
+			body: requestBody(maxRequestBodySize, ""),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := setupTestMeter(t)
+			sr := setupTestTracer(t)
+
+			req, err := http.NewRequest(http.MethodPost, "http://api.anthropic.com"+tt.path, strings.NewReader(tt.body))
+			require.NoError(t, err)
+
+			var received []byte
+			_, err = OtelMiddleware()(req, func(r *http.Request) (*http.Response, error) {
+				var readErr error
+				received, readErr = io.ReadAll(r.Body)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"input_tokens":10}`)),
+				}, readErr
+			})
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal([]byte(tt.body), received), "the SDK must see the full request body")
+
+			spans := sr.Ended()
+			require.Len(t, spans, tt.wantSpans)
+			assert.Equal(t, uint64(tt.wantSpans), durationCount(t, reader))
+			if tt.wantSpans == 0 {
+				return
+			}
+			assert.Equal(t, tt.wantName, spans[0].Name())
+			attrs := spans[0].Attributes()
+			assertAttribute(t, attrs, "gen_ai.request.model", "claude-sonnet-4-5")
+			assertInt64Attribute(t, attrs, "gen_ai.request.max_tokens", 1024)
+			assertFloat64Attribute(t, attrs, "gen_ai.request.temperature", 0.7)
+		})
+	}
 }
 
 // TestOtelMiddleware_SSEResponseFallback covers the defensive path where a
