@@ -247,11 +247,12 @@ func stripLeadingComments(stmt string) string {
 	for {
 		stmt = strings.TrimSpace(stmt)
 		if strings.HasPrefix(stmt, "/*") {
-			end := strings.Index(stmt, "*/")
-			if end == -1 {
+			// Search after the opener, so that "/*/" does not close itself.
+			_, rest, ok := strings.Cut(stmt[2:], "*/")
+			if !ok {
 				return ""
 			}
-			stmt = stmt[end+2:]
+			stmt = rest
 			continue
 		}
 		if strings.HasPrefix(stmt, "--") || strings.HasPrefix(stmt, "//") {

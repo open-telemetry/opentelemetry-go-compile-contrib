@@ -150,11 +150,12 @@ func skipPrefix(q string) string {
 		q = strings.TrimLeftFunc(q, func(r rune) bool { return unicode.IsSpace(r) || r == '(' })
 		switch {
 		case strings.HasPrefix(q, "/*"):
-			end := strings.Index(q, "*/")
-			if end < 0 {
+			// Search after the opener, so that "/*/" does not close itself.
+			_, rest, ok := strings.Cut(q[2:], "*/")
+			if !ok {
 				return ""
 			}
-			q = q[end+2:]
+			q = rest
 		case strings.HasPrefix(q, "--"), strings.HasPrefix(q, "#"):
 			end := strings.IndexAny(q, "\r\n")
 			if end < 0 {
