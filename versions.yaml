@@ -39,6 +39,7 @@ module-sets:
       - go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace
       - go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace
       - go.opentelemetry.io/otelc-contrib/instrumentation/go.uber.org/zap/otelczap
+      - go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore
       - go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/genai/otelcgenai
       - go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc
       - go.opentelemetry.io/otelc-contrib/instrumentation/google.golang.org/grpc/otelcgrpc/client
@@ -109,6 +110,7 @@ excluded-modules:
   - go.opentelemetry.io/otelc-contrib/test/apps/pgxclient
   - go.opentelemetry.io/otelc-contrib/test/apps/redisclient
   - go.opentelemetry.io/otelc-contrib/test/apps/redisinit
+  - go.opentelemetry.io/otelc-contrib/test/apps/semaphoreclient
   - go.opentelemetry.io/otelc-contrib/test/apps/stripeclient
   - go.opentelemetry.io/otelc-contrib/test/apps/stripeclientv81
   - go.opentelemetry.io/otelc-contrib/test/shared/grpcpb

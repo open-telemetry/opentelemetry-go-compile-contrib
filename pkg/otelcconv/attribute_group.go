@@ -297,6 +297,27 @@ func RPCSystemName(val string) attribute.KeyValue {
 	return RPCSystemNameKey.String(val)
 }
 
+// Namespace: semaphore
+const (
+	// SemaphoreAcquireOutcomeKey is the attribute Key conforming to the
+	// "semaphore.acquire.outcome" semantic conventions. It represents the outcome
+	// of a weighted semaphore acquisition.
+	//
+	// Type: string
+	// RequirementLevel: Recommended
+	// Stability: Development
+	//
+	// Examples: "success", "failure"
+	SemaphoreAcquireOutcomeKey = attribute.Key("semaphore.acquire.outcome")
+)
+
+// SemaphoreAcquireOutcome returns an attribute KeyValue conforming to the
+// "semaphore.acquire.outcome" semantic conventions. It represents the outcome of
+// a weighted semaphore acquisition.
+func SemaphoreAcquireOutcome(val string) attribute.KeyValue {
+	return SemaphoreAcquireOutcomeKey.String(val)
+}
+
 // Namespace: stripe
 const (
 	// StripeErrorCodeKey is the attribute Key conforming to the "stripe.error.code"
