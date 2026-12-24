@@ -122,6 +122,7 @@ This instrumentation emits spans following the
 | `gen_ai.response.model` | `modelVersion` | `"gemini-2.5-flash-001"` |
 | `gen_ai.response.finish_reasons` | Per-candidate `finishReason` | `["STOP"]` |
 | `gen_ai.usage.input_tokens` | `promptTokenCount` | `150` |
+| `gen_ai.usage.cache_read.input_tokens` | `cachedContentTokenCount`, set only on a cache hit | `100` |
 | `gen_ai.usage.output_tokens` | `candidatesTokenCount` + `thoughtsTokenCount` | `42` |
 | `gen_ai.usage.total_tokens` | `totalTokenCount` (derived if absent) | `192` |
 | `server.address` | Host of the request URL | `"generativelanguage.googleapis.com"` |
@@ -139,6 +140,8 @@ does for the other GenAI instrumentations:
 - **Cached prompts.** `promptTokenCount` already covers cached content, so it
   maps onto `gen_ai.usage.input_tokens` unchanged, unlike Anthropic's
   `input_tokens`, which excludes cache reads and has to be folded back together.
+  `cachedContentTokenCount` is reported as `gen_ai.usage.cache_read.input_tokens`,
+  a subset of the input tokens.
 
 ## Configuration
 

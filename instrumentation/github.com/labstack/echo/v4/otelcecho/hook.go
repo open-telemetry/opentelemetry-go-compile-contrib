@@ -4,6 +4,7 @@
 package server
 
 import (
+	"net/http"
 	"reflect"
 
 	"github.com/labstack/echo/v4"
@@ -22,7 +23,32 @@ const (
 	routeSetKey       = "otel.echo.route.set"
 	errRecordedKey    = "otel.echo.err.recorded"
 	handlerWrappedKey = "otel.echo.handler.wrapped"
+	// errFinishKey holds a func that the code otelc.yaml injects at the end
+	// of (*Echo).ServeHTTP runs. The string must match otelc.yaml.
+	errFinishKey = "otel.echo.err.finish"
 )
+
+// BeforeServeHTTP runs before (*Echo).ServeHTTP and enters a routing scope on
+// the request context so deeper nested routers take precedence over Echo's
+// outer route.
+func BeforeServeHTTP(ictx hook.HookContext, _ *echo.Echo, _ http.ResponseWriter, r *http.Request) {
+	if !runtime.Ready() || !enabler.Enable() || ictx == nil || r == nil {
+		return
+	}
+	ictx.SetData(r)
+	httpsemconv.EnterServerRoute(r.Context())
+}
+
+// AfterServeHTTP runs after (*Echo).ServeHTTP and exits the routing scope
+// entered by BeforeServeHTTP.
+func AfterServeHTTP(ictx hook.HookContext) {
+	if !runtime.Ready() || ictx == nil {
+		return
+	}
+	if r, ok := ictx.GetData().(*http.Request); ok && r != nil {
+		httpsemconv.LeaveServerRoute(r.Context())
+	}
+}
 
 // AfterFind runs after (*Router).Find. The router has set Context.Path()
 // to the matched template, or left it empty when nothing matched.
@@ -50,6 +76,8 @@ func AfterFind(ictx hook.HookContext) {
 	if !matched || c.Get(routeSetKey) != nil {
 		return
 	}
+
+	httpsemconv.SetServerRoute(req.Context(), route)
 
 	span := trace.SpanFromContext(req.Context())
 	if !span.IsRecording() {
@@ -103,6 +131,17 @@ func wrapHandler(c echo.Context) {
 	})
 }
 
+// recordRequestError marks the server span as failed for err, unless the
+// response sent for it is a 4xx. Semantic conventions require a server span
+// to leave its status unset for 4xx responses.
+//
+// A custom e.HTTPErrorHandler chooses the status code only after the error is
+// returned, for example 400 for a validation error. So when the response is
+// not committed yet, the decision is deferred to Response.Before, which runs
+// once the final status is set. The callback list is reset for every request,
+// so nothing is shared between requests. If the error handler writes nothing,
+// Response.Before never runs and net/http sends an implicit 200, so the error
+// is recorded at the end of the request instead.
 func recordRequestError(c echo.Context, err error) {
 	if err == nil || c == nil || c.Request() == nil {
 		return
@@ -118,8 +157,37 @@ func recordRequestError(c echo.Context, err error) {
 		return
 	}
 	c.Set(errRecordedKey, struct{}{})
+
+	resp := c.Response()
+	if resp == nil {
+		setSpanError(span, err)
+		return
+	}
+	if resp.Committed {
+		if !isClientErrorStatus(resp.Status) {
+			setSpanError(span, err)
+		}
+		return
+	}
+	resp.Before(func() {
+		if !isClientErrorStatus(resp.Status) {
+			setSpanError(span, err)
+		}
+	})
+	c.Set(errFinishKey, func() {
+		if !resp.Committed {
+			setSpanError(span, err)
+		}
+	})
+}
+
+func setSpanError(span trace.Span, err error) {
 	span.SetStatus(codes.Error, err.Error())
 	span.RecordError(err)
+}
+
+func isClientErrorStatus(status int) bool {
+	return status >= http.StatusBadRequest && status < http.StatusInternalServerError
 }
 
 // effectiveHTTPError follows DefaultHTTPErrorHandler: one Internal unwrap

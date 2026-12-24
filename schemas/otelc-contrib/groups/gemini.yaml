@@ -17,10 +17,10 @@ groups:
   # RPCs are not instrumented.
   #
   # Every attribute below is a standard upstream OpenTelemetry GenAI attribute,
-  # except `gen_ai.usage.total_tokens` and `gen_ai.request.is_stream`, which are
-  # shared with the openai-go instrumentation and declared in
-  # `groups/openai.yaml` (`registry.otelc.gen_ai`). This instrumentation adds no
-  # attributes of its own.
+  # except `gen_ai.usage.total_tokens`, `gen_ai.request.is_stream` and
+  # `gen_ai.usage.cache_read.input_tokens`, which are shared with the openai-go
+  # instrumentation and declared in `groups/openai.yaml` (`registry.otelc.gen_ai`).
+  # This instrumentation adds no attributes of its own.
   #
   # Notes on values and conditional attributes:
   #   - `gen_ai.provider.name` and `gen_ai.system` are read from the backend the
@@ -32,6 +32,8 @@ groups:
   #     output but reported separately by the API.
   #   - `gen_ai.usage.input_tokens` maps to `promptTokenCount`, which already
   #     covers cached content, so it needs no adjustment.
+  #   - `gen_ai.usage.cache_read.input_tokens` maps to `cachedContentTokenCount`
+  #     and is recorded only when the request read from the cache.
   #   - `gen_ai.usage.total_tokens` uses the API's `totalTokenCount` when
   #     present and is otherwise derived (input + output).
   #   - `gen_ai.request.*` attributes come from the request's `generationConfig`
@@ -67,6 +69,7 @@ groups:
       - ref: gen_ai.usage.input_tokens
       - ref: gen_ai.usage.output_tokens
       - ref: gen_ai.usage.total_tokens
+      - ref: gen_ai.usage.cache_read.input_tokens
       - ref: gen_ai.request.is_stream
       - ref: server.address
       - ref: server.port

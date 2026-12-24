@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -23,6 +24,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func newEchoContextWithRoute(t *testing.T, method, routePattern, url string, span trace.Span) echo.Context {
@@ -44,6 +47,13 @@ func newEchoContextWithRoute(t *testing.T, method, routePattern, url string, spa
 
 	require.NotNil(t, captured, "no handler was invoked; check route pattern and URL")
 	return captured
+}
+
+// respondWithError runs what Echo runs after the error hooks:
+// (*context).Error and the default error handler both end in
+// DefaultHTTPErrorHandler, which writes the response.
+func respondWithError(c echo.Context, err error) {
+	c.Echo().DefaultHTTPErrorHandler(err, c)
 }
 
 func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
@@ -238,7 +248,9 @@ func TestBeforeError_RecordsError(t *testing.T) {
 	_, span := tr.Start(context.Background(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
-	BeforeError(hooktest.NewMockHookContext(c), c, errors.New("db connection lost"))
+	err := errors.New("db connection lost")
+	BeforeError(hooktest.NewMockHookContext(c), c, err)
+	respondWithError(c, err)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -256,7 +268,9 @@ func TestBeforeError_DisabledInstrumentation(t *testing.T) {
 	_, span := tr.Start(context.Background(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
-	BeforeError(hooktest.NewMockHookContext(c), c, errors.New("db connection lost"))
+	err := errors.New("db connection lost")
+	BeforeError(hooktest.NewMockHookContext(c), c, err)
+	respondWithError(c, err)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -271,7 +285,9 @@ func TestBeforeError_InEnabledList(t *testing.T) {
 	_, span := tr.Start(context.Background(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
-	BeforeError(hooktest.NewMockHookContext(c), c, errors.New("db connection lost"))
+	err := errors.New("db connection lost")
+	BeforeError(hooktest.NewMockHookContext(c), c, err)
+	respondWithError(c, err)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -298,7 +314,9 @@ func TestBeforeDefaultHTTPErrorHandler_DisabledInstrumentation(t *testing.T) {
 	_, span := tr.Start(context.Background(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
-	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), errors.New("handler returned error"), c)
+	err := errors.New("handler returned error")
+	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), err, c)
+	respondWithError(c, err)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -313,7 +331,9 @@ func TestBeforeDefaultHTTPErrorHandler_InEnabledList(t *testing.T) {
 	_, span := tr.Start(context.Background(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
-	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), errors.New("handler returned error"), c)
+	err := errors.New("handler returned error")
+	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), err, c)
+	respondWithError(c, err)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -325,7 +345,9 @@ func TestBeforeDefaultHTTPErrorHandler_RecordsReturnedError(t *testing.T) {
 	_, span := tr.Start(context.Background(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
-	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), errors.New("handler returned error"), c)
+	err := errors.New("handler returned error")
+	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), err, c)
+	respondWithError(c, err)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -346,6 +368,7 @@ func TestBeforeDefaultHTTPErrorHandler_Skips4xx(t *testing.T) {
 		echo.NewHTTPError(http.StatusNotFound, "missing"),
 		c,
 	)
+	respondWithError(c, echo.NewHTTPError(http.StatusNotFound, "missing"))
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -361,6 +384,7 @@ func TestBeforeDefaultHTTPErrorHandler_NestedInternal4xxSkipped(t *testing.T) {
 	outer := echo.NewHTTPError(http.StatusInternalServerError, "wrapper")
 	outer.Internal = echo.NewHTTPError(http.StatusNotFound, "missing")
 	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), outer, c)
+	respondWithError(c, outer)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -376,6 +400,7 @@ func TestBeforeDefaultHTTPErrorHandler_NestedInternal5xxRecorded(t *testing.T) {
 	outer := echo.NewHTTPError(http.StatusNotFound, "wrapper")
 	outer.Internal = echo.NewHTTPError(http.StatusInternalServerError, "boom")
 	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), outer, c)
+	respondWithError(c, outer)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -457,7 +482,9 @@ func TestAfterFind_ConcurrentRequestsShareEcho(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 
 	e := echo.New()
-	e.HTTPErrorHandler = func(error, echo.Context) {}
+	e.HTTPErrorHandler = func(_ error, c echo.Context) {
+		_ = c.NoContent(http.StatusInternalServerError)
+	}
 	e.GET("/users/:id", func(echo.Context) error { return errors.New("boom") })
 
 	const n = 32
@@ -490,6 +517,7 @@ func TestRecordRequestError_IdempotentAcrossBothHooks(t *testing.T) {
 
 	BeforeError(hooktest.NewMockHookContext(c), c, err)
 	BeforeDefaultHTTPErrorHandler(hooktest.NewMockHookContext(c), echo.New(), err, c)
+	respondWithError(c, err)
 	span.End()
 
 	require.Len(t, sr.Ended(), 1)
@@ -503,4 +531,318 @@ func TestBeforeError_NonRecordingSpanSkipsRecording(t *testing.T) {
 	BeforeError(hooktest.NewMockHookContext(c), c, errors.New("should not be recorded"))
 
 	assert.Empty(t, sr.Ended())
+}
+
+var errValidation = errors.New("name is required")
+
+// newEchoWithStatusMappingHandler returns an Echo whose custom error handler
+// maps errValidation to status and every other error to 500, the way
+// applications commonly turn domain errors into client errors.
+func newEchoWithStatusMappingHandler(status int) *echo.Echo {
+	e := echo.New()
+	e.HTTPErrorHandler = func(err error, c echo.Context) {
+		if errors.Is(err, errValidation) {
+			_ = c.String(status, err.Error())
+			return
+		}
+		_ = c.NoContent(http.StatusInternalServerError)
+	}
+	return e
+}
+
+func TestRecordRequestError_StatusFollowsCustomErrorHandler(t *testing.T) {
+	tests := []struct {
+		status     int
+		wantCode   codes.Code
+		wantEvents int
+	}{
+		{status: http.StatusBadRequest, wantCode: codes.Unset},
+		{status: http.StatusNotFound, wantCode: codes.Unset},
+		{status: http.StatusUnprocessableEntity, wantCode: codes.Unset},
+		{status: 499, wantCode: codes.Unset},
+		{status: http.StatusInternalServerError, wantCode: codes.Error, wantEvents: 1},
+		{status: http.StatusServiceUnavailable, wantCode: codes.Error, wantEvents: 1},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("status_%d", tt.status), func(t *testing.T) {
+			sr, tr := setupContextTracer(t)
+			_, span := tr.Start(context.Background(), "POST")
+
+			e := newEchoWithStatusMappingHandler(tt.status)
+			e.POST("/users", func(echo.Context) error {
+				return fmt.Errorf("validate user: %w", errValidation)
+			})
+
+			c := findRoute(e, http.MethodPost, "/users", span)
+			err := c.Handler()(c)
+			require.Error(t, err)
+			e.HTTPErrorHandler(err, c)
+			span.End()
+
+			require.Equal(t, tt.status, c.Response().Status)
+			require.Len(t, sr.Ended(), 1)
+			ended := sr.Ended()[0]
+			assert.Equal(t, tt.wantCode, ended.Status().Code)
+			assert.Len(t, ended.Events(), tt.wantEvents)
+		})
+	}
+}
+
+func TestBeforeError_CustomErrorHandler4xxLeavesStatusUnset(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), "POST")
+
+	e := newEchoWithStatusMappingHandler(http.StatusBadRequest)
+	e.POST("/users", func(c echo.Context) error {
+		err := fmt.Errorf("validate user: %w", errValidation)
+		// (*context).Error runs BeforeError, then the custom handler.
+		BeforeError(hooktest.NewMockHookContext(c), c, err)
+		c.Error(err)
+		return nil
+	})
+
+	c := findRoute(e, http.MethodPost, "/users", span)
+	require.NoError(t, c.Handler()(c))
+	span.End()
+
+	require.Equal(t, http.StatusBadRequest, c.Response().Status)
+	require.Len(t, sr.Ended(), 1)
+	assert.Equal(t, codes.Unset, sr.Ended()[0].Status().Code)
+	assert.Empty(t, sr.Ended()[0].Events())
+}
+
+// finishRequest does what the code otelc.yaml injects at the end of
+// (*Echo).ServeHTTP does.
+func finishRequest(c echo.Context) {
+	if finish, ok := c.Get(errFinishKey).(func()); ok {
+		c.Set(errFinishKey, nil)
+		finish()
+	}
+}
+
+func TestRecordRequestError_NoOpCustomErrorHandlerRecordsError(t *testing.T) {
+	for _, viaContextError := range []bool{false, true} {
+		t.Run(fmt.Sprintf("context_error_%t", viaContextError), func(t *testing.T) {
+			sr, tr := setupContextTracer(t)
+			_, span := tr.Start(context.Background(), "POST")
+
+			e := echo.New()
+			e.HTTPErrorHandler = func(error, echo.Context) {}
+			e.POST("/users", func(c echo.Context) error {
+				err := fmt.Errorf("validate user: %w", errValidation)
+				if !viaContextError {
+					return err
+				}
+				BeforeError(hooktest.NewMockHookContext(c), c, err)
+				c.Error(err)
+				return nil
+			})
+
+			c := findRoute(e, http.MethodPost, "/users", span)
+			if err := c.Handler()(c); err != nil {
+				e.HTTPErrorHandler(err, c)
+			}
+			finishRequest(c)
+			span.End()
+
+			require.False(t, c.Response().Committed)
+			require.Len(t, sr.Ended(), 1)
+			ended := sr.Ended()[0]
+			assert.Equal(t, codes.Error, ended.Status().Code)
+			assert.Len(t, ended.Events(), 1)
+		})
+	}
+}
+
+func TestRecordRequestError_ResponseWrittenAfterContextError(t *testing.T) {
+	tests := []struct {
+		status     int
+		wantCode   codes.Code
+		wantEvents int
+	}{
+		{status: http.StatusOK, wantCode: codes.Error, wantEvents: 1},
+		{status: http.StatusBadRequest, wantCode: codes.Unset},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("status_%d", tt.status), func(t *testing.T) {
+			sr, tr := setupContextTracer(t)
+			_, span := tr.Start(context.Background(), "POST")
+
+			e := echo.New()
+			e.HTTPErrorHandler = func(error, echo.Context) {}
+			e.POST("/users", func(c echo.Context) error {
+				err := fmt.Errorf("validate user: %w", errValidation)
+				BeforeError(hooktest.NewMockHookContext(c), c, err)
+				c.Error(err)
+				// The no-op error handler wrote nothing, so the handler answers.
+				return c.String(tt.status, "done")
+			})
+
+			c := findRoute(e, http.MethodPost, "/users", span)
+			require.NoError(t, c.Handler()(c))
+			finishRequest(c)
+			span.End()
+
+			require.Equal(t, tt.status, c.Response().Status)
+			require.Len(t, sr.Ended(), 1)
+			ended := sr.Ended()[0]
+			assert.Equal(t, tt.wantCode, ended.Status().Code)
+			assert.Len(t, ended.Events(), tt.wantEvents)
+		})
+	}
+}
+
+func TestRecordRequestError_AlreadyCommittedResponse(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		wantCode   codes.Code
+		wantEvents int
+	}{
+		{name: "4xx already sent", status: http.StatusBadRequest, wantCode: codes.Unset},
+		{name: "2xx already sent", status: http.StatusOK, wantCode: codes.Error, wantEvents: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sr, tr := setupContextTracer(t)
+			_, span := tr.Start(context.Background(), "GET")
+
+			e := echo.New()
+			e.GET("/users/:id", func(c echo.Context) error {
+				_ = c.NoContent(tt.status)
+				return errors.New("failed after writing the response")
+			})
+
+			c := findRoute(e, http.MethodGet, "/users/42", span)
+			require.Error(t, c.Handler()(c))
+			span.End()
+
+			require.Len(t, sr.Ended(), 1)
+			assert.Equal(t, tt.wantCode, sr.Ended()[0].Status().Code)
+			assert.Len(t, sr.Ended()[0].Events(), tt.wantEvents)
+		})
+	}
+}
+
+// nilResponseContext is an echo.Context that has no *echo.Response, as a
+// custom Context implementation might return.
+type nilResponseContext struct {
+	echo.Context
+}
+
+func (nilResponseContext) Response() *echo.Response { return nil }
+
+func TestRecordRequestError_NilResponseRecordsError(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), "GET")
+	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
+
+	recordRequestError(nilResponseContext{Context: c}, errors.New("db connection lost"))
+	span.End()
+
+	require.Len(t, sr.Ended(), 1)
+	ended := sr.Ended()[0]
+	assert.Equal(t, codes.Error, ended.Status().Code)
+	assert.Contains(t, ended.Status().Description, "db connection lost")
+	assert.Len(t, ended.Events(), 1)
+}
+
+func TestAfterFind_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	var captured echo.Context
+	e := echo.New()
+	e.GET("/e/items/:id", func(c echo.Context) error {
+		captured = c
+		return nil
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	e.ServeHTTP(httptest.NewRecorder(), req)
+	require.NotNil(t, captured)
+
+	AfterFind(hooktest.NewMockHookContext(captured))
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/e/items/:id", got)
+}
+
+func TestServeHTTP_InnerDeeperRouteOverridesOuterEcho(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	e := echo.New()
+	e.GET("/e/*", func(c echo.Context) error {
+		// AfterFind resolved Echo's outer route before invoking the handler.
+		AfterFind(hooktest.NewMockHookContext(c))
+		// Inner ServeMux runs inside Echo's handler at a deeper nesting depth.
+		httpsemconv.EnterServerRoute(c.Request().Context())
+		httpsemconv.SetServerRoute(c.Request().Context(), "/e/items/{id}")
+		httpsemconv.LeaveServerRoute(c.Request().Context())
+		return c.NoContent(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(e, rec, req)
+	BeforeServeHTTP(serveCtx, e, rec, req)
+	e.ServeHTTP(rec, req)
+	AfterServeHTTP(serveCtx)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/e/items/{id}", got)
+}
+
+func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
+	assert.NotPanics(t, func() {
+		BeforeServeHTTP(nil, nil, nil, nil)
+		BeforeServeHTTP(hooktest.NewMockHookContext(), nil, nil, nil)
+		AfterServeHTTP(nil)
+		AfterServeHTTP(hooktest.NewMockHookContext())
+	})
+
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "echo")
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(e, rec, req)
+	BeforeServeHTTP(serveCtx, e, rec, req)
+	AfterServeHTTP(serveCtx)
+}
+
+func TestServeHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	httpsemconv.EnterServerRoute(ctx)
+	httpsemconv.SetServerRoute(ctx, "/outer/*")
+
+	e := echo.New()
+	e.GET("/e/items/:id", func(c echo.Context) error {
+		AfterFind(hooktest.NewMockHookContext(c))
+		return c.NoContent(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(e, rec, req)
+	BeforeServeHTTP(serveCtx, e, rec, req)
+	e.ServeHTTP(rec, req)
+	AfterServeHTTP(serveCtx)
+	httpsemconv.LeaveServerRoute(ctx)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/e/items/:id", got)
 }

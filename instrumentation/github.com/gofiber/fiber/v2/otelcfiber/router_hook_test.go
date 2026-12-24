@@ -941,7 +941,7 @@ func TestPooledTraceStateSurvivesBufferOverwrite(t *testing.T) {
 	const (
 		traceID    = "4bf92f3577b34da6a3ce929d0e0e4736"
 		spanID     = "0102030405060708"
-		traceState = "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE"
+		traceState = "vendor=opaque,service=checkout"
 	)
 
 	app := fiber.New()
@@ -969,8 +969,8 @@ func TestPooledTraceStateSurvivesBufferOverwrite(t *testing.T) {
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
 	ts := spans[0].SpanContext().TraceState()
-	assert.Equal(t, "00f067aa0ba902b7", ts.Get("rojo"))
-	assert.Equal(t, "t61rcWkgMzE", ts.Get("congo"))
+	assert.Equal(t, "opaque", ts.Get("vendor"))
+	assert.Equal(t, "checkout", ts.Get("service"))
 	assert.Equal(t, traceState, ts.String())
 }
 
