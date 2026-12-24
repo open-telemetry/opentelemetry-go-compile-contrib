@@ -4,10 +4,13 @@ groups:
   #
   # Source of truth for this file:
   #   instrumentation/github.com/olivere/elastic/v7/hook.go          (span lifecycle)
+  #   instrumentation/github.com/olivere/elastic/v7/metrics.go       (db.client.operation.duration)
   #   instrumentation/github.com/olivere/elastic/v7/semconv/client.go (ClientTraceAttrs)
   #
-  # The olivere/elastic instrumentation is trace-only: it creates one client
-  # span per PerformRequest call and records no metrics. db.collection.name is
+  # The olivere/elastic instrumentation creates one client span per
+  # PerformRequest call. Each of them also records
+  # db.client.operation.duration, declared once in database.yaml because other
+  # database instrumentations emit it too. db.collection.name is
   # the target index when the path has one. db.operation.batch.size is the
   # number of bulk actions or mget docs, set only for two or more.
   # db.response.status_code is set from the response or from

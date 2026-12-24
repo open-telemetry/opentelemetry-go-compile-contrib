@@ -33,6 +33,19 @@ duplicated as a generic GET/POST. The host is chosen inside `PerformRequest`
 after the before hook, so this span does not set `server.address` or
 `url.full`.
 
+Every `PerformRequest` call also records `db.client.operation.duration`, a
+histogram in seconds with the bucket boundaries the database semantic
+conventions recommend (`0.001` to `10`). It is recorded whether or not the
+span is sampled, and each measurement covers the same time as its span.
+
+A measurement carries `db.system.name`, `db.operation.name`, and
+`db.response.status_code` when a response came back. A failed request adds
+`error.type`, set as on the span, so a missing document and a status the
+caller ignores are not failures. The index, `db.operation.batch.size`, the
+HTTP method and path, and `network.transport` stay on the span only: an index
+can get a new name every day and a path can hold document IDs, so they would
+make the number of series unbounded.
+
 ### Enable / disable
 
 ```bash

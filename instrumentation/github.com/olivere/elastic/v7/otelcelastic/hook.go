@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/olivere/elastic/v7"
 	"go.opentelemetry.io/otel"
@@ -85,7 +86,9 @@ func initInstrumentation() {
 }
 
 type hookData struct {
+	ctx          context.Context
 	span         trace.Span
+	start        time.Time
 	operation    string
 	ignoreErrors []int
 }
@@ -125,7 +128,13 @@ func BeforePerformRequest(
 	)
 	ctx = runtime.SuppressHTTPClientInstrumentation(ctx)
 	ictx.SetParam(ctxParamIndex, ctx)
-	ictx.SetData(&hookData{span: span, operation: operation, ignoreErrors: opt.IgnoreErrors})
+	ictx.SetData(&hookData{
+		ctx:          ctx,
+		span:         span,
+		start:        time.Now(),
+		operation:    operation,
+		ignoreErrors: opt.IgnoreErrors,
+	})
 
 	logger.Debug("BeforePerformRequest",
 		"method", opt.Method,
@@ -154,25 +163,29 @@ func AfterPerformRequest(ictx hook.HookContext, resp *elastic.Response, err erro
 		status = resp.StatusCode
 	}
 
+	// outcome holds the attributes the span and the measurement share.
+	var outcome []attribute.KeyValue
 	if err != nil {
 		var esErr *elastic.Error
 		if errors.As(err, &esErr) && esErr.Status > 0 {
 			status = esErr.Status
 		}
 		if !isDocNotFound(data.operation, esErr) {
+			outcome = append(outcome, errorType(status, err))
 			span.RecordError(err)
-			span.SetAttributes(errorType(status, err))
 			span.SetStatus(codes.Error, err.Error())
 		}
 		logger.Debug("AfterPerformRequest error", "error", err)
 	} else if status >= 400 && !slices.Contains(data.ignoreErrors, status) {
-		span.SetAttributes(errorType(status, nil))
+		outcome = append(outcome, errorType(status, nil))
 		span.SetStatus(codes.Error, "")
 	}
 
 	if status > 0 {
-		span.SetAttributes(semconv.DBResponseStatusCode(strconv.Itoa(status)))
+		outcome = append(outcome, semconv.DBResponseStatusCode(strconv.Itoa(status)))
 	}
+	span.SetAttributes(outcome...)
+	recordDuration(data.ctx, data.start, metricAttrs(data.operation), outcome...)
 }
 
 // errorType returns the error.type of a failed request. A request that got an
