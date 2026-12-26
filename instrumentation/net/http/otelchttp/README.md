@@ -35,7 +35,8 @@ The instrumentation is injected during the build process:
 │  3. Instrument Phase:                       │
 │     - Inject trampolines into:              │
 │       • http.Transport.RoundTrip            │
-│       • http.serverHandler.ServeHTTP        │
+│       • (serverHandler).ServeHTTP           │
+│       • (*http.Server).serveHTTP (Go 1.28+) │
 │                                             │
 │  4. Build with instrumentation baked in     │
 └─────────────────────────────────────────────┘
@@ -51,7 +52,7 @@ When your application runs, the injected hooks automatically:
 2. **Execute**: Actual HTTP request
 3. **After**: End span, record status, collect metrics
 
-**For HTTP Servers** (`http.Handler.ServeHTTP`):
+**For HTTP Servers** (`(serverHandler).ServeHTTP` before Go 1.28, `(*http.Server).serveHTTP` since Go 1.28):
 
 1. **Before**: Extract trace context, create span, wrap ResponseWriter
 2. **Execute**: Actual request handling
@@ -95,6 +96,18 @@ server_hook:
   do:
     - inject_hooks:
         before: BeforeServeHTTP
+        after: AfterServeHTTP
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
+
+# Go 1.28 removed serverHandler; (*http.Server).serveHTTP handles HTTP/1, 2 and 3.
+server_hook_go128:
+  target: net/http
+  where:
+    func: serveHTTP
+    recv: "*Server"
+  do:
+    - inject_hooks:
+        before: BeforeServerServeHTTP
         after: AfterServeHTTP
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
 ```
@@ -146,7 +159,7 @@ instrumentation/net/http/
 │   └── *_test.go
 └── server/
     ├── go.mod                   # Server module
-    ├── server_hook.go           # BeforeServeHTTP, AfterServeHTTP
+    ├── server_hook.go           # BeforeServeHTTP, BeforeServerServeHTTP, AfterServeHTTP
     ├── server_instrumenter.go  # Instrumenter builder
     ├── server_attrs_getter.go  # HTTP server attribute extraction
     ├── response_writer.go       # Status code capture wrapper
@@ -313,6 +326,12 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
     // 4. Start instrumentation span
     // 5. Wrap ResponseWriter to capture status code
     // 6. Store data for AfterServeHTTP
+}
+
+// BeforeServerServeHTTP hooks (*http.Server).serveHTTP since Go 1.28 and
+// runs the same server-span logic as BeforeServeHTTP.
+func BeforeServerServeHTTP(ictx hook.HookContext, _ *http.Server, w http.ResponseWriter, r *http.Request, _ bool, _ http.Handler) {
+    // Same before logic as BeforeServeHTTP
 }
 
 func AfterServeHTTP(ictx hook.HookContext) {

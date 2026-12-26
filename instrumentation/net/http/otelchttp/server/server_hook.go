@@ -74,7 +74,7 @@ func (n netHttpServerEnabler) Enable() bool {
 
 var serverEnabler = netHttpServerEnabler{}
 
-// hookData carries span state from BeforeServeHTTP to AfterServeHTTP. A typed
+// hookData carries span state from the before server hook to AfterServeHTTP. A typed
 // struct instead of SetKeyData's map[string]interface{} keeps the per-request
 // cost to a single small allocation with no map or string hashing.
 type hookData struct {
@@ -85,7 +85,20 @@ type hookData struct {
 	activeMetricAttrs attribute.Set
 }
 
+// BeforeServeHTTP hooks (serverHandler).ServeHTTP, the server entry point
+// before Go 1.28.
 func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWriter, r *http.Request) {
+	beforeServeHTTP(ictx, w, r)
+}
+
+// BeforeServerServeHTTP hooks (*http.Server).serveHTTP, the server entry point
+// since Go 1.28 that HTTP/1, HTTP/2 and HTTP/3 all call. Its signature carries
+// the receiver and two extra arguments that this hook accepts but does not use.
+func BeforeServerServeHTTP(ictx hook.HookContext, _ *http.Server, w http.ResponseWriter, r *http.Request, _ bool, _ http.Handler) {
+	beforeServeHTTP(ictx, w, r)
+}
+
+func beforeServeHTTP(ictx hook.HookContext, w http.ResponseWriter, r *http.Request) {
 	if !runtime.Ready() {
 		return
 	}

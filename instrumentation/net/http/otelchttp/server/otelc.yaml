@@ -11,6 +11,20 @@ server_hook:
         after: AfterServeHTTP
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
 
+# Go 1.28 removed the serverHandler type. HTTP/1, HTTP/2 and HTTP/3 all call
+# (*http.Server).serveHTTP instead, and that method does not exist before Go
+# 1.28, so server_hook and server_hook_go128 never both match one build.
+server_hook_go128:
+  target: net/http
+  where:
+    func: serveHTTP
+    recv: "*Server"
+  do:
+    - inject_hooks:
+        before: BeforeServerServeHTTP
+        after: AfterServeHTTP
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
+
 servemux_hook:
   target: net/http
   where:
