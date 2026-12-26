@@ -58,7 +58,7 @@ func spanAttrsMap(span sdktrace.ReadOnlySpan) map[string]any {
 
 func TestRouteHTTP_UpdatesSpanNameAndRoute(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	mx := chi.NewRouter()
 	rec := httptest.NewRecorder()
@@ -81,7 +81,7 @@ func TestRouteHTTP_UpdatesSpanNameAndRoute(t *testing.T) {
 
 func TestRouteHTTP_SubrouterMatched(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodPost)
+	_, span := tr.Start(t.Context(), http.MethodPost)
 
 	rootMux := chi.NewRouter()
 	subMux := chi.NewRouter()
@@ -113,7 +113,7 @@ func TestRouteHTTP_SubrouterMatched(t *testing.T) {
 
 func TestRouteHTTP_SubrouterUnmatchedPreservesPatternAndSkipsSpan(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	rootMux := chi.NewRouter()
 	subMux := chi.NewRouter()
@@ -147,7 +147,7 @@ func TestRouteHTTP_SubrouterUnmatchedPreservesPatternAndSkipsSpan(t *testing.T) 
 
 func TestRouteHTTP_SubrouterWithContextUnmatchedPreservesPattern(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	type ctxKey struct{}
 	rootMux := chi.NewRouter()
@@ -183,7 +183,7 @@ func TestRouteHTTP_SubrouterWithContextUnmatchedPreservesPattern(t *testing.T) {
 
 func TestRouteHTTP_SubrouterWithContextMatched(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodPost)
+	_, span := tr.Start(t.Context(), http.MethodPost)
 
 	type ctxKey struct{}
 	rootMux := chi.NewRouter()
@@ -219,7 +219,7 @@ func TestRouteHTTP_SubrouterWithContextMatched(t *testing.T) {
 
 func TestRouteHTTP_EmptyRoutePatternIsNoop(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	mx := chi.NewRouter()
 	rec := httptest.NewRecorder()
@@ -243,7 +243,7 @@ func TestRouteHTTP_EmptyRoutePatternIsNoop(t *testing.T) {
 
 func TestRouteHTTP_RootUnmatchedIsNoop(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	mx := chi.NewRouter()
 	rec := httptest.NewRecorder()
@@ -266,7 +266,7 @@ func TestRouteHTTP_RootUnmatchedIsNoop(t *testing.T) {
 
 func TestRouteHTTP_RealChiRouterFlow(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -282,7 +282,7 @@ func TestRouteHTTP_RealChiRouterFlow(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/hello/world", nil).
-		WithContext(trace.ContextWithSpan(context.Background(), span))
+		WithContext(trace.ContextWithSpan(t.Context(), span))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
@@ -297,7 +297,7 @@ func TestRouteHTTP_RealChiRouterFlow(t *testing.T) {
 func TestRouteHTTP_DisabledInstrumentationSkips(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "chi")
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	mx := chi.NewRouter()
 	rec := httptest.NewRecorder()
@@ -319,7 +319,7 @@ func TestRouteHTTP_DisabledInstrumentationSkips(t *testing.T) {
 func TestRouteHTTP_EnabledAllowlist(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "chi")
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	mx := chi.NewRouter()
 	rec := httptest.NewRecorder()
@@ -370,7 +370,7 @@ func TestRouteHTTP_ConcurrentRequests(t *testing.T) {
 	var wg sync.WaitGroup
 	for range n {
 		wg.Go(func() {
-			_, span := tr.Start(context.Background(), http.MethodGet)
+			_, span := tr.Start(t.Context(), http.MethodGet)
 			defer span.End()
 
 			rec := httptest.NewRecorder()
@@ -402,7 +402,7 @@ func (s *countingSpan) SetName(name string) {
 
 func TestRouteHTTP_ConcurrentSharedRouteContext(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, rawSpan := tr.Start(context.Background(), http.MethodGet)
+	_, rawSpan := tr.Start(t.Context(), http.MethodGet)
 	span := &countingSpan{Span: rawSpan}
 
 	mx := chi.NewRouter()
@@ -445,7 +445,7 @@ func TestRouteHTTP_ConcurrentSharedRouteContext(t *testing.T) {
 
 func TestRouteHTTP_RecordsRouteOnServerRouteHolder(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 
@@ -467,7 +467,7 @@ func TestRouteHTTP_RecordsRouteOnServerRouteHolder(t *testing.T) {
 
 func TestRouteHTTP_InnerDeeperRoutePreserved(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 
@@ -494,7 +494,7 @@ func TestRouteHTTP_InnerDeeperRoutePreserved(t *testing.T) {
 
 func TestRouteHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 

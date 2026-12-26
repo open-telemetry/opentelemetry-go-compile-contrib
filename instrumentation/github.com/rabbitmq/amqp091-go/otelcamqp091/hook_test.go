@@ -313,7 +313,7 @@ func TestBeforeConsumeWithContext_StoresQueue(t *testing.T) {
 	setupTest(t)
 
 	ictx := hooktest.NewMockHookContext()
-	BeforeConsumeWithContext(ictx, nil, context.Background(), "orders", "", false, false, false, false, nil)
+	BeforeConsumeWithContext(ictx, nil, t.Context(), "orders", "", false, false, false, false, nil)
 	data, ok := ictx.GetData().(*consumeData)
 	require.True(t, ok)
 	require.Equal(t, "orders", data.queue)
@@ -386,7 +386,7 @@ func TestPublish_DoesNotMutateCallerHeaders(t *testing.T) {
 func TestPublishWithDeferredConfirmWithContext_UsesAPIParent(t *testing.T) {
 	sr := setupTest(t)
 
-	ctx, parent := tracer.Start(context.Background(), "handler")
+	ctx, parent := tracer.Start(t.Context(), "handler")
 	ch := &amqp.Channel{}
 	msg := amqp.Publishing{Body: []byte("hello")}
 	BeforePublishWithDeferredConfirmWithContext(hooktest.NewMockHookContext(), ch, ctx, "ex", "rk", false, false, msg)
@@ -410,7 +410,7 @@ func TestPublishWithDeferredConfirmWithContext_UsesAPIParent(t *testing.T) {
 func TestPublishWithContext_UsesAPIParent(t *testing.T) {
 	sr := setupTest(t)
 
-	ctx, parent := tracer.Start(context.Background(), "handler")
+	ctx, parent := tracer.Start(t.Context(), "handler")
 	ch := &amqp.Channel{}
 	msg := amqp.Publishing{Body: []byte("hello")}
 	BeforePublishWithContext(hooktest.NewMockHookContext(), ch, ctx, "ex", "rk", false, false, msg)
@@ -500,7 +500,7 @@ func TestShutdown_RemovesChannelMapEntries(t *testing.T) {
 	setupTest(t)
 
 	ch := &amqp.Channel{}
-	stashPublishParent(context.Background(), ch)
+	stashPublishParent(t.Context(), ch)
 	_ = acksFor(ch)
 
 	_, publishParentsOK := publishParents.Load(ch)
@@ -558,7 +558,7 @@ func TestShutdown_DoesNotAffectOtherChannels(t *testing.T) {
 	closed := &amqp.Channel{}
 	other := &amqp.Channel{}
 
-	stashPublishParent(context.Background(), other)
+	stashPublishParent(t.Context(), other)
 	ictx := hooktest.NewMockHookContext()
 	ictx.SetData(&consumeData{ch: other, queue: "orders", autoAck: false})
 	AfterGet(ictx, amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: 1}, true, nil)
@@ -619,7 +619,7 @@ func TestPublishAfterCanceledPublishWithContext_DoesNotReuseItsParent(t *testing
 		t.Run(name, func(t *testing.T) {
 			sr := setupTest(t)
 
-			ctx, stale := tracer.Start(context.Background(), "canceled request")
+			ctx, stale := tracer.Start(t.Context(), "canceled request")
 			ctx, cancel := context.WithCancel(ctx)
 			cancel()
 			ch := &amqp.Channel{}
@@ -651,14 +651,14 @@ func TestAfterPublishWithContext_KeepsALaterCallsParent(t *testing.T) {
 	msg := amqp.Publishing{Body: []byte("hello")}
 
 	// Call A stashes its context and its inner hook takes it.
-	ctxA, spanA := tracer.Start(context.Background(), "request A")
+	ctxA, spanA := tracer.Start(t.Context(), "request A")
 	a := hooktest.NewMockHookContext()
 	BeforePublishWithContext(a, ch, ctxA, "ex", "rk", false, false, msg)
 	pubA := hooktest.NewMockHookContext(ch, "ex", "rk", false, false, msg)
 	BeforePublishWithDeferredConfirm(pubA, ch, "ex", "rk", false, false, msg)
 
 	// Call B stashes its context before A's after hooks run.
-	ctxB, spanB := tracer.Start(context.Background(), "request B")
+	ctxB, spanB := tracer.Start(t.Context(), "request B")
 	b := hooktest.NewMockHookContext()
 	BeforePublishWithContext(b, ch, ctxB, "ex", "rk", false, false, msg)
 
@@ -694,7 +694,7 @@ func TestPublishWithContext_PreservesBaggageWithoutSpan(t *testing.T) {
 	require.NoError(t, err)
 	bag, err := baggage.New(member)
 	require.NoError(t, err)
-	ctx := baggage.ContextWithBaggage(context.Background(), bag)
+	ctx := baggage.ContextWithBaggage(t.Context(), bag)
 
 	ch := &amqp.Channel{}
 	msg := amqp.Publishing{Body: []byte("hello")}
@@ -721,7 +721,7 @@ func TestPublishWithContext_PreservesBaggageWithoutSpan(t *testing.T) {
 func TestParentContext_GLSFallbackPreservesBaggageAndRespectsWithoutGLSFallback(t *testing.T) {
 	sr := setupTest(t)
 
-	_, glsSpan := tracer.Start(context.Background(), "gls-active")
+	_, glsSpan := tracer.Start(t.Context(), "gls-active")
 	t.Cleanup(func() {
 		glsSpan.End()
 		runtime.RegisterSpanFromGLSFunc(func() trace.Span { return nil })
@@ -732,7 +732,7 @@ func TestParentContext_GLSFallbackPreservesBaggageAndRespectsWithoutGLSFallback(
 	require.NoError(t, err)
 	bag, err := baggage.New(member)
 	require.NoError(t, err)
-	bagCtx := baggage.ContextWithBaggage(context.Background(), bag)
+	bagCtx := baggage.ContextWithBaggage(t.Context(), bag)
 
 	ch := &amqp.Channel{}
 
@@ -827,7 +827,7 @@ func useParentCtxSampler(t *testing.T, sr *tracetest.SpanRecorder) *parentCtxSam
 func TestDeliverySpan_DisablesGLSFallback(t *testing.T) {
 	sr := setupTest(t)
 
-	_, glsSpan := tracer.Start(context.Background(), "spawner")
+	_, glsSpan := tracer.Start(t.Context(), "spawner")
 	t.Cleanup(func() {
 		glsSpan.End()
 		runtime.RegisterSpanFromGLSFunc(func() trace.Span { return nil })

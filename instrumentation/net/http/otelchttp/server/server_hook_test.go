@@ -69,7 +69,7 @@ func TestServeHTTPRecordsMetrics(t *testing.T) {
 	AfterServeHTTP(ctx)
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	metrics := make(map[string]metricdata.Metrics)
 	for _, scope := range got.ScopeMetrics {
 		for _, metric := range scope.Metrics {
@@ -117,7 +117,7 @@ func TestServeHTTPRecordsResponseSizeForServeContent(t *testing.T) {
 	AfterServeHTTP(ctx)
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	var responseSize metricdata.Histogram[int64]
 	for _, scope := range got.ScopeMetrics {
 		for _, metric := range scope.Metrics {
@@ -148,7 +148,7 @@ func TestServeHTTPRecordsNoResponseSizeForHEAD(t *testing.T) {
 	AfterServeHTTP(ctx)
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	var names []string
 	for _, scope := range got.ScopeMetrics {
 		for _, metric := range scope.Metrics {
@@ -297,7 +297,7 @@ func TestAfterServeHTTP(t *testing.T) {
 	tests := []struct {
 		name         string
 		setupEnv     func(t *testing.T)
-		setupContext func(*sdktrace.TracerProvider) hook.HookContext
+		setupContext func(*testing.T, *sdktrace.TracerProvider) hook.HookContext
 		statusCode   int
 		validateSpan func(*testing.T, []sdktrace.ReadOnlySpan)
 	}{
@@ -306,10 +306,10 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
 				_, span := testTracer.Start(
-					context.Background(),
+					t.Context(),
 					"GET /path",
 					trace.WithSpanKind(trace.SpanKindServer),
 				)
@@ -335,10 +335,10 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
 				_, span := testTracer.Start(
-					context.Background(),
+					t.Context(),
 					"GET /notfound",
 					trace.WithSpanKind(trace.SpanKindServer),
 				)
@@ -365,10 +365,10 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
 				_, span := testTracer.Start(
-					context.Background(),
+					t.Context(),
 					"GET /error",
 					trace.WithSpanKind(trace.SpanKindServer),
 				)
@@ -394,7 +394,7 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(_ *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				return hooktest.NewMockHookContext()
 			},
 			statusCode: 200,
@@ -408,10 +408,10 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
 				_, span := testTracer.Start(
-					context.Background(),
+					t.Context(),
 					"GET /path",
 					trace.WithSpanKind(trace.SpanKindServer),
 				)
@@ -436,10 +436,10 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
 				_, span := testTracer.Start(
-					context.Background(),
+					t.Context(),
 					"GET /path",
 					trace.WithSpanKind(trace.SpanKindServer),
 				)
@@ -462,10 +462,10 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
 				_, span := testTracer.Start(
-					context.Background(),
+					t.Context(),
 					"GET",
 					trace.WithSpanKind(trace.SpanKindServer),
 				)
@@ -493,10 +493,10 @@ func TestAfterServeHTTP(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
 				_, span := testTracer.Start(
-					context.Background(),
+					t.Context(),
 					"GET /set/by/gin",
 					trace.WithSpanKind(trace.SpanKindServer),
 				)
@@ -529,7 +529,7 @@ func TestAfterServeHTTP(t *testing.T) {
 			tt.setupEnv(t)
 			sr, tp := setupTestTracer(t)
 
-			mockCtx := tt.setupContext(tp)
+			mockCtx := tt.setupContext(t, tp)
 
 			AfterServeHTTP(mockCtx)
 
@@ -698,7 +698,7 @@ func TestServeHTTPMetricsIgnoreRequestHost(t *testing.T) {
 	}
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	var duration metricdata.Histogram[float64]
 	for _, scope := range got.ScopeMetrics {
 		for _, metric := range scope.Metrics {
@@ -757,7 +757,7 @@ func TestServeHTTPSkipsOTELExporterRequests(t *testing.T) {
 	assert.Empty(t, sr.Ended(), "OTel exporter requests must not record server spans")
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	assert.Empty(t, got.ScopeMetrics, "OTel exporter requests must not record HTTP server metrics")
 
 	// Normal client traffic on the same server still produces a span.
@@ -773,7 +773,7 @@ func TestServeHTTPSkipsOTELExporterRequests(t *testing.T) {
 func collectDurationRoute(t *testing.T, reader *sdkmetric.ManualReader) (string, bool) {
 	t.Helper()
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	for _, scope := range got.ScopeMetrics {
 		for _, m := range scope.Metrics {
 			if m.Name != "http.server.request.duration" {

@@ -302,7 +302,7 @@ func TestTracer_TraceQuery_LiteralSanitization(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr, tr := setupTestTracer(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
 		SQL: "SELECT * FROM users WHERE email = 'sensitive@example.com' AND role_id = 42",
 	})
@@ -334,7 +334,7 @@ func TestTracer_TraceQuery_Error(t *testing.T) {
 	sr, tr := setupTestTracer(t)
 
 	t.Run("non-PgError sets _OTHER", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
 			SQL: "INVALID SQL STATEMENT",
 		})
@@ -362,7 +362,7 @@ func TestTracer_TraceQuery_Error(t *testing.T) {
 	})
 
 	t.Run("PgError sets SQLSTATE for error.type and db.response.status_code", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
 			SQL: "SELECT * FROM missing_table",
 		})
@@ -394,7 +394,7 @@ func TestTracer_TraceQuery_EmptyOperationFallback(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr, tr := setupTestTracer(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ctx = tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{
 		SQL: "/* comment only */",
 	})
@@ -409,7 +409,7 @@ func TestTracer_TraceBatch(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr, tr := setupTestTracer(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ctx = tr.TraceBatchStart(ctx, nil, pgx.TraceBatchStartData{})
 	tr.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{
 		SQL: "INSERT INTO tbl VALUES (1)",
@@ -425,7 +425,7 @@ func TestTracer_TraceCopyFrom(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr, tr := setupTestTracer(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ctx = tr.TraceCopyFromStart(ctx, nil, pgx.TraceCopyFromStartData{
 		TableName: pgx.Identifier{"public", "users"},
 	})
@@ -446,7 +446,7 @@ func TestTracer_TracePrepare(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr, tr := setupTestTracer(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ctx = tr.TracePrepareStart(ctx, nil, pgx.TracePrepareStartData{
 		Name: "stmt1",
 		SQL:  "SELECT * FROM items WHERE id = $1",
@@ -475,7 +475,7 @@ func TestChainTracer(t *testing.T) {
 	chainedAgain := chainTracer(chained, otelTr)
 	assert.Same(t, chained, chainedAgain)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ctx = chained.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
 	chained.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
 
@@ -540,13 +540,13 @@ func TestConnect_MockServer(t *testing.T) {
 	}
 
 	// Simulate BeforeConnect hook setting the tracer
-	hctx := hooktest.NewMockHookContext(context.Background(), cfg)
-	BeforeConnect(hctx, context.Background(), cfg)
+	hctx := hooktest.NewMockHookContext(t.Context(), cfg)
+	BeforeConnect(hctx, t.Context(), cfg)
 	require.NotNil(t, cfg.Tracer)
 
-	conn, err := pgx.ConnectConfig(context.Background(), cfg)
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
 	require.NoError(t, err)
-	defer conn.Close(context.Background())
+	defer conn.Close(t.Context())
 
 	assert.NotNil(t, conn)
 }
@@ -556,8 +556,8 @@ func TestHooks_InjectTracer(t *testing.T) {
 
 	t.Run("BeforeConnect", func(t *testing.T) {
 		cfg := &pgx.ConnConfig{}
-		hctx := hooktest.NewMockHookContext(context.Background(), cfg)
-		BeforeConnect(hctx, context.Background(), cfg)
+		hctx := hooktest.NewMockHookContext(t.Context(), cfg)
+		BeforeConnect(hctx, t.Context(), cfg)
 		assert.NotNil(t, cfg.Tracer)
 	})
 }
@@ -569,12 +569,12 @@ func TestDisabledInstrumentation(t *testing.T) {
 	sr, tr := setupTestTracer(t)
 
 	cfg := &pgx.ConnConfig{}
-	hctx := hooktest.NewMockHookContext(context.Background(), cfg)
-	BeforeConnect(hctx, context.Background(), cfg)
+	hctx := hooktest.NewMockHookContext(t.Context(), cfg)
+	BeforeConnect(hctx, t.Context(), cfg)
 	assert.Nil(t, cfg.Tracer)
 
 	// Start an enclosing parent span to ensure disabled tracer methods never mutate or end it.
-	outerCtx, outerSpan := tr.tr.Start(context.Background(), "HTTP GET /items")
+	outerCtx, outerSpan := tr.tr.Start(t.Context(), "HTTP GET /items")
 	testErr := errors.New("db error")
 
 	qCtx := tr.TraceQueryStart(outerCtx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
@@ -611,7 +611,7 @@ func TestSuppressedByDatabaseSQL(t *testing.T) {
 
 	sr, tr := setupTestTracer(t)
 
-	outerCtx, outerSpan := tr.tr.Start(context.Background(), "SELECT testdb")
+	outerCtx, outerSpan := tr.tr.Start(t.Context(), "SELECT testdb")
 	suppressedCtx := runtime.SuppressSQLDriverInstrumentation(outerCtx)
 
 	qCtx := tr.TraceQueryStart(suppressedCtx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})

@@ -65,7 +65,7 @@ func TestSpanFromContextWithoutGLS(t *testing.T) {
 
 func TestWithoutGLSFallback(t *testing.T) {
 	var nilCtx context.Context
-	ctx := context.Background()
+	ctx := t.Context()
 	assert.False(t, IsGLSFallbackDisabled(nilCtx))
 	assert.False(t, IsGLSFallbackDisabled(ctx))
 

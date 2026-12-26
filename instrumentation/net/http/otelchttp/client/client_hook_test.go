@@ -67,7 +67,7 @@ func TestRoundTripRecordsMetrics(t *testing.T) {
 	}, nil)
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	metrics := make(map[string]metricdata.Metrics)
 	for _, scope := range got.ScopeMetrics {
 		for _, metric := range scope.Metrics {
@@ -115,7 +115,7 @@ func TestRoundTripRecordsNoResponseSizeForHEAD(t *testing.T) {
 	}, nil)
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	var names []string
 	for _, scope := range got.ScopeMetrics {
 		for _, metric := range scope.Metrics {
@@ -130,7 +130,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 	tests := []struct {
 		name            string
 		setupEnv        func(t *testing.T)
-		setupRequest    func() *http.Request
+		setupRequest    func(*testing.T) *http.Request
 		expectSpan      bool
 		validateSpan    func(*testing.T, trace.Span)
 		validateRequest func(*testing.T, *http.Request)
@@ -140,7 +140,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				req, _ := http.NewRequest("GET", "http://example.com/path", nil)
 				return req
 			},
@@ -158,7 +158,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				req, _ := http.NewRequest("GET", "http://example.com/path", nil)
 				return req
 			},
@@ -169,7 +169,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				req, _ := http.NewRequest("POST", "http://localhost:4318/v1/traces", nil)
 				req.Header.Set("User-Agent", "OTel OTLP Exporter Go/1.0")
 				return req
@@ -181,7 +181,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				req, _ := http.NewRequest(http.MethodPost, "http://localhost:4318/v1/metrics", nil)
 				req.Header.Set("User-Agent", "OTel Go OTLP over HTTP/protobuf metrics exporter/1.47.0")
 				return req
@@ -193,8 +193,8 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
-				ctx, span := otel.Tracer(otelhttpScope).Start(context.Background(), "GET",
+			setupRequest: func(t *testing.T) *http.Request {
+				ctx, span := otel.Tracer(otelhttpScope).Start(t.Context(), "GET",
 					trace.WithSpanKind(trace.SpanKindClient))
 				t.Cleanup(func() { span.End() })
 				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/path", nil)
@@ -207,8 +207,8 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
-				ctx, span := otel.Tracer(otelhttpScope).Start(context.Background(), "GET /",
+			setupRequest: func(t *testing.T) *http.Request {
+				ctx, span := otel.Tracer(otelhttpScope).Start(t.Context(), "GET /",
 					trace.WithSpanKind(trace.SpanKindServer))
 				t.Cleanup(func() { span.End() })
 				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/path", nil)
@@ -221,8 +221,8 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
-				ctx, span := otel.Tracer("linodego").Start(context.Background(), "linodego.GetInstance",
+			setupRequest: func(t *testing.T) *http.Request {
+				ctx, span := otel.Tracer("linodego").Start(t.Context(), "linodego.GetInstance",
 					trace.WithSpanKind(trace.SpanKindClient))
 				t.Cleanup(func() { span.End() })
 				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/path", nil)
@@ -235,7 +235,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				req, _ := http.NewRequest("POST", "http://example.com/api/data", nil)
 				return req
 			},
@@ -246,8 +246,9 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
-				ctx := context.WithValue(context.Background(), "test-key", "test-value")
+			setupRequest: func(t *testing.T) *http.Request {
+				type ctxKey struct{}
+				ctx := context.WithValue(t.Context(), ctxKey{}, "test-value")
 				req, _ := http.NewRequestWithContext(ctx, "GET", "http://example.com/path", nil)
 				return req
 			},
@@ -258,7 +259,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				return nil
 			},
 			expectSpan: false,
@@ -268,7 +269,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				u, _ := url.Parse("http://example.com/path")
 				return &http.Request{
 					Method: http.MethodGet,
@@ -287,7 +288,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupRequest: func() *http.Request {
+			setupRequest: func(_ *testing.T) *http.Request {
 				return &http.Request{
 					Method: http.MethodGet,
 					URL:    nil,
@@ -306,7 +307,7 @@ func TestBeforeRoundTrip(t *testing.T) {
 			tt.setupEnv(t)
 			sr, _ := setupTestTracer(t)
 
-			req := tt.setupRequest()
+			req := tt.setupRequest(t)
 			mockCtx := hooktest.NewMockHookContext()
 			transport := &http.Transport{}
 
@@ -350,7 +351,7 @@ func TestAfterRoundTrip(t *testing.T) {
 	tests := []struct {
 		name         string
 		setupEnv     func(t *testing.T)
-		setupContext func(*sdktrace.TracerProvider) hook.HookContext
+		setupContext func(*testing.T, *sdktrace.TracerProvider) hook.HookContext
 		response     *http.Response
 		err          error
 		validateSpan func(*testing.T, []sdktrace.ReadOnlySpan)
@@ -360,9 +361,10 @@ func TestAfterRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
-				_, span := testTracer.Start(context.Background(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				_, span := testTracer.Start(t.Context(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				t.Cleanup(func() { span.End() })
 
 				mockCtx := hooktest.NewMockHookContext()
 				mockCtx.SetData(&hookData{span: span})
@@ -384,9 +386,10 @@ func TestAfterRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
-				_, span := testTracer.Start(context.Background(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				_, span := testTracer.Start(t.Context(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				t.Cleanup(func() { span.End() })
 
 				mockCtx := hooktest.NewMockHookContext()
 				mockCtx.SetData(&hookData{span: span})
@@ -411,9 +414,10 @@ func TestAfterRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
-				_, span := testTracer.Start(context.Background(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				_, span := testTracer.Start(t.Context(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				t.Cleanup(func() { span.End() })
 
 				mockCtx := hooktest.NewMockHookContext()
 				mockCtx.SetData(&hookData{span: span})
@@ -436,9 +440,10 @@ func TestAfterRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
-				_, span := testTracer.Start(context.Background(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				_, span := testTracer.Start(t.Context(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				t.Cleanup(func() { span.End() })
 
 				mockCtx := hooktest.NewMockHookContext()
 				mockCtx.SetData(&hookData{span: span})
@@ -460,7 +465,7 @@ func TestAfterRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(_ *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				return hooktest.NewMockHookContext()
 			},
 			response: &http.Response{
@@ -478,9 +483,10 @@ func TestAfterRoundTrip(t *testing.T) {
 			setupEnv: func(t *testing.T) {
 				t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "nethttp")
 			},
-			setupContext: func(tp *sdktrace.TracerProvider) hook.HookContext {
+			setupContext: func(t *testing.T, tp *sdktrace.TracerProvider) hook.HookContext {
 				testTracer := tp.Tracer(instrumentationName)
-				_, span := testTracer.Start(context.Background(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				_, span := testTracer.Start(t.Context(), "GET", trace.WithSpanKind(trace.SpanKindClient))
+				t.Cleanup(func() { span.End() })
 
 				mockCtx := hooktest.NewMockHookContext()
 				mockCtx.SetData(&hookData{span: span})
@@ -506,7 +512,7 @@ func TestAfterRoundTrip(t *testing.T) {
 			tt.setupEnv(t)
 			sr, tp := setupTestTracer(t)
 
-			mockCtx := tt.setupContext(tp)
+			mockCtx := tt.setupContext(t, tp)
 
 			AfterRoundTrip(mockCtx, tt.response, tt.err)
 
@@ -762,7 +768,7 @@ func TestBeforeRoundTrip_EndedOtelhttpClientSpanStillTraces(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 	sr, _ := setupTestTracer(t)
 
-	ctx, otelhttpSpan := otel.Tracer(otelhttpScope).Start(context.Background(), "HTTP GET",
+	ctx, otelhttpSpan := otel.Tracer(otelhttpScope).Start(t.Context(), "HTTP GET",
 		trace.WithSpanKind(trace.SpanKindClient))
 	otelhttpSpan.End()
 
@@ -804,7 +810,7 @@ func TestBeforeRoundTrip_OTELExporterDebugLog(t *testing.T) {
 
 	const ua = "OTel Go OTLP over HTTP/protobuf metrics exporter/1.47.0"
 	req, err := http.NewRequestWithContext(
-		context.Background(),
+		t.Context(),
 		http.MethodPost,
 		"http://localhost:4318/v1/metrics",
 		nil,
@@ -854,7 +860,7 @@ func TestBeforeRoundTrip_ReplacesForwardedTraceHeaders(t *testing.T) {
 		initOnce = sync.Once{}
 	})
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/ok", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/ok", nil)
 	require.NoError(t, err)
 	req.Header.Set("X-App", "keep")
 	req.Header.Set("Traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
@@ -894,7 +900,7 @@ func TestBeforeRoundTrip_ReplacesNonCanonicalForwardedTraceHeaders(t *testing.T)
 		initOnce = sync.Once{}
 	})
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/ok", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/ok", nil)
 	require.NoError(t, err)
 	rawReq := map[string][]string(req.Header)
 	rawReq["x-app"] = []string{"keep"}

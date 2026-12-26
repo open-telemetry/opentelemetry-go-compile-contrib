@@ -151,7 +151,7 @@ func TestBeforeAfterRequest_Success(t *testing.T) {
 	sr := setupTestTracer(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "opensearch")
 
-	parent, parentSpan := otel.Tracer("test").Start(context.Background(), "inbound")
+	parent, parentSpan := otel.Tracer("test").Start(t.Context(), "inbound")
 	defer parentSpan.End()
 
 	req, _ := http.NewRequestWithContext(parent, "POST", "https://opensearch.example:9200/orders/_search", nil)
@@ -193,7 +193,7 @@ func TestBeforeAfterRequest_Error(t *testing.T) {
 	sr := setupTestTracer(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "opensearch")
 
-	req, _ := http.NewRequestWithContext(context.Background(), "GET", "http://localhost:9200/orders/_doc/missing", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:9200/orders/_doc/missing", nil)
 	ictx := hooktest.NewMockHookContext((*opensearch.Client)(nil), req)
 
 	BeforeRequest(ictx, nil, req)
@@ -214,7 +214,7 @@ func TestBeforeAfterRequest_HTTPStatusError(t *testing.T) {
 	sr := setupTestTracer(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "opensearch")
 
-	req, _ := http.NewRequestWithContext(context.Background(), "POST", "http://localhost:9200/_bulk", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost:9200/_bulk", nil)
 	ictx := hooktest.NewMockHookContext((*opensearch.Client)(nil), req)
 
 	BeforeRequest(ictx, nil, req)
@@ -233,7 +233,7 @@ func TestBeforeRequest_Disabled(t *testing.T) {
 	sr := setupTestTracer(t)
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "opensearch")
 
-	req, _ := http.NewRequestWithContext(context.Background(), "POST", "http://localhost:9200/orders/_search", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost:9200/orders/_search", nil)
 	ictx := hooktest.NewMockHookContext((*opensearch.Client)(nil), req)
 
 	BeforeRequest(ictx, nil, req)

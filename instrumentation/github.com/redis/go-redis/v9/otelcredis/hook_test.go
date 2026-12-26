@@ -34,165 +34,165 @@ func setupTestTracer(t *testing.T) *tracetest.SpanRecorder {
 func TestGetRedisV9Statement(t *testing.T) {
 	tests := []struct {
 		name     string
-		cmd      redis.Cmder
+		args     []any
 		expected string
 	}{
 		{
 			name:     "GET command",
-			cmd:      redis.NewCmd(context.Background(), "get", "mykey"),
+			args:     []any{"get", "mykey"},
 			expected: "get mykey",
 		},
 		{
 			name:     "SET command with value",
-			cmd:      redis.NewCmd(context.Background(), "set", "mykey", "myvalue"),
+			args:     []any{"set", "mykey", "myvalue"},
 			expected: "set mykey ?",
 		},
 		{
 			name:     "HSET command",
-			cmd:      redis.NewCmd(context.Background(), "hset", "myhash", "field1", "value1"),
+			args:     []any{"hset", "myhash", "field1", "value1"},
 			expected: "hset myhash ? ?",
 		},
 		{
 			name:     "DEL command",
-			cmd:      redis.NewCmd(context.Background(), "del", "key1", "key2"),
+			args:     []any{"del", "key1", "key2"},
 			expected: "del key1 ?",
 		},
 		{
 			name:     "command with nil arg",
-			cmd:      redis.NewCmd(context.Background(), "set", nil),
+			args:     []any{"set", nil},
 			expected: "set <nil>",
 		},
 		{
 			name:     "command with int arg",
-			cmd:      redis.NewCmd(context.Background(), "expire", "mykey", 60),
+			args:     []any{"expire", "mykey", 60},
 			expected: "expire mykey ?",
 		},
 		{
 			name:     "command with bool arg true",
-			cmd:      redis.NewCmd(context.Background(), "set", "mykey", true),
+			args:     []any{"set", "mykey", true},
 			expected: "set mykey ?",
 		},
 		{
 			name:     "command with bool arg false",
-			cmd:      redis.NewCmd(context.Background(), "set", "mykey", false),
+			args:     []any{"set", "mykey", false},
 			expected: "set mykey ?",
 		},
 		{
 			name:     "AUTH password",
-			cmd:      redis.NewCmd(context.Background(), "auth", "s3cret"),
+			args:     []any{"auth", "s3cret"},
 			expected: "auth ?",
 		},
 		{
 			name:     "AUTH username password",
-			cmd:      redis.NewCmd(context.Background(), "auth", "default", "s3cret"),
+			args:     []any{"auth", "default", "s3cret"},
 			expected: "auth ? ?",
 		},
 		{
 			name:     "AUTH mixed case with byte password",
-			cmd:      redis.NewCmd(context.Background(), "AUTH", []byte("s3cret")),
+			args:     []any{"AUTH", []byte("s3cret")},
 			expected: "AUTH ?",
 		},
 		{
 			name:     "HELLO without AUTH",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3),
+			args:     []any{"hello", 3},
 			expected: "hello 3",
 		},
 		{
 			name:     "HELLO AUTH password",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "auth", "default", "s3cret"),
+			args:     []any{"hello", 3, "auth", "default", "s3cret"},
 			expected: "hello 3 auth ? ?",
 		},
 		{
 			name:     "HELLO AUTH then SETNAME",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "AUTH", "user", "s3cret", "SETNAME", "myclient"),
+			args:     []any{"hello", 3, "AUTH", "user", "s3cret", "SETNAME", "myclient"},
 			expected: "hello 3 AUTH ? ? ? ?",
 		},
 		{
 			name:     "HELLO SETNAME then AUTH",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "setname", "myclient", "auth", "user", "s3cret"),
+			args:     []any{"hello", 3, "setname", "myclient", "auth", "user", "s3cret"},
 			expected: "hello 3 setname myclient auth ? ?",
 		},
 		{
 			name:     "HELLO SETNAME client named auth then AUTH",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "setname", "auth", "auth", "user", "s3cret"),
+			args:     []any{"hello", 3, "setname", "auth", "auth", "user", "s3cret"},
 			expected: "hello 3 setname auth auth ? ?",
 		},
 		{
-			name:     "AUTH StatusCmd as Auth() sends",
-			cmd:      redis.NewStatusCmd(context.Background(), "auth", "s3cret"),
-			expected: "auth ?",
-		},
-		{
-			name:     "HELLO MapStringInterfaceCmd as Hello() sends",
-			cmd:      redis.NewMapStringInterfaceCmd(context.Background(), "hello", 3, "auth", "default", "s3cret"),
-			expected: "hello 3 auth ? ?",
-		},
-		{
 			name:     "HELLO AUTH truncated (missing password)",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "auth", "user"),
+			args:     []any{"hello", 3, "auth", "user"},
 			expected: "hello 3 auth ?",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := getRedisV9Statement(tt.cmd)
+			result := getRedisV9Statement(redis.NewCmd(t.Context(), tt.args...))
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+
+	// Auth() and Hello() send typed commands rather than a generic *redis.Cmd.
+	t.Run("AUTH StatusCmd as Auth() sends", func(t *testing.T) {
+		cmd := redis.NewStatusCmd(t.Context(), "auth", "s3cret")
+		assert.Equal(t, "auth ?", getRedisV9Statement(cmd))
+	})
+	t.Run("HELLO MapStringInterfaceCmd as Hello() sends", func(t *testing.T) {
+		cmd := redis.NewMapStringInterfaceCmd(t.Context(), "hello", 3, "auth", "default", "s3cret")
+		assert.Equal(t, "hello 3 auth ? ?", getRedisV9Statement(cmd))
+	})
 }
 
 func TestGetRedisV9Statement_RedactsCredentials(t *testing.T) {
 	tests := []struct {
 		name     string
-		cmd      redis.Cmder
+		args     []any
 		expected string
 	}{
 		{
 			name:     "AUTH with password only",
-			cmd:      redis.NewCmd(context.Background(), "auth", "s3cret"),
+			args:     []any{"auth", "s3cret"},
 			expected: "auth ?",
 		},
 		{
 			name:     "AUTH with username and password",
-			cmd:      redis.NewCmd(context.Background(), "auth", "default", "s3cret"),
+			args:     []any{"auth", "default", "s3cret"},
 			expected: "auth ? ?",
 		},
 		{
 			name:     "AUTH uppercase",
-			cmd:      redis.NewCmd(context.Background(), "AUTH", "s3cret"),
+			args:     []any{"AUTH", "s3cret"},
 			expected: "AUTH ?",
 		},
 		{
 			name:     "HELLO handshake with AUTH",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "auth", "default", "s3cret"),
+			args:     []any{"hello", 3, "auth", "default", "s3cret"},
 			expected: "hello 3 auth ? ?",
 		},
 		{
 			name:     "HELLO AUTH then trailing options",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "auth", "default", "s3cret", "setname", "myapp"),
+			args:     []any{"hello", 3, "auth", "default", "s3cret", "setname", "myapp"},
 			expected: "hello 3 auth ? ? ? ?",
 		},
 		{
 			name:     "HELLO repeated AUTH blocks",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3, "auth", "u1", "s3cret1", "auth", "u2", "s3cret2"),
+			args:     []any{"hello", 3, "auth", "u1", "s3cret1", "auth", "u2", "s3cret2"},
 			expected: "hello 3 auth ? ? ? ? ?",
 		},
 		{
 			name:     "HELLO without AUTH is untouched",
-			cmd:      redis.NewCmd(context.Background(), "hello", 3),
+			args:     []any{"hello", 3},
 			expected: "hello 3",
 		},
 		{
 			name:     "key literally named auth is not a credential",
-			cmd:      redis.NewCmd(context.Background(), "get", "auth", "token"),
+			args:     []any{"get", "auth", "token"},
 			expected: "get auth ?",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := getRedisV9Statement(tt.cmd)
+			result := getRedisV9Statement(redis.NewCmd(t.Context(), tt.args...))
 			assert.Equal(t, tt.expected, result)
 			assert.NotContains(t, result, "s3cret", "the password must never reach db.query.text")
 		})
@@ -206,69 +206,69 @@ func TestGetRedisV9Statement_RedactsCredentials(t *testing.T) {
 func TestGetRedisV9Statement_RedactsCommandValues(t *testing.T) {
 	tests := []struct {
 		name     string
-		cmd      redis.Cmder
+		args     []any
 		expected string
 	}{
 		{
 			name:     "SET redacts the value",
-			cmd:      redis.NewCmd(context.Background(), "set", "session:42", "s3cret-session-token"),
+			args:     []any{"set", "session:42", "s3cret-session-token"},
 			expected: "set session:42 ?",
 		},
 		{
 			name:     "HSET redacts field and value",
-			cmd:      redis.NewCmd(context.Background(), "hset", "user:42", "email", "alice@example.com"),
+			args:     []any{"hset", "user:42", "email", "alice@example.com"},
 			expected: "hset user:42 ? ?",
 		},
 		{
 			name:     "LPUSH redacts every pushed element",
-			cmd:      redis.NewCmd(context.Background(), "lpush", "queue", "job1", "job2", "job3"),
+			args:     []any{"lpush", "queue", "job1", "job2", "job3"},
 			expected: "lpush queue ? ? ?",
 		},
 		{
 			name:     "GET has no value to redact",
-			cmd:      redis.NewCmd(context.Background(), "get", "mykey"),
+			args:     []any{"get", "mykey"},
 			expected: "get mykey",
 		},
 		{
 			name:     "PING takes no arguments beyond the command name",
-			cmd:      redis.NewCmd(context.Background(), "ping"),
+			args:     []any{"ping"},
 			expected: "ping",
 		},
 		{
 			name:     "EVAL redacts script and all arguments",
-			cmd:      redis.NewCmd(context.Background(), "eval", "return redis.call('get', KEYS[1])", 1, "key1"),
+			args:     []any{"eval", "return redis.call('get', KEYS[1])", 1, "key1"},
 			expected: "eval ? ? ?",
 		},
 		{
 			name:     "EVAL_RO redacts script and all arguments",
-			cmd:      redis.NewCmd(context.Background(), "eval_ro", "return redis.call('get', KEYS[1])", 1, "key1"),
+			args:     []any{"eval_ro", "return redis.call('get', KEYS[1])", 1, "key1"},
 			expected: "eval_ro ? ? ?",
 		},
 		{
 			name:     "EVAL with script containing secret",
-			cmd:      redis.NewCmd(context.Background(), "eval", "local token = 's3cret-token'; return token", 0),
+			args:     []any{"eval", "local token = 's3cret-token'; return token", 0},
 			expected: "eval ? ?",
 		},
 		{
 			name:     "ECHO redacts the message",
-			cmd:      redis.NewCmd(context.Background(), "echo", "sensitive-message"),
+			args:     []any{"echo", "sensitive-message"},
 			expected: "echo ?",
 		},
 		{
 			name:     "SLAVEOF redacts host and port",
-			cmd:      redis.NewCmd(context.Background(), "slaveof", "10.0.0.1", 6379),
+			args:     []any{"slaveof", "10.0.0.1", 6379},
 			expected: "slaveof ? ?",
 		},
 		{
 			name:     "REPLICAOF redacts host and port",
-			cmd:      redis.NewCmd(context.Background(), "replicaof", "10.0.0.1", 6379),
+			args:     []any{"replicaof", "10.0.0.1", 6379},
 			expected: "replicaof ? ?",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := getRedisV9Statement(tt.cmd)
+			result := getRedisV9Statement(redis.NewCmd(t.Context(), tt.args...))
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -288,8 +288,8 @@ func TestProcessHook_RedactsCommandValues(t *testing.T) {
 		return nil
 	})
 
-	cmd := redis.NewCmd(context.Background(), "set", "session:42", "s3cret-session-token")
-	err := processHook(context.Background(), cmd)
+	cmd := redis.NewCmd(t.Context(), "set", "session:42", "s3cret-session-token")
+	err := processHook(t.Context(), cmd)
 	require.NoError(t, err)
 
 	spans := sr.Ended()
@@ -397,7 +397,7 @@ func TestRedisV9AppendArg_TruncatesPreservingUTF8(t *testing.T) {
 
 func TestGetRedisV9Statement_BoundsLargeKey(t *testing.T) {
 	largeKey := strings.Repeat("k", 10*1024)
-	cmd := redis.NewCmd(context.Background(), "get", largeKey)
+	cmd := redis.NewCmd(t.Context(), "get", largeKey)
 	stmt := getRedisV9Statement(cmd)
 
 	wantKey := strings.Repeat("k", redisMaxArgBytes) + redisArgTruncatedSuffix
@@ -421,8 +421,8 @@ func TestProcessHook_CreatesSpan(t *testing.T) {
 		return nil
 	})
 
-	cmd := redis.NewCmd(context.Background(), "get", "mykey")
-	err := processHook(context.Background(), cmd)
+	cmd := redis.NewCmd(t.Context(), "get", "mykey")
+	err := processHook(t.Context(), cmd)
 	assert.NoError(t, err)
 
 	spans := sr.Ended()
@@ -445,19 +445,19 @@ func TestProcessHook_CreatesSpan(t *testing.T) {
 func TestProcessHook_RedactsAuthCredentials(t *testing.T) {
 	tests := []struct {
 		name      string
-		cmd       redis.Cmder
+		args      []any
 		spanName  string
 		wantQuery string
 	}{
 		{
 			name:      "AUTH",
-			cmd:       redis.NewCmd(context.Background(), "auth", "s3cret"),
+			args:      []any{"auth", "s3cret"},
 			spanName:  "auth",
 			wantQuery: "auth ?",
 		},
 		{
 			name:      "HELLO AUTH",
-			cmd:       redis.NewCmd(context.Background(), "hello", 3, "auth", "default", "s3cret"),
+			args:      []any{"hello", 3, "auth", "default", "s3cret"},
 			spanName:  "hello",
 			wantQuery: "hello 3 auth ? ?",
 		},
@@ -474,7 +474,7 @@ func TestProcessHook_RedactsAuthCredentials(t *testing.T) {
 				return nil
 			})
 
-			err := processHook(context.Background(), tt.cmd)
+			err := processHook(t.Context(), redis.NewCmd(t.Context(), tt.args...))
 			assert.NoError(t, err)
 
 			spans := sr.Ended()
@@ -506,8 +506,8 @@ func TestProcessHook_RecordsError(t *testing.T) {
 		return expectedErr
 	})
 
-	cmd := redis.NewCmd(context.Background(), "get", "mykey")
-	err := processHook(context.Background(), cmd)
+	cmd := redis.NewCmd(t.Context(), "get", "mykey")
+	err := processHook(t.Context(), cmd)
 	assert.Equal(t, expectedErr, err)
 
 	spans := sr.Ended()
@@ -536,8 +536,8 @@ func TestProcessHook_SanitizesEchoedArgsInError(t *testing.T) {
 		return echoedErr
 	})
 
-	cmd := redis.NewCmd(context.Background(), "auth", "default", "s3cret-password")
-	err := processHook(context.Background(), cmd)
+	cmd := redis.NewCmd(t.Context(), "auth", "default", "s3cret-password")
+	err := processHook(t.Context(), cmd)
 	// Caller must still receive the original error unmodified.
 	require.Equal(t, echoedErr, err)
 
@@ -575,8 +575,8 @@ func TestProcessHook_ErrorTypeComesFromUnsanitizedError(t *testing.T) {
 		return echoedErr
 	})
 
-	cmd := redis.NewCmd(context.Background(), "auth", "default", "s3cret-password")
-	err := processHook(context.Background(), cmd)
+	cmd := redis.NewCmd(t.Context(), "auth", "default", "s3cret-password")
+	err := processHook(t.Context(), cmd)
 	require.Equal(t, echoedErr, err)
 
 	spans := sr.Ended()
@@ -601,7 +601,7 @@ func spanErrorType(span sdktrace.ReadOnlySpan) string {
 }
 
 func TestGetRedisV9Statement_DoesNotAppendCmdError(t *testing.T) {
-	cmd := redis.NewCmd(context.Background(), "auth", "s3cret-password")
+	cmd := redis.NewCmd(t.Context(), "auth", "s3cret-password")
 	cmd.SetErr(errors.New("ERR unknown command 'auth', with args beginning with: 's3cret-password'"))
 
 	stmt := getRedisV9Statement(cmd)
@@ -624,9 +624,9 @@ func TestProcessPipelineHook_SanitizesEchoedArgsInError(t *testing.T) {
 	})
 
 	cmds := []redis.Cmder{
-		redis.NewCmd(context.Background(), "set", "k", "s3cret-token"),
+		redis.NewCmd(t.Context(), "set", "k", "s3cret-token"),
 	}
-	err := pipelineHook(context.Background(), cmds)
+	err := pipelineHook(t.Context(), cmds)
 	require.Equal(t, echoedErr, err)
 
 	spans := sr.Ended()
@@ -648,8 +648,8 @@ func TestProcessHook_RedisNilNotError(t *testing.T) {
 		return redis.Nil
 	})
 
-	cmd := redis.NewCmd(context.Background(), "get", "nonexistent")
-	err := processHook(context.Background(), cmd)
+	cmd := redis.NewCmd(t.Context(), "get", "nonexistent")
+	err := processHook(t.Context(), cmd)
 	// redis.Nil must be propagated so callers can detect cache misses via errors.Is
 	assert.ErrorIs(t, err, redis.Nil)
 
@@ -673,8 +673,8 @@ func TestProcessHook_Disabled(t *testing.T) {
 		return nil
 	})
 
-	cmd := redis.NewCmd(context.Background(), "get", "mykey")
-	err := processHook(context.Background(), cmd)
+	cmd := redis.NewCmd(t.Context(), "get", "mykey")
+	err := processHook(t.Context(), cmd)
 	assert.NoError(t, err)
 
 	spans := sr.Ended()
@@ -693,11 +693,11 @@ func TestProcessPipelineHook_CreatesSpan(t *testing.T) {
 	})
 
 	cmds := []redis.Cmder{
-		redis.NewCmd(context.Background(), "get", "key1"),
-		redis.NewCmd(context.Background(), "set", "key2", "val2"),
-		redis.NewCmd(context.Background(), "del", "key3"),
+		redis.NewCmd(t.Context(), "get", "key1"),
+		redis.NewCmd(t.Context(), "set", "key2", "val2"),
+		redis.NewCmd(t.Context(), "del", "key3"),
 	}
-	err := pipelineHook(context.Background(), cmds)
+	err := pipelineHook(t.Context(), cmds)
 	assert.NoError(t, err)
 
 	spans := sr.Ended()
@@ -729,9 +729,9 @@ func TestProcessPipelineHook_TruncatesLongPipeline(t *testing.T) {
 	// Create more than 10 commands
 	cmds := make([]redis.Cmder, 15)
 	for i := range cmds {
-		cmds[i] = redis.NewCmd(context.Background(), "get", "key")
+		cmds[i] = redis.NewCmd(t.Context(), "get", "key")
 	}
-	err := pipelineHook(context.Background(), cmds)
+	err := pipelineHook(t.Context(), cmds)
 	assert.NoError(t, err)
 
 	spans := sr.Ended()
@@ -751,9 +751,9 @@ func TestProcessPipelineHook_RecordsError(t *testing.T) {
 	})
 
 	cmds := []redis.Cmder{
-		redis.NewCmd(context.Background(), "get", "key1"),
+		redis.NewCmd(t.Context(), "get", "key1"),
 	}
-	err := pipelineHook(context.Background(), cmds)
+	err := pipelineHook(t.Context(), cmds)
 	assert.Equal(t, expectedErr, err)
 
 	spans := sr.Ended()
@@ -781,9 +781,9 @@ func TestProcessPipelineHook_Disabled(t *testing.T) {
 	})
 
 	cmds := []redis.Cmder{
-		redis.NewCmd(context.Background(), "get", "key1"),
+		redis.NewCmd(t.Context(), "get", "key1"),
 	}
-	err := pipelineHook(context.Background(), cmds)
+	err := pipelineHook(t.Context(), cmds)
 	assert.NoError(t, err)
 
 	spans := sr.Ended()
@@ -802,7 +802,7 @@ func TestDialHook_Success(t *testing.T) {
 		return clientConn, nil
 	})
 
-	conn, err := dialHook(context.Background(), "tcp", "localhost:6379")
+	conn, err := dialHook(t.Context(), "tcp", "localhost:6379")
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 }
@@ -815,7 +815,7 @@ func TestDialHook_Error(t *testing.T) {
 		return nil, expectedErr
 	})
 
-	conn, err := dialHook(context.Background(), "tcp", "localhost:6379")
+	conn, err := dialHook(t.Context(), "tcp", "localhost:6379")
 	assert.Equal(t, expectedErr, err)
 	assert.Nil(t, conn)
 }

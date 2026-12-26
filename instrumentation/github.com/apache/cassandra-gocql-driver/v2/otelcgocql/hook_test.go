@@ -132,7 +132,7 @@ func TestOtelObserver_ObserveQuery(t *testing.T) {
 		End:       now.Add(10 * time.Millisecond),
 	}
 
-	obs.ObserveQuery(context.Background(), q)
+	obs.ObserveQuery(t.Context(), q)
 
 	assert.True(t, userObs.called)
 	assert.Equal(t, "SELECT * FROM users WHERE id = 1", userObs.query.Statement)
@@ -171,7 +171,7 @@ func TestOtelObserver_ObserveQueryWithError(t *testing.T) {
 		End:       time.Now().Add(5 * time.Millisecond),
 	}
 
-	obs.ObserveQuery(context.Background(), q)
+	obs.ObserveQuery(t.Context(), q)
 
 	spans := sr.Ended()
 	require.Len(t, spans, 1)
@@ -197,7 +197,7 @@ func TestOtelObserver_ObserveBatch(t *testing.T) {
 		End:        time.Now().Add(15 * time.Millisecond),
 	}
 
-	obs.ObserveBatch(context.Background(), b)
+	obs.ObserveBatch(t.Context(), b)
 
 	assert.True(t, userBatch.called)
 
@@ -242,7 +242,7 @@ func TestOtelObserver_ObserveBatchWithError(t *testing.T) {
 		End:        time.Now().Add(5 * time.Millisecond),
 	}
 
-	obs.ObserveBatch(context.Background(), b)
+	obs.ObserveBatch(t.Context(), b)
 
 	spans := sr.Ended()
 	require.Len(t, spans, 1)
