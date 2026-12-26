@@ -99,9 +99,9 @@ func TestChainMonitors(t *testing.T) {
 		}
 
 		chained := chainMonitors(user, otel)
-		chained.Started(context.Background(), &event.CommandStartedEvent{})
-		chained.Succeeded(context.Background(), &event.CommandSucceededEvent{})
-		chained.Failed(context.Background(), &event.CommandFailedEvent{})
+		chained.Started(t.Context(), &event.CommandStartedEvent{})
+		chained.Succeeded(t.Context(), &event.CommandSucceededEvent{})
+		chained.Failed(t.Context(), &event.CommandFailedEvent{})
 
 		assert.True(t, userStarted)
 		assert.True(t, userSucceeded)
@@ -119,9 +119,9 @@ func TestChainMonitors(t *testing.T) {
 
 		chained := chainMonitors(user, otel)
 		assert.NotPanics(t, func() {
-			chained.Started(context.Background(), &event.CommandStartedEvent{})
-			chained.Succeeded(context.Background(), &event.CommandSucceededEvent{})
-			chained.Failed(context.Background(), &event.CommandFailedEvent{})
+			chained.Started(t.Context(), &event.CommandStartedEvent{})
+			chained.Succeeded(t.Context(), &event.CommandSucceededEvent{})
+			chained.Failed(t.Context(), &event.CommandFailedEvent{})
 		})
 	})
 }
@@ -182,9 +182,9 @@ func TestBeforeNewClient(t *testing.T) {
 			"the effective monitor should be a chained wrapper, not the user's original",
 		)
 
-		merged.Monitor.Started(context.Background(), &event.CommandStartedEvent{})
-		merged.Monitor.Succeeded(context.Background(), &event.CommandSucceededEvent{})
-		merged.Monitor.Failed(context.Background(), &event.CommandFailedEvent{})
+		merged.Monitor.Started(t.Context(), &event.CommandStartedEvent{})
+		merged.Monitor.Succeeded(t.Context(), &event.CommandSucceededEvent{})
+		merged.Monitor.Failed(t.Context(), &event.CommandFailedEvent{})
 		assert.True(t, userStarted, "user's Started callback should still fire")
 		assert.True(t, userSucceeded, "user's Succeeded callback should still fire")
 		assert.True(t, userFailed, "user's Failed callback should still fire")
@@ -215,7 +215,7 @@ func TestBeforeNewClient(t *testing.T) {
 			merged := options.MergeClientOptions(newOpts...)
 			require.NotNil(t, merged.Monitor)
 
-			merged.Monitor.Started(context.Background(), &event.CommandStartedEvent{})
+			merged.Monitor.Started(t.Context(), &event.CommandStartedEvent{})
 			assert.True(t, userStarted, "user's monitor set on an earlier option must still fire")
 		},
 	)

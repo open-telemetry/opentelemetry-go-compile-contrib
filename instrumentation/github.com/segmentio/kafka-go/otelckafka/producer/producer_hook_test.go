@@ -65,8 +65,8 @@ func TestBeforeWriteMessages_InjectsHeadersAndStartsSpans(t *testing.T) {
 		{Key: []byte("k2"), Value: []byte("world"), Topic: "override"},
 	}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 
 	// The header-injected slice must be written back for the real call, and
 	// each message in it must carry the propagated trace context.
@@ -106,8 +106,8 @@ func TestBeforeWriteMessages_DoesNotModifyCallerMessages(t *testing.T) {
 		{Value: []byte("b")},
 	}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	AfterWriteMessages(ictx, nil)
 
 	assert.Equal(t, []kafka.Header{{Key: "app", Value: []byte("x")}}, msgs[0].Headers)
@@ -134,8 +134,8 @@ func TestBeforeWriteMessages_ReplacesForwardedTraceHeaders(t *testing.T) {
 	}
 	msgs := []kafka.Message{{Value: []byte("a"), Headers: forwarded}}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 
 	written, ok := ictx.GetParam(messagesParamIndex).([]kafka.Message)
 	require.True(t, ok)
@@ -162,8 +162,8 @@ func TestBeforeWriteMessages_SharedHeaderBackingArray(t *testing.T) {
 		{Value: []byte("b"), Headers: base},
 	}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	AfterWriteMessages(ictx, nil)
 
 	written, ok := ictx.GetParam(messagesParamIndex).([]kafka.Message)
@@ -171,7 +171,7 @@ func TestBeforeWriteMessages_SharedHeaderBackingArray(t *testing.T) {
 	spans := sr.Ended()
 	require.Len(t, spans, 2)
 	for i := range written {
-		ctx := propagation.TraceContext{}.Extract(context.Background(),
+		ctx := propagation.TraceContext{}.Extract(t.Context(),
 			kafkaprop.NewHeaderCarrier(&written[i].Headers))
 		assert.Equal(t, spans[i].SpanContext().SpanID(), trace.SpanContextFromContext(ctx).SpanID(),
 			"message %d carries another message's span", i)
@@ -191,8 +191,8 @@ func TestBeforeWriteMessages_ConcurrentCallsShareMessages(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			w := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders"}
-			ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-			BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+			ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+			BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 			AfterWriteMessages(ictx, nil)
 		})
 	}
@@ -207,8 +207,8 @@ func TestBeforeWriteMessages_InvalidUTF8MessageKey(t *testing.T) {
 	w := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders"}
 	msgs := []kafka.Message{{Key: []byte{'o', 0xff, 'k'}, Value: []byte("hello")}}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	AfterWriteMessages(ictx, nil)
 
 	spans := sr.Ended()
@@ -224,8 +224,8 @@ func TestAfterWriteMessages_RecordsError(t *testing.T) {
 	w := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders"}
 	msgs := []kafka.Message{{Value: []byte("hello")}}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	AfterWriteMessages(ictx, errors.New("broker unavailable"))
 
 	spans := sr.Ended()
@@ -242,8 +242,8 @@ func TestWriteMessages_Disabled(t *testing.T) {
 	w := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders"}
 	msgs := []kafka.Message{{Value: []byte("hello")}}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	AfterWriteMessages(ictx, nil)
 
 	assert.Empty(t, sr.Ended())
@@ -263,8 +263,8 @@ func TestAfterWriteMessages_PartialFailure(t *testing.T) {
 		{Key: []byte("k2"), Value: []byte("world")},
 	}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 
 	// Simulate a partial failure: the first message succeeds, the second fails.
 	writeErrs := kafka.WriteErrors{nil, kafka.MessageSizeTooLarge}
@@ -299,8 +299,8 @@ func TestAfterWriteMessages_AlwaysEndsSpans(t *testing.T) {
 
 	// BeforeWriteMessages runs while kafka is enabled — spans are created and
 	// trace headers are injected into the messages.
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 
 	// Simulate instrumentation being disabled between Before and After.
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "kafka")
@@ -324,8 +324,8 @@ func TestBeforeWriteMessages_AsyncWriterMarksSpans(t *testing.T) {
 	w := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders", Async: true}
 	msgs := []kafka.Message{{Key: []byte("k1"), Value: []byte("hello")}}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	// Async writers return nil from WriteMessages immediately, regardless of
 	// what eventually happens to the write.
 	AfterWriteMessages(ictx, nil)
@@ -346,8 +346,8 @@ func TestBeforeWriteMessages_SyncWriterOmitsAsyncAttr(t *testing.T) {
 	w := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders"}
 	msgs := []kafka.Message{{Key: []byte("k1"), Value: []byte("hello")}}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	AfterWriteMessages(ictx, nil)
 
 	spans := sr.Ended()
@@ -378,8 +378,8 @@ func TestEnsureAsyncFailureLogging_ChainsOriginalCompletion(t *testing.T) {
 	}
 	msgs := []kafka.Message{{Key: []byte("k1"), Value: []byte("hello")}}
 
-	ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-	BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+	ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+	BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 
 	// Simulate kafka-go invoking Completion asynchronously, well after
 	// WriteMessages (and AfterWriteMessages) already returned.
@@ -392,8 +392,8 @@ func TestEnsureAsyncFailureLogging_ChainsOriginalCompletion(t *testing.T) {
 
 	// Also verify that a writer with no original Completion does not panic when invoked.
 	wNil := &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders", Async: true}
-	ictxNil := hooktest.NewMockHookContext(wNil, context.Background(), msgs)
-	BeforeWriteMessages(ictxNil, wNil, context.Background(), msgs...)
+	ictxNil := hooktest.NewMockHookContext(wNil, t.Context(), msgs)
+	BeforeWriteMessages(ictxNil, wNil, t.Context(), msgs...)
 	require.NotNil(t, wNil.Completion)
 	assert.NotPanics(t, func() {
 		wNil.Completion(msgs, writeErr)
@@ -418,8 +418,8 @@ func TestEnsureAsyncFailureLogging_WrapsOnce(t *testing.T) {
 	msgs := []kafka.Message{{Key: []byte("k1"), Value: []byte("hello")}}
 
 	for range 3 {
-		ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-		BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+		ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+		BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 	}
 
 	w.Completion(msgs, errors.New("leader not available"))
@@ -441,8 +441,8 @@ func TestEnsureAsyncFailureLogging_ConcurrentCallsAreSafe(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			ictx := hooktest.NewMockHookContext(w, context.Background(), msgs)
-			BeforeWriteMessages(ictx, w, context.Background(), msgs...)
+			ictx := hooktest.NewMockHookContext(w, t.Context(), msgs)
+			BeforeWriteMessages(ictx, w, t.Context(), msgs...)
 			// Simulate kafka-go's own background goroutine reading w.Completion
 			// concurrently with other callers still wrapping it.
 			w.Completion(msgs, nil)

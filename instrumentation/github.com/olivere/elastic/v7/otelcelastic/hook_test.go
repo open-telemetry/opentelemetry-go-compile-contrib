@@ -121,7 +121,7 @@ func TestBeforeAfterPerformRequest_Success(t *testing.T) {
 	sr := setupTestTracer(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "elastic")
 
-	parent, parentSpan := otel.Tracer("test").Start(context.Background(), "inbound")
+	parent, parentSpan := otel.Tracer("test").Start(t.Context(), "inbound")
 	defer parentSpan.End()
 
 	opt := elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"}
@@ -162,7 +162,7 @@ func TestBeforeAfterPerformRequest_GetDocNotFound(t *testing.T) {
 	opt := elastic.PerformRequestOptions{Method: "GET", Path: "/orders/_doc/missing"}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	// Elasticsearch answers {"found":false}, so olivere returns an Error
 	// with no details.
 	AfterPerformRequest(ictx, nil, &elastic.Error{Status: 404})
@@ -185,7 +185,7 @@ func TestBeforeAfterPerformRequest_GetIndexNotFound(t *testing.T) {
 	opt := elastic.PerformRequestOptions{Method: "GET", Path: "/nope/_doc/1"}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, nil, &elastic.Error{
 		Status:  404,
 		Details: &elastic.ErrorDetails{Type: "index_not_found_exception"},
@@ -209,7 +209,7 @@ func TestBeforeAfterPerformRequest_NotFoundOutsideGet(t *testing.T) {
 	opt := elastic.PerformRequestOptions{Method: "DELETE", Path: "/orders/_doc/missing"}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, nil, &elastic.Error{Status: 404})
 
 	spans := sr.Ended()
@@ -234,7 +234,7 @@ func TestBeforeAfterPerformRequest_Bulk(t *testing.T) {
 	}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 200}, nil)
 
 	spans := sr.Ended()
@@ -259,7 +259,7 @@ func TestBeforeAfterPerformRequest_Mget(t *testing.T) {
 	opt := elastic.PerformRequestOptions{Method: "GET", Path: "/_mget", Body: body}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 200}, nil)
 
 	spans := sr.Ended()
@@ -332,7 +332,7 @@ func TestBeforeAfterPerformRequest_BulkSingleActionHasNoBatchSize(t *testing.T) 
 	}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 200}, nil)
 
 	spans := sr.Ended()
@@ -363,7 +363,7 @@ func TestBeforeAfterPerformRequest_HTTPStatusError(t *testing.T) {
 	opt := elastic.PerformRequestOptions{Method: "POST", Path: "/_bulk"}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 429}, nil)
 
 	spans := sr.Ended()
@@ -380,7 +380,7 @@ func TestBeforeAfterPerformRequest_PlainError(t *testing.T) {
 	opt := elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, nil, errors.New("connection refused"))
 
 	spans := sr.Ended()
@@ -402,7 +402,7 @@ func TestBeforeAfterPerformRequest_IgnoredStatus(t *testing.T) {
 	}
 	ictx := hooktest.NewMockHookContext()
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 404}, nil)
 
 	spans := sr.Ended()
@@ -417,9 +417,9 @@ func TestBeforePerformRequest_Disabled(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "elastic")
 
 	opt := elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"}
-	ictx := hooktest.NewMockHookContext(nil, context.Background(), opt)
+	ictx := hooktest.NewMockHookContext(nil, t.Context(), opt)
 
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 200}, nil)
 
 	assert.Empty(t, sr.Ended())

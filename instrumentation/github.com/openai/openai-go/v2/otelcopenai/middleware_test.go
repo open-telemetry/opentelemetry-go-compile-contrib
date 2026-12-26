@@ -50,7 +50,7 @@ func setupTestMeter(t *testing.T) *sdkmetric.ManualReader {
 func durationDataPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.HistogramDataPoint[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			if m.Name != "gen_ai.client.operation.duration" {
@@ -581,7 +581,7 @@ func TestOtelMiddleware_ContentCapture_Enabled(t *testing.T) {
 
 	reqBody := `{"model":"gpt-4","messages":[{"role":"user","content":"hello"}]}`
 	req, err := http.NewRequestWithContext(
-		context.Background(),
+		t.Context(),
 		http.MethodPost,
 		"https://api.openai.com/v1/chat/completions",
 		bytes.NewBufferString(reqBody),
@@ -610,7 +610,7 @@ func TestOtelMiddleware_ContentCapture_Enabled(t *testing.T) {
 
 func TestOtelMiddleware_ErrorResponse(t *testing.T) {
 	req, err := http.NewRequestWithContext(
-		context.Background(),
+		t.Context(),
 		http.MethodPost,
 		"https://api.openai.com/v1/chat/completions",
 		bytes.NewBufferString(`{}`),
@@ -676,7 +676,7 @@ func TestOtelMiddleware_StreamingContentCapture(t *testing.T) {
 	sr := setupTestTracer(t)
 
 	reqBody := `{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`
-	req, err := http.NewRequestWithContext(context.Background(), "POST",
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 		"https://api.openai.com/v1/chat/completions", bytes.NewBufferString(reqBody))
 	require.NoError(t, err)
 

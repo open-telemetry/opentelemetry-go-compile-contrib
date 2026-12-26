@@ -83,7 +83,7 @@ func TestRowsReadToEnd(t *testing.T) {
 func TestRowsClosedEarly(t *testing.T) {
 	sr := setup(t)
 
-	rows := query(context.Background(), t, "SELECT id FROM events")
+	rows := query(t.Context(), t, "SELECT id FROM events")
 	next(rows, true)
 	next(rows, true)
 	closeRows(rows)
@@ -96,7 +96,7 @@ func TestRowsClosedEarly(t *testing.T) {
 func TestRowsNotRead(t *testing.T) {
 	sr := setup(t)
 
-	rows := query(context.Background(), t, "SELECT id FROM events")
+	rows := query(t.Context(), t, "SELECT id FROM events")
 	closeRows(rows)
 
 	require.Len(t, sr.Ended(), 1, "only the Query span")
@@ -105,7 +105,7 @@ func TestRowsNotRead(t *testing.T) {
 func TestRowsServerException(t *testing.T) {
 	sr := setup(t)
 
-	rows := query(context.Background(), t, "SELECT throwIf(number = 3) FROM numbers(10)")
+	rows := query(t.Context(), t, "SELECT throwIf(number = 3) FROM numbers(10)")
 	next(rows, true)
 	rows.err = &ch.Exception{Code: 395, Message: "Value passed to 'throwIf' function is non-zero"}
 	next(rows, false)
@@ -140,7 +140,7 @@ func TestRowsInsideSelect(t *testing.T) {
 	conn := newConn()
 
 	sel := newMockHookContext()
-	BeforeSelect(sel, conn, context.Background(), &[]string{}, "SELECT name FROM users")
+	BeforeSelect(sel, conn, t.Context(), &[]string{}, "SELECT name FROM users")
 	selectCtx, ok := sel.GetParam(ctxParamIndex).(context.Context)
 	require.True(t, ok)
 	rows := &fakeRows{}
@@ -170,7 +170,7 @@ func TestRowsDisabled(t *testing.T) {
 	sr := setup(t)
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "clickhouse")
 
-	rows := query(context.Background(), t, "SELECT id FROM events")
+	rows := query(t.Context(), t, "SELECT id FROM events")
 	next(rows, true)
 	next(rows, false)
 
@@ -180,7 +180,7 @@ func TestRowsDisabled(t *testing.T) {
 
 func TestRowsNoAllocationPerRow(t *testing.T) {
 	setup(t)
-	rows := query(context.Background(), t, "SELECT id FROM events")
+	rows := query(t.Context(), t, "SELECT id FROM events")
 	ictx := newMockHookContext()
 
 	allocs := testing.AllocsPerRun(1000, func() {

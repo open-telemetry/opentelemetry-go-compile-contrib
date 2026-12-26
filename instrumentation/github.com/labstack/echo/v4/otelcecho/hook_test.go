@@ -40,7 +40,7 @@ func newEchoContextWithRoute(t *testing.T, method, routePattern, url string, spa
 
 	req := httptest.NewRequest(method, url, nil)
 	if span != nil {
-		req = req.WithContext(trace.ContextWithSpan(context.Background(), span))
+		req = req.WithContext(trace.ContextWithSpan(t.Context(), span))
 	}
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -71,7 +71,7 @@ func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
 func TestAfterFind_UpdatesSpanNameAndRoute(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	AfterFind(hooktest.NewMockHookContext(c))
@@ -92,10 +92,10 @@ func TestAfterFind_UpdatesSpanNameAndRoute(t *testing.T) {
 func TestAfterFind_EmptyRouteIsNoop(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/does-not-exist", nil).
-		WithContext(trace.ContextWithSpan(context.Background(), span))
+		WithContext(trace.ContextWithSpan(t.Context(), span))
 	c := e.NewContext(req, httptest.NewRecorder())
 
 	AfterFind(hooktest.NewMockHookContext(c))
@@ -108,7 +108,7 @@ func TestAfterFind_EmptyRouteIsNoop(t *testing.T) {
 func TestAfterFind_IdempotentOnRepeatedFind(t *testing.T) {
 	sr, tr := setupContextTracer(t)
 
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/items/:id", "/items/7", span)
 	ictx := hooktest.NewMockHookContext(c)
 
@@ -135,7 +135,7 @@ func TestAfterFind_NonRecordingSpanDoesNotBurnGate(t *testing.T) {
 	ictx := hooktest.NewMockHookContext(c)
 	AfterFind(ictx)
 
-	_, recording := tr.Start(context.Background(), "GET")
+	_, recording := tr.Start(t.Context(), "GET")
 	c.SetRequest(c.Request().WithContext(
 		trace.ContextWithSpan(c.Request().Context(), recording),
 	))
@@ -150,7 +150,7 @@ func TestAfterFind_DisabledInstrumentation(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "echo")
 
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	AfterFind(hooktest.NewMockHookContext(c))
@@ -170,7 +170,7 @@ func TestAfterFind_NotInEnabledList(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	AfterFind(hooktest.NewMockHookContext(c))
@@ -182,12 +182,12 @@ func TestAfterFind_NotInEnabledList(t *testing.T) {
 
 func TestAfterFind_MethodNotAllowedDoesNotSetRoute(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "POST")
+	_, span := tr.Start(t.Context(), "POST")
 
 	e := echo.New()
 	e.GET("/users/:id", func(echo.Context) error { return nil })
 	req := httptest.NewRequest(http.MethodPost, "/users/42", nil).
-		WithContext(trace.ContextWithSpan(context.Background(), span))
+		WithContext(trace.ContextWithSpan(t.Context(), span))
 	c := e.NewContext(req, httptest.NewRecorder())
 	e.Router().Find(http.MethodPost, "/users/42", c)
 
@@ -209,11 +209,11 @@ func TestAfterFind_MethodNotAllowedDoesNotSetRoute(t *testing.T) {
 
 func TestAfterFind_MethodNotAllowedWithoutHeaderAllowKey(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "POST")
+	_, span := tr.Start(t.Context(), "POST")
 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodPost, "/users/42", nil).
-		WithContext(trace.ContextWithSpan(context.Background(), span))
+		WithContext(trace.ContextWithSpan(t.Context(), span))
 	c := e.NewContext(req, httptest.NewRecorder())
 	c.SetPath("/users/:id")
 	c.SetHandler(echo.MethodNotAllowedHandler)
@@ -233,7 +233,7 @@ func TestAfterFind_InEnabledList(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp,echo")
 
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	AfterFind(hooktest.NewMockHookContext(c))
@@ -245,7 +245,7 @@ func TestAfterFind_InEnabledList(t *testing.T) {
 
 func TestBeforeError_RecordsError(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	err := errors.New("db connection lost")
@@ -265,7 +265,7 @@ func TestBeforeError_DisabledInstrumentation(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "echo")
 
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	err := errors.New("db connection lost")
@@ -282,7 +282,7 @@ func TestBeforeError_InEnabledList(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp,echo")
 
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	err := errors.New("db connection lost")
@@ -296,7 +296,7 @@ func TestBeforeError_InEnabledList(t *testing.T) {
 
 func TestBeforeError_NilErrorIsNoop(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/ping", "/ping", span)
 
 	BeforeError(hooktest.NewMockHookContext(c), c, nil)
@@ -311,7 +311,7 @@ func TestBeforeDefaultHTTPErrorHandler_DisabledInstrumentation(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "echo")
 
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	err := errors.New("handler returned error")
@@ -328,7 +328,7 @@ func TestBeforeDefaultHTTPErrorHandler_InEnabledList(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp,echo")
 
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	err := errors.New("handler returned error")
@@ -342,7 +342,7 @@ func TestBeforeDefaultHTTPErrorHandler_InEnabledList(t *testing.T) {
 
 func TestBeforeDefaultHTTPErrorHandler_RecordsReturnedError(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	err := errors.New("handler returned error")
@@ -359,7 +359,7 @@ func TestBeforeDefaultHTTPErrorHandler_RecordsReturnedError(t *testing.T) {
 
 func TestBeforeDefaultHTTPErrorHandler_Skips4xx(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	BeforeDefaultHTTPErrorHandler(
@@ -378,7 +378,7 @@ func TestBeforeDefaultHTTPErrorHandler_Skips4xx(t *testing.T) {
 
 func TestBeforeDefaultHTTPErrorHandler_NestedInternal4xxSkipped(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	outer := echo.NewHTTPError(http.StatusInternalServerError, "wrapper")
@@ -394,7 +394,7 @@ func TestBeforeDefaultHTTPErrorHandler_NestedInternal4xxSkipped(t *testing.T) {
 
 func TestBeforeDefaultHTTPErrorHandler_NestedInternal5xxRecorded(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	outer := echo.NewHTTPError(http.StatusNotFound, "wrapper")
@@ -421,7 +421,7 @@ func findRoute(e *echo.Echo, method, url string, span trace.Span) echo.Context {
 
 func TestAfterFind_WrappedHandlerRecordsErrorWithCustomErrorHandler(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 
 	e := echo.New()
 	var customCalled bool
@@ -447,7 +447,7 @@ func TestAfterFind_WrappedHandlerRecordsErrorWithCustomErrorHandler(t *testing.T
 
 func TestAfterFind_WrappedHandlerSkips4xx(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 
 	e := echo.New()
 	e.GET("/users/:id", func(echo.Context) error { return echo.ErrNotFound })
@@ -464,7 +464,7 @@ func TestAfterFind_WrappedHandlerSkips4xx(t *testing.T) {
 func TestAfterFind_DisabledDoesNotWrapHandler(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "echo")
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 
 	e := echo.New()
 	e.GET("/users/:id", func(echo.Context) error { return errors.New("boom") })
@@ -491,7 +491,7 @@ func TestAfterFind_ConcurrentRequestsShareEcho(t *testing.T) {
 	var wg sync.WaitGroup
 	for range n {
 		wg.Go(func() {
-			_, span := tr.Start(context.Background(), "GET")
+			_, span := tr.Start(t.Context(), "GET")
 			defer span.End()
 			c := findRoute(e, http.MethodGet, "/users/42", span)
 			if err := c.Handler()(c); err != nil {
@@ -511,7 +511,7 @@ func TestAfterFind_ConcurrentRequestsShareEcho(t *testing.T) {
 
 func TestRecordRequestError_IdempotentAcrossBothHooks(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 	err := errors.New("db connection lost")
 
@@ -566,7 +566,7 @@ func TestRecordRequestError_StatusFollowsCustomErrorHandler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("status_%d", tt.status), func(t *testing.T) {
 			sr, tr := setupContextTracer(t)
-			_, span := tr.Start(context.Background(), "POST")
+			_, span := tr.Start(t.Context(), "POST")
 
 			e := newEchoWithStatusMappingHandler(tt.status)
 			e.POST("/users", func(echo.Context) error {
@@ -590,7 +590,7 @@ func TestRecordRequestError_StatusFollowsCustomErrorHandler(t *testing.T) {
 
 func TestBeforeError_CustomErrorHandler4xxLeavesStatusUnset(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "POST")
+	_, span := tr.Start(t.Context(), "POST")
 
 	e := newEchoWithStatusMappingHandler(http.StatusBadRequest)
 	e.POST("/users", func(c echo.Context) error {
@@ -624,7 +624,7 @@ func TestRecordRequestError_NoOpCustomErrorHandlerRecordsError(t *testing.T) {
 	for _, viaContextError := range []bool{false, true} {
 		t.Run(fmt.Sprintf("context_error_%t", viaContextError), func(t *testing.T) {
 			sr, tr := setupContextTracer(t)
-			_, span := tr.Start(context.Background(), "POST")
+			_, span := tr.Start(t.Context(), "POST")
 
 			e := echo.New()
 			e.HTTPErrorHandler = func(error, echo.Context) {}
@@ -666,7 +666,7 @@ func TestRecordRequestError_ResponseWrittenAfterContextError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("status_%d", tt.status), func(t *testing.T) {
 			sr, tr := setupContextTracer(t)
-			_, span := tr.Start(context.Background(), "POST")
+			_, span := tr.Start(t.Context(), "POST")
 
 			e := echo.New()
 			e.HTTPErrorHandler = func(error, echo.Context) {}
@@ -705,7 +705,7 @@ func TestRecordRequestError_AlreadyCommittedResponse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sr, tr := setupContextTracer(t)
-			_, span := tr.Start(context.Background(), "GET")
+			_, span := tr.Start(t.Context(), "GET")
 
 			e := echo.New()
 			e.GET("/users/:id", func(c echo.Context) error {
@@ -734,7 +734,7 @@ func (nilResponseContext) Response() *echo.Response { return nil }
 
 func TestRecordRequestError_NilResponseRecordsError(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 	c := newEchoContextWithRoute(t, http.MethodGet, "/users/:id", "/users/42", span)
 
 	recordRequestError(nilResponseContext{Context: c}, errors.New("db connection lost"))
@@ -749,7 +749,7 @@ func TestRecordRequestError_NilResponseRecordsError(t *testing.T) {
 
 func TestAfterFind_RecordsRouteOnServerRouteHolder(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	ctx, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 
@@ -772,7 +772,7 @@ func TestAfterFind_RecordsRouteOnServerRouteHolder(t *testing.T) {
 
 func TestServeHTTP_InnerDeeperRouteOverridesOuterEcho(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 
@@ -809,7 +809,7 @@ func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
 	})
 
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "echo")
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/e/items/8", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
@@ -820,7 +820,7 @@ func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
 
 func TestServeHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 

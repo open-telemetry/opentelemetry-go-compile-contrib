@@ -71,7 +71,7 @@ func TestReadMessage_LinksToProducerAndSetsAttrs(t *testing.T) {
 		TraceFlags: trace.FlagsSampled,
 		Remote:     true,
 	})
-	producerCtx := trace.ContextWithSpanContext(context.Background(), sc)
+	producerCtx := trace.ContextWithSpanContext(t.Context(), sc)
 
 	var headers []kafka.Header
 	propagator.Inject(producerCtx, kafkaprop.NewHeaderCarrier(&headers))
@@ -91,8 +91,8 @@ func TestReadMessage_LinksToProducerAndSetsAttrs(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = r.Close() })
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeReadMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeReadMessage(ictx, r, t.Context())
 	AfterReadMessage(ictx, msg, nil)
 
 	spans := sr.Ended()
@@ -132,8 +132,8 @@ func TestReadMessage_InvalidUTF8MessageKey(t *testing.T) {
 		Value:     []byte("hello"),
 	}
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeReadMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeReadMessage(ictx, r, t.Context())
 	AfterReadMessage(ictx, msg, nil)
 
 	spans := sr.Ended()
@@ -152,8 +152,8 @@ func TestReadMessage_RecordsError(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = r.Close() })
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeReadMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeReadMessage(ictx, r, t.Context())
 	AfterReadMessage(ictx, kafka.Message{}, errors.New("read timeout"))
 
 	spans := sr.Ended()
@@ -180,8 +180,8 @@ func TestReadMessage_Disabled(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = r.Close() })
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeReadMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeReadMessage(ictx, r, t.Context())
 	AfterReadMessage(ictx, kafka.Message{Topic: "orders"}, nil)
 
 	assert.Empty(t, sr.Ended())
@@ -205,7 +205,7 @@ func TestExtractContext(t *testing.T) {
 		TraceFlags: trace.FlagsSampled,
 		Remote:     true,
 	})
-	producerCtx := trace.ContextWithSpanContext(context.Background(), sc)
+	producerCtx := trace.ContextWithSpanContext(t.Context(), sc)
 
 	var headers []kafka.Header
 	propagator.Inject(producerCtx, kafkaprop.NewHeaderCarrier(&headers))
@@ -246,7 +246,7 @@ func TestFetchMessage_LinksToProducerAndSetsAttrs(t *testing.T) {
 		TraceFlags: trace.FlagsSampled,
 		Remote:     true,
 	})
-	producerCtx := trace.ContextWithSpanContext(context.Background(), sc)
+	producerCtx := trace.ContextWithSpanContext(t.Context(), sc)
 
 	var headers []kafka.Header
 	propagator.Inject(producerCtx, kafkaprop.NewHeaderCarrier(&headers))
@@ -266,8 +266,8 @@ func TestFetchMessage_LinksToProducerAndSetsAttrs(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = r.Close() })
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeFetchMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeFetchMessage(ictx, r, t.Context())
 	AfterFetchMessage(ictx, msg, nil)
 
 	spans := sr.Ended()
@@ -298,8 +298,8 @@ func TestFetchMessage_RecordsError(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = r.Close() })
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeFetchMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeFetchMessage(ictx, r, t.Context())
 	AfterFetchMessage(ictx, kafka.Message{}, errors.New("fetch timeout"))
 
 	spans := sr.Ended()
@@ -325,8 +325,8 @@ func TestFetchMessage_Disabled(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = r.Close() })
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeFetchMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeFetchMessage(ictx, r, t.Context())
 	AfterFetchMessage(ictx, kafka.Message{Topic: "orders"}, nil)
 
 	assert.Empty(t, sr.Ended())
@@ -354,8 +354,8 @@ func TestReadMessage_NestedFetchMessageDoesNotDuplicateSpan(t *testing.T) {
 
 	msg := kafka.Message{Topic: "orders", Partition: 1, Offset: 7}
 
-	readCtx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeReadMessage(readCtx, r, context.Background())
+	readCtx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeReadMessage(readCtx, r, t.Context())
 
 	// ReadMessage's own body would now call r.FetchMessage using the ctx
 	// BeforeReadMessage wrote back via SetParam(1, ...).
@@ -390,8 +390,8 @@ func TestFetchMessage_DirectCallIsUnaffectedByNestedCallDetection(t *testing.T) 
 	})
 	t.Cleanup(func() { _ = r.Close() })
 
-	ictx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeFetchMessage(ictx, r, context.Background())
+	ictx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeFetchMessage(ictx, r, t.Context())
 	AfterFetchMessage(ictx, kafka.Message{Topic: "orders"}, nil)
 
 	require.Len(t, sr.Ended(), 1)
@@ -442,7 +442,7 @@ func registerGLSSpan(t *testing.T, span trace.Span) {
 func TestConsumerSpan_HeaderlessDisablesGLSFallback(t *testing.T) {
 	sr := setupTest(t)
 
-	_, glsSpan := tracer.Start(context.Background(), "spawner")
+	_, glsSpan := tracer.Start(t.Context(), "spawner")
 	t.Cleanup(func() { glsSpan.End() })
 	registerGLSSpan(t, glsSpan)
 
@@ -452,12 +452,12 @@ func TestConsumerSpan_HeaderlessDisablesGLSFallback(t *testing.T) {
 	t.Cleanup(func() { _ = r.Close() })
 	msg := kafka.Message{Topic: "orders", Value: []byte("hello")}
 
-	readCtx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeReadMessage(readCtx, r, context.Background())
+	readCtx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeReadMessage(readCtx, r, t.Context())
 	AfterReadMessage(readCtx, msg, nil)
 
-	fetchCtx := hooktest.NewMockHookContext(r, context.Background())
-	BeforeFetchMessage(fetchCtx, r, context.Background())
+	fetchCtx := hooktest.NewMockHookContext(r, t.Context())
+	BeforeFetchMessage(fetchCtx, r, t.Context())
 	AfterFetchMessage(fetchCtx, msg, nil)
 
 	started := smp.started()
@@ -476,11 +476,11 @@ func TestConsumerSpan_HeaderlessDisablesGLSFallback(t *testing.T) {
 func TestConsumerSpan_KeepsExplicitContextSpan(t *testing.T) {
 	sr := setupTest(t)
 
-	_, glsSpan := tracer.Start(context.Background(), "spawner")
+	_, glsSpan := tracer.Start(t.Context(), "spawner")
 	t.Cleanup(func() { glsSpan.End() })
 	registerGLSSpan(t, glsSpan)
 
-	callerCtx, callerSpan := tracer.Start(context.Background(), "caller")
+	callerCtx, callerSpan := tracer.Start(t.Context(), "caller")
 	t.Cleanup(func() { callerSpan.End() })
 
 	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{"localhost:9092"}, Topic: "orders"})
