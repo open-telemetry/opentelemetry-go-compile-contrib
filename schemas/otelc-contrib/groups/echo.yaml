@@ -16,13 +16,16 @@ groups:
   #   - it renames the span from `<METHOD>` to `<METHOD> <route pattern>`
   #   - it sets `http.route` to the matched route pattern
   #   - it sets the span status to Error and records `c.Error(err)` or a
-  #     handler `return err` (5xx / plain error) as a span exception. 4xx
-  #     including 404/405 is left unset.
+  #     handler `return err` (5xx / plain error) as a span exception, and
+  #     sets `error.type` to the error's type. 4xx including 404/405 is left
+  #     unset. For a 5xx response the `net/http` hook later replaces
+  #     `error.type` with the status code.
   #
   # Nothing is set when no route matches (e.g. a 404) or when the span is not
   # recording. Span status and recorded exceptions are span fields rather than
-  # attributes, so `http.route` below is the instrumentation's whole attribute
-  # surface. It is a standard upstream attribute, referenced with `ref:`.
+  # attributes, so `http.route` and `error.type` below are the instrumentation's
+  # whole attribute surface. They are standard upstream attributes, referenced
+  # with `ref:`.
   # ---------------------------------------------------------------------------
 
   - id: registry.otelc.echo
@@ -32,3 +35,6 @@ groups:
       Attributes the echo instrumentation adds to the enclosing `net/http` server span once echo's router has matched a route.
     attributes:
       - ref: http.route
+      - ref: error.type
+        requirement_level:
+          conditionally_required: If the request ended with an error.

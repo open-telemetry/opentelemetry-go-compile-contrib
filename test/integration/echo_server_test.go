@@ -103,6 +103,7 @@ func TestEchoServer(t *testing.T) {
 				assert.Equal(t, ptrace.StatusCodeError, span.Status().Code(),
 					"an error answered with an implicit 200 must set the span status to Error")
 				assert.Equal(t, 1, span.Events().Len(), "the error must be recorded as an exception event")
+				testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "*fmt.wrapError")
 			},
 		},
 		{
