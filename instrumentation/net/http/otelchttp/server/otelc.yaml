@@ -11,6 +11,17 @@ server_hook:
         after: AfterServeHTTP
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
 
+server_hook_go128:
+  target: net/http
+  where:
+    func: serveHTTP
+    recv: "*Server"
+  do:
+    - inject_hooks:
+        before: BeforeServerServeHTTP
+        after: AfterServeHTTP
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
+
 servemux_hook:
   target: net/http
   where:
