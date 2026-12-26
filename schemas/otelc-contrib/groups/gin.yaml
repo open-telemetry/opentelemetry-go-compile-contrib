@@ -15,12 +15,15 @@ groups:
   #   - it renames the span from `<METHOD>` to `<METHOD> <route pattern>`
   #   - it sets `http.route` to the matched route pattern
   #   - it sets the span status to Error and records the accumulated
-  #     `c.Errors` as span exceptions when the handler chain reported any
+  #     `c.Errors` as span exceptions when the handler chain reported any,
+  #     and sets `error.type` to the type of the last error. For a 5xx
+  #     response the `net/http` hook later replaces it with the status code.
   #
   # Nothing is set when no route matches (e.g. a 404) or when the span is not
   # recording. Span status and recorded exceptions are span fields rather than
-  # attributes, so `http.route` below is the instrumentation's whole attribute
-  # surface. It is a standard upstream attribute, referenced with `ref:`.
+  # attributes, so `http.route` and `error.type` below are the instrumentation's
+  # whole attribute surface. They are standard upstream attributes, referenced
+  # with `ref:`.
   # ---------------------------------------------------------------------------
 
   - id: registry.otelc.gin
@@ -30,3 +33,6 @@ groups:
       Attributes the gin instrumentation adds to the enclosing `net/http` server span once gin's router has matched a route.
     attributes:
       - ref: http.route
+      - ref: error.type
+        requirement_level:
+          conditionally_required: If the handler chain reported an error.

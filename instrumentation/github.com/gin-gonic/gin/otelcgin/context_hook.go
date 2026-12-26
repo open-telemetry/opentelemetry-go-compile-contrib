@@ -140,4 +140,8 @@ func AfterNext(ictx hook.HookContext) {
 	for _, e := range c.Errors {
 		span.RecordError(e.Err)
 	}
+	// A failed request needs error.type. The net/http server hook sets it
+	// only for a 5xx response, later, so it replaces this value then. Use the
+	// type of the last error, the one gin treats as the request's error.
+	span.SetAttributes(semconv.ErrorType(c.Errors.Last().Err))
 }
