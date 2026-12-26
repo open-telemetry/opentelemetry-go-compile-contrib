@@ -32,7 +32,7 @@ func TestAfterSpanFromContext(t *testing.T) {
 	t.Cleanup(func() { runtime.RegisterSpanFromGLSFunc(func() trace.Span { return nil }) })
 
 	t.Run("falls back to GLS when span is invalid", func(t *testing.T) {
-		ictx := hooktest.NewMockHookContext(context.Background())
+		ictx := hooktest.NewMockHookContext(t.Context())
 		ictx.ReturnVals = []any{noop.Span{}}
 
 		afterSpanFromContext(ictx, noop.Span{})
@@ -57,7 +57,7 @@ func TestAfterSpanFromContext(t *testing.T) {
 		})
 		t.Cleanup(func() { runtime.RegisterSpanFromGLSFunc(func() trace.Span { return glsSpan }) })
 
-		ictx := hooktest.NewMockHookContext(runtime.WithoutGLSFallback(context.Background()))
+		ictx := hooktest.NewMockHookContext(runtime.WithoutGLSFallback(t.Context()))
 		initial := noop.Span{}
 		ictx.ReturnVals = []any{initial}
 
@@ -67,7 +67,7 @@ func TestAfterSpanFromContext(t *testing.T) {
 	})
 
 	t.Run("preserves valid span without reading GLS", func(t *testing.T) {
-		ictx := hooktest.NewMockHookContext(context.Background())
+		ictx := hooktest.NewMockHookContext(t.Context())
 		ictx.ReturnVals = []any{explicitSpan}
 
 		afterSpanFromContext(ictx, explicitSpan)
@@ -79,8 +79,8 @@ func TestAfterSpanFromContext(t *testing.T) {
 func TestBeforeNewSpan(t *testing.T) {
 	newSpan := func(opts ...trace.SpanStartOption) context.Context {
 		config := trace.NewSpanStartConfig(opts...)
-		ictx := hooktest.NewMockHookContext(nil, context.Background(), "span", &config)
-		beforeNewSpan(ictx, nil, context.Background(), "span", &config)
+		ictx := hooktest.NewMockHookContext(nil, t.Context(), "span", &config)
+		beforeNewSpan(ictx, nil, t.Context(), "span", &config)
 		ctx, ok := ictx.GetParam(1).(context.Context)
 		assert.True(t, ok)
 		return ctx
@@ -95,8 +95,8 @@ func TestBeforeNewSpan(t *testing.T) {
 	})
 
 	t.Run("ignores a nil config", func(t *testing.T) {
-		ictx := hooktest.NewMockHookContext(nil, context.Background(), "span", nil)
-		beforeNewSpan(ictx, nil, context.Background(), "span", nil)
+		ictx := hooktest.NewMockHookContext(nil, t.Context(), "span", nil)
+		beforeNewSpan(ictx, nil, t.Context(), "span", nil)
 		assert.False(t, runtime.IsGLSFallbackDisabled(ictx.GetParam(1).(context.Context)))
 	})
 }

@@ -96,7 +96,7 @@ func attrs(s sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Value {
 
 func parentContext(t *testing.T) (context.Context, trace.SpanContext) {
 	t.Helper()
-	ctx, span := otel.Tracer("test").Start(context.Background(), "parent")
+	ctx, span := otel.Tracer("test").Start(t.Context(), "parent")
 	t.Cleanup(func() { span.End() })
 	return ctx, span.SpanContext()
 }
@@ -130,7 +130,7 @@ func TestQueryServerException(t *testing.T) {
 	sr := setup(t)
 
 	ictx := newMockHookContext()
-	BeforeQuery(ictx, newConn(), context.Background(), "SELECT * FROM missing")
+	BeforeQuery(ictx, newConn(), t.Context(), "SELECT * FROM missing")
 	AfterQuery(ictx, nil, &ch.Exception{Code: 60, Message: "Table analytics.missing does not exist"})
 
 	spans := sr.Ended()
@@ -148,7 +148,7 @@ func TestExecClientError(t *testing.T) {
 	sr := setup(t)
 
 	ictx := newMockHookContext()
-	BeforeExec(ictx, newConn(), context.Background(), "CREATE TABLE t (x UInt8) ENGINE = Memory")
+	BeforeExec(ictx, newConn(), t.Context(), "CREATE TABLE t (x UInt8) ENGINE = Memory")
 	AfterExec(ictx, errors.New("acquire conn timeout"))
 
 	spans := sr.Ended()
@@ -170,7 +170,7 @@ func TestQueryRowRecordsRowError(t *testing.T) {
 	sr := setup(t)
 
 	ictx := newMockHookContext()
-	BeforeQueryRow(ictx, newConn(), context.Background(), "SELECT 1")
+	BeforeQueryRow(ictx, newConn(), t.Context(), "SELECT 1")
 	AfterQueryRow(ictx, errRow{err: errors.New("boom")})
 
 	spans := sr.Ended()
@@ -231,7 +231,7 @@ func TestBatchNotPreparedOnNativeConnIsNotTraced(t *testing.T) {
 
 	// A batch prepared through database/sql keeps a context without the mark.
 	send := newMockHookContext()
-	BeforeBatchSend(send, &fakeBatch{ctx: context.Background()})
+	BeforeBatchSend(send, &fakeBatch{ctx: t.Context()})
 	AfterBatchSend(send, nil)
 
 	// Receivers the accessor does not know are ignored too.
@@ -247,11 +247,11 @@ func TestPingAndAsyncInsert(t *testing.T) {
 	conn := newConn()
 
 	ping := newMockHookContext()
-	BeforePing(ping, conn, context.Background())
+	BeforePing(ping, conn, t.Context())
 	AfterPing(ping, nil)
 
 	ins := newMockHookContext()
-	BeforeAsyncInsert(ins, conn, context.Background(), "INSERT INTO events VALUES (1)", true)
+	BeforeAsyncInsert(ins, conn, t.Context(), "INSERT INTO events VALUES (1)", true)
 	AfterAsyncInsert(ins, nil)
 
 	spans := sr.Ended()
@@ -285,11 +285,11 @@ func TestDisabled(t *testing.T) {
 	conn := newConn()
 
 	q := newMockHookContext()
-	BeforeQuery(q, conn, context.Background(), "SELECT 1")
+	BeforeQuery(q, conn, t.Context(), "SELECT 1")
 	AfterQuery(q, nil, nil)
 
 	prep := newMockHookContext()
-	BeforePrepareBatch(prep, conn, context.Background(), "INSERT INTO events")
+	BeforePrepareBatch(prep, conn, t.Context(), "INSERT INTO events")
 	AfterPrepareBatch(prep, nil, nil)
 	_, replaced := prep.GetParam(ctxParamIndex).(context.Context)
 	assert.False(t, replaced, "a disabled instrumentation leaves the context alone")

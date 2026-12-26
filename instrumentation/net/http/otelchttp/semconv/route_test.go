@@ -15,7 +15,7 @@ import (
 
 func TestServerRouteHolder(t *testing.T) {
 	// Missing or nil context returns false / no-ops safely.
-	route, ok := ServerRoute(context.TODO())
+	route, ok := ServerRoute(t.Context())
 	assert.False(t, ok)
 	assert.Empty(t, route)
 	//nolint:staticcheck // intentionally testing nil context safety
@@ -39,11 +39,11 @@ func TestServerRouteHolder(t *testing.T) {
 	assert.Equal(t, "/nil-root", route)
 
 	// Hooks on a context without a holder are no-ops.
-	EnterServerRoute(context.Background())
-	SetServerRoute(context.Background(), "/ignored")
-	LeaveServerRoute(context.Background())
+	EnterServerRoute(t.Context())
+	SetServerRoute(t.Context(), "/ignored")
+	LeaveServerRoute(t.Context())
 
-	ctx := WithServerRoute(context.Background())
+	ctx := WithServerRoute(t.Context())
 	route, ok = ServerRoute(ctx)
 	assert.False(t, ok)
 	assert.Empty(t, route)
@@ -76,7 +76,7 @@ func TestServerRouteHolder(t *testing.T) {
 
 	// Pre-order outer router (e.g. gin, echo, gorilla) sets route before child
 	// handler runs: a deeper inner router (e.g. ServeMux) still overrides it.
-	preCtx := WithServerRoute(context.Background())
+	preCtx := WithServerRoute(t.Context())
 	EnterServerRoute(preCtx)
 	SetServerRoute(preCtx, "/proxy/*path")
 	EnterServerRoute(preCtx)
@@ -89,7 +89,7 @@ func TestServerRouteHolder(t *testing.T) {
 	assert.Equal(t, "/proxy/orders/{id}", route)
 
 	// Unmatched deeper inner router preserves the pre-order outer route.
-	unmatchedInnerCtx := WithServerRoute(context.Background())
+	unmatchedInnerCtx := WithServerRoute(t.Context())
 	EnterServerRoute(unmatchedInnerCtx)
 	SetServerRoute(unmatchedInnerCtx, "/proxy/*path")
 	EnterServerRoute(unmatchedInnerCtx)

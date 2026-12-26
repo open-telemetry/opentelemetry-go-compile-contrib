@@ -136,7 +136,7 @@ func TestShutdownOnExitConcurrentWithProviderSetup(t *testing.T) {
 
 	setupDone := make(chan error, 1)
 	go func() {
-		setupDone <- setupTraceProvider(context.Background(), resource.Default())
+		setupDone <- setupTraceProvider(t.Context(), resource.Default())
 	}()
 	ShutdownOnExit()
 	require.NoError(t, <-setupDone)
@@ -479,7 +479,7 @@ func TestShutdownNilProviders(t *testing.T) {
 	tracerProvider = nil
 	meterProvider = nil
 	loggerProvider = nil
-	require.NoError(t, Shutdown(context.Background()))
+	require.NoError(t, Shutdown(t.Context()))
 }
 
 func TestShutdownProviders(t *testing.T) {
@@ -491,7 +491,7 @@ func TestShutdownProviders(t *testing.T) {
 	tracerProvider = sdktrace.NewTracerProvider()
 	meterProvider = sdkmetric.NewMeterProvider()
 	loggerProvider = sdklog.NewLoggerProvider()
-	require.NoError(t, Shutdown(context.Background()))
+	require.NoError(t, Shutdown(t.Context()))
 }
 
 type errLogProcessor struct {
@@ -553,7 +553,7 @@ func TestShutdownMultipleErrors(t *testing.T) {
 	meterProvider = nil
 	loggerProvider = sdklog.NewLoggerProvider(sdklog.WithProcessor(errLogProcessor{err: loggerErr}))
 
-	err := Shutdown(context.Background())
+	err := Shutdown(t.Context())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, tracerErr)
 	assert.ErrorIs(t, err, loggerErr)
@@ -565,7 +565,7 @@ func TestForceFlushNilProviders(t *testing.T) {
 	tracerProvider = nil
 	meterProvider = nil
 	loggerProvider = nil
-	require.NoError(t, ForceFlush(context.Background()))
+	require.NoError(t, ForceFlush(t.Context()))
 }
 
 func TestForceFlushProviders(t *testing.T) {
@@ -594,14 +594,14 @@ func TestForceFlushProviders(t *testing.T) {
 
 	// Emit a span, flush, then emit another span and flush again to verify ForceFlush
 	// drains buffered telemetry without shutting providers down.
-	_, span1 := tp.Tracer("test").Start(context.Background(), "first")
+	_, span1 := tp.Tracer("test").Start(t.Context(), "first")
 	span1.End()
-	require.NoError(t, ForceFlush(context.Background()))
+	require.NoError(t, ForceFlush(t.Context()))
 	require.Len(t, spanExp.GetSpans(), 1)
 
-	_, span2 := tp.Tracer("test").Start(context.Background(), "second")
+	_, span2 := tp.Tracer("test").Start(t.Context(), "second")
 	span2.End()
-	require.NoError(t, ForceFlush(context.Background()))
+	require.NoError(t, ForceFlush(t.Context()))
 	require.Len(t, spanExp.GetSpans(), 2)
 
 	assert.Equal(t, int32(2), rp.forceFlushCount.Load())
@@ -637,7 +637,7 @@ func TestForceFlushMultipleErrors(t *testing.T) {
 	meterProvider = mp
 	loggerProvider = lp
 
-	err := ForceFlush(context.Background())
+	err := ForceFlush(t.Context())
 	require.Error(t, err)
 	require.ErrorIs(t, err, tracerErr)
 	require.ErrorIs(t, err, meterErr)
@@ -667,7 +667,7 @@ func TestForceFlushCanceledContext(t *testing.T) {
 	meterProvider = nil
 	loggerProvider = nil
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	err := ForceFlush(ctx)
@@ -703,7 +703,7 @@ func TestNewResourceIncludesTelemetrySDK(t *testing.T) {
 	// override these values. Pin it to keep the test hermetic.
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 
-	res := newResource(context.Background())
+	res := newResource(t.Context())
 	set := res.Set()
 
 	name, ok := set.Value(attribute.Key("telemetry.sdk.name"))
@@ -735,7 +735,7 @@ func TestNewResourceIncludesService(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	t.Setenv("OTEL_SERVICE_NAME", "")
 
-	res := newResource(context.Background())
+	res := newResource(t.Context())
 	set := res.Set()
 
 	name, ok := set.Value(attribute.Key("service.name"))
@@ -757,7 +757,7 @@ func TestNewResourceServiceNameFromEnv(t *testing.T) {
 		attribute.String("service.name", "from-detector"),
 	)))
 
-	res := newResource(context.Background())
+	res := newResource(t.Context())
 	assert.Equal(t, "checkout", resourceValue(t, res, "service.name"),
 		"OTEL_SERVICE_NAME overrides the built-in and registered detectors")
 }
@@ -773,7 +773,7 @@ func TestNewResourceKeepsDetectedAttributesOnError(t *testing.T) {
 	t.Cleanup(func() { logger = origLogger })
 	logger = slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	set := newResource(context.Background()).Set()
+	set := newResource(t.Context()).Set()
 	for _, key := range []string{"service.name", "service.instance.id", "process.pid", "team"} {
 		_, ok := set.Value(attribute.Key(key))
 		assert.True(t, ok, "resource must keep %s when one OTEL_RESOURCE_ATTRIBUTES entry is malformed", key)
@@ -947,7 +947,7 @@ func TestSetupTraceProviderConsoleExporterNoEndpoint(t *testing.T) {
 	restoreProviders(t)
 	tracerProvider = nil
 
-	err := setupTraceProvider(context.Background(), resource.Default())
+	err := setupTraceProvider(t.Context(), resource.Default())
 
 	require.NoError(t, err)
 	assert.NotNil(t, tracerProvider,
@@ -959,7 +959,7 @@ func TestSetupTraceProviderNoneExporter(t *testing.T) {
 	restoreProviders(t)
 	tracerProvider = nil
 
-	err := setupTraceProvider(context.Background(), resource.Default())
+	err := setupTraceProvider(t.Context(), resource.Default())
 
 	require.NoError(t, err)
 	assert.Nil(t, tracerProvider, "no trace provider should be installed for OTEL_TRACES_EXPORTER=none")
@@ -993,7 +993,7 @@ func TestNewSpanProcessorUsesSimpleSpanProcessor(t *testing.T) {
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(newSpanProcessor(exporter)))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 
-	_, span := provider.Tracer("test").Start(context.Background(), "test")
+	_, span := provider.Tracer("test").Start(t.Context(), "test")
 	span.End()
 
 	assert.Len(t, exporter.GetSpans(), 1, "simple processor should export completed spans immediately")
@@ -1029,10 +1029,10 @@ func TestNewSpanProcessorRespectsMaxExportBatchSizeEnv(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 
 	for range 5 {
-		_, span := provider.Tracer("test").Start(context.Background(), "test")
+		_, span := provider.Tracer("test").Start(t.Context(), "test")
 		span.End()
 	}
-	require.NoError(t, provider.ForceFlush(context.Background()))
+	require.NoError(t, provider.ForceFlush(t.Context()))
 
 	batches := exporter.exported()
 	total := 0
@@ -1049,7 +1049,7 @@ func TestNewSpanProcessorRespectsScheduleDelayEnv(t *testing.T) {
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(newSpanProcessor(exporter)))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 
-	_, span := provider.Tracer("test").Start(context.Background(), "test")
+	_, span := provider.Tracer("test").Start(t.Context(), "test")
 	span.End()
 
 	// Well under both the previous hardcoded 1s and the SDK default 5s, so this
@@ -1064,7 +1064,7 @@ func TestSetupMeterProviderNoneExporter(t *testing.T) {
 	restoreProviders(t)
 	meterProvider = nil
 
-	err := setupMeterProvider(context.Background(), resource.Default())
+	err := setupMeterProvider(t.Context(), resource.Default())
 
 	require.NoError(t, err)
 	assert.Nil(t, meterProvider, "no meter provider should be installed for OTEL_METRICS_EXPORTER=none")
@@ -1075,7 +1075,7 @@ func TestSetupLoggerProviderConsoleExporter(t *testing.T) {
 	restoreProviders(t)
 	loggerProvider = nil
 
-	err := setupLoggerProvider(context.Background(), resource.Default())
+	err := setupLoggerProvider(t.Context(), resource.Default())
 
 	require.NoError(t, err)
 	assert.NotNil(t, loggerProvider,
@@ -1087,7 +1087,7 @@ func TestSetupLoggerProviderNoneExporter(t *testing.T) {
 	restoreProviders(t)
 	loggerProvider = nil
 
-	err := setupLoggerProvider(context.Background(), resource.Default())
+	err := setupLoggerProvider(t.Context(), resource.Default())
 
 	require.NoError(t, err)
 	assert.Nil(t, loggerProvider, "no logger provider should be installed for OTEL_LOGS_EXPORTER=none")

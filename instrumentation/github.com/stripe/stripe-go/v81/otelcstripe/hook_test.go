@@ -55,7 +55,7 @@ func newRequest(t *testing.T, method, rawURL string) *http.Request {
 	t.Helper()
 	u, err := url.Parse(rawURL)
 	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(context.Background(), method, u.String(), nil)
+	req, err := http.NewRequestWithContext(t.Context(), method, u.String(), nil)
 	require.NoError(t, err)
 	return req
 }
@@ -357,7 +357,7 @@ func TestRequestDurationMetricRecorded(t *testing.T) {
 	AfterRequest(ictx, &http.Response{StatusCode: 200, Header: http.Header{}}, nil, nil, nil)
 
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 
 	var hist metricdata.Histogram[float64]
 	var found bool
@@ -480,7 +480,7 @@ func lowerSubID(i int) string {
 func collectDurationHistogram(t *testing.T, reader *sdkmetric.ManualReader) metricdata.Histogram[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			if m.Name == semconv.MetricRequestDuration {
