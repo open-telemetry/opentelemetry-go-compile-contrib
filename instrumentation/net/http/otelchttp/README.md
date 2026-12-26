@@ -36,6 +36,7 @@ The instrumentation is injected during the build process:
 │     - Inject trampolines into:              │
 │       • http.Transport.RoundTrip            │
 │       • http.serverHandler.ServeHTTP        │
+│         (*http.Server).serveHTTP (Go 1.28+) │
 │                                             │
 │  4. Build with instrumentation baked in     │
 └─────────────────────────────────────────────┘
@@ -95,6 +96,17 @@ server_hook:
   do:
     - inject_hooks:
         before: BeforeServeHTTP
+        after: AfterServeHTTP
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
+
+server_hook_go128:
+  target: net/http
+  where:
+    func: serveHTTP
+    recv: "*Server"
+  do:
+    - inject_hooks:
+        before: BeforeServerServeHTTP
         after: AfterServeHTTP
         path: "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/server"
 ```

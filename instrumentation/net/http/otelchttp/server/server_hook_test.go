@@ -1015,3 +1015,46 @@ func TestAfterMuxServeHTTP_DisabledAndNilSafe(t *testing.T) {
 	_, resolved := httpsemconv.ServerRoute(req.Context())
 	assert.False(t, resolved)
 }
+
+func TestBeforeServerServeHTTP_RecordsSpanAndMetrics(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/items", nil)
+	req.Pattern = "GET /items"
+	ctx := hooktest.NewMockHookContext()
+	srv := &http.Server{}
+	BeforeServerServeHTTP(ctx, srv, httptest.NewRecorder(), req, false, http.NotFoundHandler())
+
+	w, ok := ctx.GetParam(responseWriterIndex).(http.ResponseWriter)
+	require.True(t, ok)
+	wrappedReq, ok := ctx.GetParam(requestIndex).(*http.Request)
+	require.True(t, ok)
+	assert.True(t, trace.SpanContextFromContext(wrappedReq.Context()).IsValid())
+
+	w.WriteHeader(http.StatusAccepted)
+	_, err := w.Write([]byte("ok"))
+	require.NoError(t, err)
+	AfterServeHTTP(ctx)
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "GET /items", ended[0].Name())
+	assert.Equal(t, trace.SpanKindServer, ended[0].SpanKind())
+
+	var got metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &got))
+	var durationCount uint64
+	for _, scope := range got.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == "http.server.request.duration" {
+				if hist, histOK := m.Data.(metricdata.Histogram[float64]); histOK && len(hist.DataPoints) == 1 {
+					durationCount = hist.DataPoints[0].Count
+				}
+			}
+		}
+	}
+	assert.Equal(t, uint64(1), durationCount)
+}
