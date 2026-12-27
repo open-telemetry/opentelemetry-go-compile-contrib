@@ -6,6 +6,7 @@
 package semconv
 
 import (
+	"math"
 	"net"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -21,7 +22,9 @@ type QueryRequest struct {
 	Port      int
 }
 
-// appendEndpointAttrs appends optional keyspace, server.address, and server.port attributes.
+// appendEndpointAttrs appends optional keyspace, server.address, and server.port
+// attributes. A port outside 1-65535 is left out: gocql parses the port of a
+// host string, and takes ClusterConfig.Port, without checking the range.
 func appendEndpointAttrs(attrs []attribute.KeyValue, keyspace string, host net.IP, port int) []attribute.KeyValue {
 	if keyspace != "" {
 		attrs = append(attrs, semconv.DBNamespace(keyspace))
@@ -29,7 +32,7 @@ func appendEndpointAttrs(attrs []attribute.KeyValue, keyspace string, host net.I
 	if len(host) > 0 {
 		attrs = append(attrs, semconv.ServerAddress(host.String()))
 	}
-	if port > 0 {
+	if port > 0 && port <= math.MaxUint16 {
 		attrs = append(attrs, semconv.ServerPort(port))
 	}
 	return attrs
