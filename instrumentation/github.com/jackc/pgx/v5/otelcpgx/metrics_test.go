@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
@@ -280,6 +281,30 @@ func TestBatchWithFailedQueriesRecordsLastError(t *testing.T) {
 	assert.Equal(t, a["db.response.status_code"], spanAttrs["db.response.status_code"])
 }
 
+// The SDK's span recorder only observes recording spans. Track calls to End
+// directly so the test can also verify the lifecycle of dropped spans.
+type endTrackingSpan struct {
+	trace.Span
+	ends int
+}
+
+func (s *endTrackingSpan) End(options ...trace.SpanEndOption) {
+	s.ends++
+	s.Span.End(options...)
+}
+
+func trackSpanEnd(ctx context.Context, t *testing.T, key any) *endTrackingSpan {
+	t.Helper()
+	c, ok := ctx.Value(key).(*call)
+	require.True(t, ok)
+	require.NotNil(t, c)
+	require.True(t, c.span.SpanContext().IsValid())
+	require.False(t, c.span.IsRecording())
+	tracked := &endTrackingSpan{Span: c.span}
+	c.span = tracked
+	return tracked
+}
+
 func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "pgx")
 	sr := tracetest.NewSpanRecorder()
@@ -292,21 +317,29 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	reader := setupMetrics(t)
 
 	ctx := tr.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	querySpan := trackSpanEnd(ctx, t, queryCallKey{})
 	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
+	assert.Equal(t, 1, querySpan.ends, "TraceQueryEnd must end the non-recording span")
 
 	ctx = tr.TraceBatchStart(context.Background(), nil, pgx.TraceBatchStartData{})
+	batchSpan := trackSpanEnd(ctx, t, batchCallKey{})
 	tr.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{SQL: "SELECT 1", Err: errors.New("boom")})
 	tr.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{})
+	assert.Equal(t, 1, batchSpan.ends, "TraceBatchEnd must end the non-recording span")
 
 	ctx = tr.TraceCopyFromStart(
 		context.Background(),
 		nil,
 		pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"items"}},
 	)
+	copySpan := trackSpanEnd(ctx, t, copyCallKey{})
 	tr.TraceCopyFromEnd(ctx, nil, pgx.TraceCopyFromEndData{})
+	assert.Equal(t, 1, copySpan.ends, "TraceCopyFromEnd must end the non-recording span")
 
 	ctx = tr.TracePrepareStart(context.Background(), nil, pgx.TracePrepareStartData{SQL: "SELECT 1"})
+	prepareSpan := trackSpanEnd(ctx, t, prepareCallKey{})
 	tr.TracePrepareEnd(ctx, nil, pgx.TracePrepareEndData{})
+	assert.Equal(t, 1, prepareSpan.ends, "TracePrepareEnd must end the non-recording span")
 
 	assert.Empty(t, sr.Ended(), "no span is sampled")
 	var total uint64
