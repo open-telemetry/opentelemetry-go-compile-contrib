@@ -26,6 +26,11 @@ groups:
   #     without db.query.text, db.collection.name and network.transport.
   #     Operations made through database/sql (pgx/v5/stdlib) are measured by
   #     database/sql instead.
+  #   github.com/redis/go-redis/v9 (redis.yaml): one measurement per command
+  #     and per pipeline, whether or not its span is sampled, covering the same
+  #     time as the span. A pipeline is measured once, as failed when its span
+  #     records a failure; redis.Nil is not one. It sets the client span
+  #     attributes without db.query.text and network.transport.
   #   github.com/ClickHouse/clickhouse-go/v2 (clickhouse.yaml): one measurement
   #     per native call that gets a client span (Query, QueryRow, Select, Exec,
   #     AsyncInsert, Ping, PrepareBatch and batch Send), whether or not its
@@ -47,8 +52,8 @@ groups:
     instrument: histogram
     unit: s
     stability: development
-    brief: Duration of database client operations (database/sql operations, MongoDB v2 commands, pgx v5 operations, native
-      clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects).
+    brief: Duration of database client operations (database/sql operations, MongoDB v2 commands, pgx v5 operations, go-redis
+      v9 commands and pipelines, native clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects).
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
