@@ -156,10 +156,12 @@ func TestDuration_CoversTheRequest(t *testing.T) {
 func TestDuration_KeepsTheCallerContext(t *testing.T) {
 	sr := setupTestTracer(t)
 	type ctxKey struct{}
-	var recorded context.Context
+	var callerValue any
+	var recordedSpan trace.SpanContext
 	// The SDK passes the context of each measurement to the exemplar filter.
 	setupTestMeter(t, sdkmetric.WithExemplarFilter(func(ctx context.Context) bool {
-		recorded = ctx
+		callerValue = ctx.Value(ctxKey{})
+		recordedSpan = trace.SpanContextFromContext(ctx)
 		return true
 	}))
 
@@ -168,10 +170,9 @@ func TestDuration_KeepsTheCallerContext(t *testing.T) {
 	BeforePerformRequest(ictx, nil, ctx, elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"})
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 200}, nil)
 
-	require.NotNil(t, recorded)
-	assert.Equal(t, "caller value", recorded.Value(ctxKey{}))
+	assert.Equal(t, "caller value", callerValue)
 	require.Len(t, sr.Ended(), 1)
-	assert.Equal(t, sr.Ended()[0].SpanContext(), trace.SpanContextFromContext(recorded))
+	assert.Equal(t, sr.Ended()[0].SpanContext(), recordedSpan)
 }
 
 func TestDuration_IndexesShareADataPoint(t *testing.T) {
