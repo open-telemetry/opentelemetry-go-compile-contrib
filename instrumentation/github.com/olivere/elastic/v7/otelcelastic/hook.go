@@ -113,6 +113,7 @@ func initInstrumentation() {
 }
 
 type hookData struct {
+	ctx          context.Context
 	span         trace.Span
 	start        time.Time
 	operation    string
@@ -153,9 +154,15 @@ func BeforePerformRequest(
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(esemconv.ClientTraceAttrs(req)...),
 	)
+	ictx.SetData(&hookData{
+		ctx:          ctx,
+		span:         span,
+		start:        start,
+		operation:    operation,
+		ignoreErrors: opt.IgnoreErrors,
+	})
 	ctx = runtime.SuppressHTTPClientInstrumentation(ctx)
 	ictx.SetParam(ctxParamIndex, ctx)
-	ictx.SetData(&hookData{span: span, start: start, operation: operation, ignoreErrors: opt.IgnoreErrors})
 
 	logger.Debug("BeforePerformRequest",
 		"method", opt.Method,
@@ -211,9 +218,9 @@ func AfterPerformRequest(ictx hook.HookContext, resp *elastic.Response, err erro
 	if data.operation != "" {
 		attrs = append(attrs, semconv.DBOperationName(data.operation))
 	}
-	// The span in the context lets the SDK attach an exemplar.
+	// The context holds the span, which lets the SDK attach an exemplar.
 	operationDuration.RecordSet(
-		trace.ContextWithSpan(context.Background(), span),
+		data.ctx,
 		time.Since(data.start).Seconds(),
 		attribute.NewSet(attrs...),
 	)

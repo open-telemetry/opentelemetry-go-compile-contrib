@@ -16,16 +16,17 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
 )
 
 // setupTestMeter installs a meter provider the test can read. Call it after
 // setupTestTracer, which resets the instrumentation, and before the hooks.
-func setupTestMeter(t *testing.T) *sdkmetric.ManualReader {
+func setupTestMeter(t *testing.T, opts ...sdkmetric.Option) *sdkmetric.ManualReader {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	mp := sdkmetric.NewMeterProvider(append(opts, sdkmetric.WithReader(reader))...)
 	otel.SetMeterProvider(mp)
 	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 	return reader
@@ -150,6 +151,27 @@ func TestDuration_CoversTheRequest(t *testing.T) {
 	require.Len(t, points, 1)
 	assert.GreaterOrEqual(t, points[0].Sum, requestTime.Seconds())
 	assert.LessOrEqual(t, points[0].Sum, elapsed.Seconds())
+}
+
+func TestDuration_KeepsTheCallerContext(t *testing.T) {
+	sr := setupTestTracer(t)
+	type ctxKey struct{}
+	var recorded context.Context
+	// The SDK passes the context of each measurement to the exemplar filter.
+	setupTestMeter(t, sdkmetric.WithExemplarFilter(func(ctx context.Context) bool {
+		recorded = ctx
+		return true
+	}))
+
+	ictx := hooktest.NewMockHookContext()
+	ctx := context.WithValue(context.Background(), ctxKey{}, "caller value")
+	BeforePerformRequest(ictx, nil, ctx, elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"})
+	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 200}, nil)
+
+	require.NotNil(t, recorded)
+	assert.Equal(t, "caller value", recorded.Value(ctxKey{}))
+	require.Len(t, sr.Ended(), 1)
+	assert.Equal(t, sr.Ended()[0].SpanContext(), trace.SpanContextFromContext(recorded))
 }
 
 func TestDuration_IndexesShareADataPoint(t *testing.T) {
