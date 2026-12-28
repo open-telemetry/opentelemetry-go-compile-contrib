@@ -70,7 +70,8 @@ func newTestStreamReader(t *testing.T, body io.Reader) (*streamReader, *tracetes
 	// The reader under test owns the span and ends it when the stream finishes,
 	// which is the behaviour these tests check.
 	_, span := tracer.Start(t.Context(), "chat gemini-2.5-flash") //nolint:spancheck // ended by streamReader
-	return newStreamReader(io.NopCloser(body), span), recorder    //nolint:spancheck // ended by streamReader
+	reader := newStreamReader(io.NopCloser(body), span, func(attribute.KeyValue) {})
+	return reader, recorder //nolint:spancheck // ended by streamReader
 }
 
 func singleSpan(t *testing.T, recorder *tracetest.SpanRecorder) sdktrace.ReadOnlySpan {
@@ -172,6 +173,7 @@ func TestStream_ClosedBeforeFinishIsAborted(t *testing.T) {
 
 	// What arrived before the close is still recorded.
 	attrs := attrsOf(t, span)
+	assert.Equal(t, "stream_aborted", attrs["error.type"].AsString())
 	assert.Equal(t, "resp-stream-1", attrs["gen_ai.response.id"].AsString())
 	assert.Equal(t, int64(13), attrs["gen_ai.usage.total_tokens"].AsInt64())
 	assert.NotContains(t, attrs, attribute.Key("gen_ai.response.finish_reasons"))
