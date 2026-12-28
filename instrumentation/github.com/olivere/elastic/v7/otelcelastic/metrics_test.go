@@ -220,3 +220,87 @@ func TestDuration_NotRecordedWhenDisabled(t *testing.T) {
 
 	assert.Empty(t, durationPoints(t, reader))
 }
+
+func TestDuration_BatchSizeIsNotOnTheMeasurement(t *testing.T) {
+	sr := setupTestTracer(t)
+	reader := setupTestMeter(t)
+
+	body := `{"index":{"_index":"orders"}}` + "\n" + `{"a":1}` + "\n" +
+		`{"index":{"_index":"orders"}}` + "\n" + `{"a":2}` + "\n"
+	performRequest(elastic.PerformRequestOptions{Method: "POST", Path: "/_bulk", Body: body},
+		&elastic.Response{StatusCode: 200}, nil)
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, int64(2), attrMap(spans[0].Attributes())["db.operation.batch.size"],
+		"the span keeps the batch size")
+
+	points := durationPoints(t, reader)
+	require.Len(t, points, 1)
+	a := attrMap(points[0].Attributes.ToSlice())
+	assert.Equal(t, "bulk", a["db.operation.name"])
+	assert.NotContains(t, a, "db.operation.batch.size", "each batch size would add a time series")
+}
+
+// The metric and the span must agree on whether a request failed and why.
+func TestDuration_OutcomeMatchesTheSpan(t *testing.T) {
+	tests := []struct {
+		name string
+		opt  elastic.PerformRequestOptions
+		resp *elastic.Response
+		err  error
+	}{
+		{
+			name: "success",
+			opt:  elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"},
+			resp: &elastic.Response{StatusCode: 200},
+		},
+		{
+			name: "error response",
+			opt:  elastic.PerformRequestOptions{Method: "GET", Path: "/nope/_doc/1"},
+			err:  &elastic.Error{Status: 404, Details: &elastic.ErrorDetails{Type: "index_not_found_exception"}},
+		},
+		{
+			name: "error status without an error",
+			opt:  elastic.PerformRequestOptions{Method: "POST", Path: "/_bulk"},
+			resp: &elastic.Response{StatusCode: 429},
+		},
+		{
+			name: "no response",
+			opt:  elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"},
+			err:  errors.New("connection refused"),
+		},
+		{
+			name: "missing document",
+			opt:  elastic.PerformRequestOptions{Method: "GET", Path: "/orders/_doc/missing"},
+			err:  &elastic.Error{Status: 404},
+		},
+		{
+			name: "ignored status",
+			opt:  elastic.PerformRequestOptions{Method: "HEAD", Path: "/orders", IgnoreErrors: []int{404}},
+			resp: &elastic.Response{StatusCode: 404},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sr := setupTestTracer(t)
+			reader := setupTestMeter(t)
+
+			performRequest(tt.opt, tt.resp, tt.err)
+
+			spans := sr.Ended()
+			require.Len(t, spans, 1)
+			points := durationPoints(t, reader)
+			require.Len(t, points, 1)
+			span := attrMap(spans[0].Attributes())
+			measurement := attrMap(points[0].Attributes.ToSlice())
+
+			for _, key := range []string{"db.system.name", "db.operation.name", "error.type", "db.response.status_code"} {
+				want, onSpan := span[key]
+				got, onMeasurement := measurement[key]
+				assert.Equal(t, onSpan, onMeasurement, "%s is on the span and the measurement, or on neither", key)
+				assert.Equal(t, want, got, key)
+			}
+		})
+	}
+}
