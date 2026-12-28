@@ -36,12 +36,11 @@ func (semaphoreEnabler) Enable() bool {
 	return runtime.Instrumented(instrumentationKey)
 }
 
-var (
-	logger = runtime.Logger()
-	//nolint:gochecknoglobals // process-wide instrumentation gate
-	enabler = semaphoreEnabler{}
+//nolint:gochecknoglobals // process-wide instrumentation gate
+var enabler = semaphoreEnabler{}
 
-	//nolint:gochecknoglobals // created once, on the first measurement
+//nolint:gochecknoglobals // created once, on the first measurement
+var (
 	initOnce    sync.Once
 	acquireWait metric.Float64Histogram
 )
@@ -76,6 +75,8 @@ func initMetrics() {
 // BeforeAcquire matches:
 //
 //	func (s *Weighted) Acquire(ctx context.Context, n int64) error
+//
+//nolint:revive // a hook takes the hooked method's receiver before its context
 func BeforeAcquire(
 	ictx hook.HookContext,
 	s *semaphore.Weighted,
