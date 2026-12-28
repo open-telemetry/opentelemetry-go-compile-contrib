@@ -94,7 +94,16 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 // BeforeServerServeHTTP hooks (*http.Server).serveHTTP, the server entry point
 // since Go 1.28 that HTTP/1, HTTP/2 and HTTP/3 all call. Its signature carries
 // the receiver and two extra arguments that this hook accepts but does not use.
-func BeforeServerServeHTTP(ictx hook.HookContext, _ *http.Server, w http.ResponseWriter, r *http.Request, _ bool, _ http.Handler) {
+//
+//nolint:revive // the parameters must mirror (*http.Server).serveHTTP in Go 1.28, which follow the HookContext
+func BeforeServerServeHTTP(
+	ictx hook.HookContext,
+	_ *http.Server,
+	w http.ResponseWriter,
+	r *http.Request,
+	_ bool,
+	_ http.Handler,
+) {
 	beforeServeHTTP(ictx, w, r)
 }
 

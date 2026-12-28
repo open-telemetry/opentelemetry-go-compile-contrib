@@ -32,7 +32,14 @@ func TestBeforeServerServeHTTP(t *testing.T) {
 	srv := &http.Server{}
 	mockCtx := hooktest.NewMockHookContext()
 
-	BeforeServerServeHTTP(mockCtx, srv, httptest.NewRecorder(), req, false, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	BeforeServerServeHTTP(
+		mockCtx,
+		srv,
+		httptest.NewRecorder(),
+		req,
+		false,
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+	)
 
 	assert.Empty(t, sr.Ended(), "span should not be ended in the before hook")
 	data, ok := mockCtx.GetData().(*hookData)
