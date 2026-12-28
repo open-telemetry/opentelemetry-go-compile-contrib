@@ -7,5 +7,5 @@ package tools
 
 import (
 	_ "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init"
-	_ "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore"
+	_ "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore"
 )

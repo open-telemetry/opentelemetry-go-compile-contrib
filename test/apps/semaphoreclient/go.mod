@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init v0.1.0
-	go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore v0.1.0
+	go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore v0.1.0
 	golang.org/x/sync v0.25.0
 )
 
@@ -51,7 +51,6 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace v0.1.0 // indirect
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace v0.1.0 // indirect
-	go.opentelemetry.io/otelc-contrib/pkg/otelcconv v0.1.0 // indirect
 	go.opentelemetry.io/otelc-contrib/pkg/runtime v0.1.0 // indirect
 	go.opentelemetry.io/otelc/pkg v0.1.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
@@ -69,7 +68,6 @@ replace (
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init => ../../../instrumentation/go.opentelemetry.io/otel/init
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace => ../../../instrumentation/go.opentelemetry.io/otel/sdk/trace/otelctrace
 	go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/trace/otelctrace => ../../../instrumentation/go.opentelemetry.io/otel/trace/otelctrace
-	go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore => ../../../instrumentation/golang.org/x/sync/semaphore/otelsemaphore
-	go.opentelemetry.io/otelc-contrib/pkg/otelcconv => ../../../pkg/otelcconv
+	go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore => ../../../instrumentation/golang.org/x/sync/semaphore/otelcsemaphore
 	go.opentelemetry.io/otelc-contrib/pkg/runtime => ../../../pkg/runtime
 )

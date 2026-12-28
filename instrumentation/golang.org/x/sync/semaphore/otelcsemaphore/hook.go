@@ -12,15 +12,15 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otelc/pkg/hook"
 	"golang.org/x/sync/semaphore"
 
-	"go.opentelemetry.io/otelc-contrib/pkg/otelcconv"
 	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
 const (
-	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore"
+	instrumentationName = "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore"
 	instrumentationKey  = "semaphore"
 
 	metricAcquireWait = "semaphore.acquire.wait"
@@ -28,9 +28,6 @@ const (
 	enabledKey = "semaphore.enabled"
 	startKey   = "semaphore.acquire.start"
 	ctxKey     = "semaphore.acquire.ctx"
-
-	outcomeSuccess = "success"
-	outcomeFailure = "failure"
 )
 
 type semaphoreEnabler struct{}
@@ -70,7 +67,7 @@ func initMetrics() {
 			metric.WithExplicitBucketBoundaries(acquireWaitBucketBoundaries()...),
 		)
 		if err != nil {
-			logger.Error("failed to create semaphore.acquire.wait.duration histogram", "error", err)
+			runtime.Logger().Error("failed to create "+metricAcquireWait+" histogram", "error", err)
 		}
 		acquireWait = h
 	})
@@ -126,16 +123,10 @@ func AfterAcquire(
 		ctx = context.Background()
 	}
 
-	outcome := outcomeSuccess
-	if err != nil {
-		outcome = outcomeFailure
+	elapsed := time.Since(start).Seconds()
+	if err == nil {
+		h.Record(ctx, elapsed)
+		return
 	}
-
-	h.Record(
-		ctx,
-		time.Since(start).Seconds(),
-		metric.WithAttributes(
-			otelcconv.SemaphoreAcquireOutcome(outcome),
-		),
-	)
+	h.Record(ctx, elapsed, metric.WithAttributes(semconv.ErrorType(err)))
 }

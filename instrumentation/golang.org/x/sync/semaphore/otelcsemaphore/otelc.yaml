@@ -9,4 +9,4 @@ semaphore_acquire_hook:
     - inject_hooks:
         before: BeforeAcquire
         after: AfterAcquire
-        path: "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore"
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore"

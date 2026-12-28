@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otelc-contrib/test/testutil"
 )
 
-const semaphoreScope = "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore"
+const semaphoreScope = "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore"
 
 func TestSemaphoreClient(t *testing.T) {
 	t.Parallel()
@@ -38,9 +38,8 @@ func TestSemaphoreClient(t *testing.T) {
 		require.Contains(t, output, semaphoreScope)
 		require.Contains(t, output, `"Name":"semaphore.acquire.wait"`)
 		require.Contains(t, output,
-			`"Key":"semaphore.acquire.outcome","Value":{"Type":"STRING","Value":"success"}`)
-		require.Contains(t, output,
-			`"Key":"semaphore.acquire.outcome","Value":{"Type":"STRING","Value":"failure"}`)
+			`"Key":"error.type","Value":{"Type":"STRING","Value":"context.deadlineExceededError"}`)
+		require.NotContains(t, output, "semaphore.acquire.outcome")
 	})
 
 	t.Run("records nothing when disabled", func(t *testing.T) {

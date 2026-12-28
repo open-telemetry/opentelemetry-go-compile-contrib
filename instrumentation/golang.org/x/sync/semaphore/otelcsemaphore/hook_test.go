@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"golang.org/x/sync/semaphore"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
@@ -134,7 +135,7 @@ func TestSemaphoreEnabler(t *testing.T) {
 
 func TestInstrumentationConstants(t *testing.T) {
 	assert.Equal(t,
-		"go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore",
+		"go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore",
 		instrumentationName,
 	)
 	assert.Equal(t, "semaphore", instrumentationKey)
@@ -143,18 +144,20 @@ func TestInstrumentationConstants(t *testing.T) {
 
 func TestAcquireRecordsWait(t *testing.T) {
 	tests := []struct {
-		name        string
-		acquireErr  error
-		wantOutcome string
+		name       string
+		acquireErr error
+		wantAttrs  map[attribute.Key]attribute.Value
 	}{
 		{
-			name:        "successful acquisition",
-			wantOutcome: outcomeSuccess,
+			name:      "successful acquisition",
+			wantAttrs: map[attribute.Key]attribute.Value{},
 		},
 		{
-			name:        "failed acquisition when context is canceled",
-			acquireErr:  context.Canceled,
-			wantOutcome: outcomeFailure,
+			name:       "failed acquisition when context is canceled",
+			acquireErr: context.Canceled,
+			wantAttrs: map[attribute.Key]attribute.Value{
+				semconv.ErrorTypeKey: semconv.ErrorType(context.Canceled).Value,
+			},
 		},
 	}
 
@@ -174,9 +177,7 @@ func TestAcquireRecordsWait(t *testing.T) {
 			assert.Equal(t, uint64(1), p.Count)
 			assert.GreaterOrEqual(t, p.Sum, 0.001,
 				"the measurement must span the time between BeforeAcquire and AfterAcquire")
-			assert.Equal(t, map[attribute.Key]attribute.Value{
-				"semaphore.acquire.outcome": attribute.StringValue(tt.wantOutcome),
-			}, pointAttrs(p))
+			assert.Equal(t, tt.wantAttrs, pointAttrs(p))
 		})
 	}
 }
@@ -224,7 +225,7 @@ func TestBeforeAcquireSkipsInvalidCalls(t *testing.T) {
 	}
 }
 
-func TestAcquireRecordsGroupedByOutcome(t *testing.T) {
+func TestAcquireRecordsGroupedByErrorType(t *testing.T) {
 	enableSemaphore(t)
 	reader := setupMetrics(t)
 
@@ -238,14 +239,19 @@ func TestAcquireRecordsGroupedByOutcome(t *testing.T) {
 	record(nil)
 	record(context.Canceled)
 
+	noErrorType := "none"
 	counts := map[string]uint64{}
 	for _, p := range acquireWaitPoints(t, reader) {
 		a := pointAttrs(p)
-		counts[a["semaphore.acquire.outcome"].AsString()] += p.Count
+		errorType := noErrorType
+		if v, ok := a[semconv.ErrorTypeKey]; ok {
+			errorType = v.AsString()
+		}
+		counts[errorType] += p.Count
 	}
 	assert.Equal(t, map[string]uint64{
-		outcomeSuccess: 2,
-		outcomeFailure: 1,
+		noErrorType: 2,
+		semconv.ErrorType(context.Canceled).Value.AsString(): 1,
 	}, counts)
 }
 
@@ -354,9 +360,7 @@ func TestAfterAcquireFallsBackToBackgroundContext(t *testing.T) {
 			points := acquireWaitPoints(t, reader)
 			require.Len(t, points, 1)
 			assert.Equal(t, uint64(1), points[0].Count)
-			assert.Equal(t, map[attribute.Key]attribute.Value{
-				"semaphore.acquire.outcome": attribute.StringValue(outcomeSuccess),
-			}, pointAttrs(points[0]))
+			assert.Empty(t, pointAttrs(points[0]))
 		})
 	}
 }

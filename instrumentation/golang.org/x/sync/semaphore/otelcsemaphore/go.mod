@@ -1,4 +1,4 @@
-module go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore
+module go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore
 
 go 1.26.0
 
@@ -7,7 +7,6 @@ require (
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
-	go.opentelemetry.io/otelc-contrib/pkg/otelcconv v0.1.0
 	go.opentelemetry.io/otelc-contrib/pkg/runtime v0.1.0
 	go.opentelemetry.io/otelc/pkg v0.1.0
 	golang.org/x/sync v0.25.0
@@ -63,7 +62,5 @@ require (
 	google.golang.org/grpc v1.84.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-replace go.opentelemetry.io/otelc-contrib/pkg/otelcconv => ../../../../../../pkg/otelcconv
 
 replace go.opentelemetry.io/otelc-contrib/pkg/runtime => ../../../../../../pkg/runtime

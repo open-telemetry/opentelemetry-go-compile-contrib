@@ -13,8 +13,9 @@ canceled or timed out.
 
 ## Telemetry
 
-`semaphore.acquire.wait` is a histogram in seconds with a
-`semaphore.acquire.outcome` attribute whose value is `success` or `failure`.
+`semaphore.acquire.wait` is a histogram in seconds. Failed acquisitions carry
+an `error.type` attribute derived with `semconv.ErrorType`; successful
+acquisitions emit no attributes.
 See the [Weaver schema](../../../../../../schemas/otelc-contrib/groups/semaphore.yaml)
 for the emitted contract.
 
@@ -39,7 +40,7 @@ package tools
 
 import (
 	_ "go.opentelemetry.io/otelc-contrib/instrumentation/go.opentelemetry.io/otel/init"
-	_ "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelsemaphore"
+	_ "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/semaphore/otelcsemaphore"
 )
 ```
 
