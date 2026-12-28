@@ -1,0 +1,24 @@
+groups:
+  # ---------------------------------------------------------------------------
+  # golang.org/x/sync/semaphore instrumentation emission contract.
+  #
+  # Source of truth for this file:
+  #   instrumentation/golang.org/x/sync/semaphore/otelcsemaphore/hook.go
+  #
+  # The instrumentation records one observation of semaphore.acquire.wait for
+  # every (*semaphore.Weighted).Acquire call. The measurement covers the time
+  # spent waiting for capacity, including calls that return immediately and
+  # calls that fail because their context was canceled or timed out.
+  # Failed acquisitions carry error.type, derived with semconv.ErrorType.
+  # Successful acquisitions emit no attributes.
+  # ---------------------------------------------------------------------------
+
+  - id: metric.otelc.semaphore.acquire.wait
+    type: metric
+    metric_name: semaphore.acquire.wait
+    instrument: histogram
+    unit: s
+    stability: development
+    brief: Time spent waiting to acquire semaphore capacity.
+    attributes:
+      - ref: error.type
