@@ -12,9 +12,9 @@ schemas/otelc-contrib/
 │   ├── http.yaml            # net/http client & server metrics
 │   ├── aws.yaml             # aws-sdk-go-v2 client spans (trace-only)
 │   ├── grpc.yaml            # google.golang.org/grpc client & server metrics + spans
-│   ├── database.yaml        # db.client.operation.duration, shared by database/sql, pgx, mongo, cassandra, and clickhouse
+│   ├── database.yaml        # db.client.operation.duration, shared by database/sql, pgx, redis, mongo, cassandra, and clickhouse
 │   ├── database-sql.yaml    # database/sql client and rows spans + operation-duration metric
-│   ├── redis.yaml           # redis/go-redis (v9) client spans
+│   ├── redis.yaml           # redis/go-redis (v9) client spans + operation-duration metric
 │   ├── kafka.yaml           # segmentio/kafka-go producer & consumer spans
 │   ├── rabbitmq.yaml        # rabbitmq/amqp091-go producer & consumer spans
 │   ├── k8s.yaml             # k8s.io/client-go informer spans
@@ -58,7 +58,7 @@ signals an undeclared instrumentation.
 | `google.golang.org/grpc/{client,server}`                           | `grpc.yaml`          | RPC client + server metrics and spans                                  |
 | `github.com/aws/aws-sdk-go-v2`                                     | `aws.yaml`           | AWS SDK client spans (trace-only)                                      |
 | `database/sql`                                                     | `database-sql.yaml`  | DB client and rows spans, `db.client.operation.duration` (`database.yaml`) |
-| `github.com/redis/go-redis/v9`                                     | `redis.yaml`         | DB client spans                                                        |
+| `github.com/redis/go-redis/v9`                                     | `redis.yaml`         | DB client spans, operation duration (`database.yaml`)                  |
 | `github.com/segmentio/kafka-go/{producer,consumer}`                | `kafka.yaml`         | Messaging producer + consumer spans                                    |
 | `github.com/rabbitmq/amqp091-go`                                   | `rabbitmq.yaml`      | Messaging producer + consumer spans                                    |
 | `k8s.io/client-go`                                                 | `k8s.yaml`           | Informer spans                                                         |
