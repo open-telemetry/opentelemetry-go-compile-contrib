@@ -531,7 +531,7 @@ func (p *pendingAcks) settle(tag uint64, multiple bool, err error) {
 	p.mu.Lock()
 	if multiple {
 		for t, s := range p.acks {
-			if t <= tag {
+			if tag == 0 || t <= tag {
 				toEnd = append(toEnd, s)
 				delete(p.acks, t)
 			}

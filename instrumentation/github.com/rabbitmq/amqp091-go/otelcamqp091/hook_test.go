@@ -6,6 +6,7 @@ package amqp091
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -465,6 +466,29 @@ func TestChannelAck_MultipleEndsOlderTags(t *testing.T) {
 	BeforeAck(ack, ch, 2, true)
 	AfterAck(ack, nil)
 	require.Len(t, sr.Ended(), 2)
+}
+
+func TestChannelSettle_ZeroTagEndsAll(t *testing.T) {
+	for _, nack := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nack=%t", nack), func(t *testing.T) {
+			sr := setupTest(t)
+			ch := &amqp.Channel{}
+			for _, tag := range []uint64{1, 2} {
+				ictx := hooktest.NewMockHookContext()
+				ictx.SetData(&consumeData{ch: ch, queue: "orders"})
+				AfterGet(ictx, amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: tag}, true, nil)
+			}
+			settle := hooktest.NewMockHookContext()
+			if nack {
+				BeforeNack(settle, ch, 0, true, false)
+				AfterNack(settle, nil)
+			} else {
+				BeforeAck(settle, ch, 0, true)
+				AfterAck(settle, nil)
+			}
+			require.Len(t, sr.Ended(), 2)
+		})
+	}
 }
 
 func TestWrapDeliveries_NackErrorSetsStatus(t *testing.T) {
