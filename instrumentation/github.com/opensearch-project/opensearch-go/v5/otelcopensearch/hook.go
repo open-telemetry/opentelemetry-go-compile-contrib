@@ -98,6 +98,9 @@ func initInstrumentation() {
 }
 
 type hookData struct {
+	// ctx is the context from tracer.Start. Recording the duration with it
+	// keeps the span for exemplars and the caller's values, such as baggage.
+	ctx       context.Context
 	span      trace.Span
 	start     time.Time
 	operation string
@@ -140,9 +143,8 @@ func BeforeRequest(
 			ServerPort:    portOf(req.URL),
 		})...),
 	)
-	spanCtx = runtime.SuppressHTTPClientInstrumentation(spanCtx)
-	ictx.SetParam(reqParamIndex, req.WithContext(spanCtx))
-	ictx.SetData(&hookData{span: span, start: start, operation: operation})
+	ictx.SetParam(reqParamIndex, req.WithContext(runtime.SuppressHTTPClientInstrumentation(spanCtx)))
+	ictx.SetData(&hookData{ctx: spanCtx, span: span, start: start, operation: operation})
 
 	logger.Debug("BeforeRequest",
 		"method", req.Method,
@@ -175,9 +177,8 @@ func AfterRequest(ictx hook.HookContext, resp *http.Response, err error) {
 		metricAttrs = append(metricAttrs, semconv.DBOperationName(data.operation))
 	}
 	defer func() {
-		// The span in the context lets the SDK attach an exemplar.
 		operationDuration.RecordSet(
-			trace.ContextWithSpan(context.Background(), span),
+			data.ctx,
 			time.Since(data.start).Seconds(),
 			attribute.NewSet(metricAttrs...),
 		)

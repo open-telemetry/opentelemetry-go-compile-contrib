@@ -170,3 +170,20 @@ func TestDuration_NotRecordedWhenDisabled(t *testing.T) {
 
 	assert.Empty(t, durationPoints(t, reader))
 }
+
+func TestDuration_ExemplarLinksTheClientSpan(t *testing.T) {
+	sr := setupTestTracer(t)
+	reader := setupTestMeter(t)
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "opensearch")
+
+	doRequest(t, http.MethodGet, "/orders/_doc/1", sentTo("http://localhost:9200/orders/_doc/1", 200), nil)
+
+	points := durationPoints(t, reader)
+	require.Len(t, points, 1)
+	require.NotEmpty(t, points[0].Exemplars, "the measurement must carry the span context")
+	require.Len(t, sr.Ended(), 1)
+	spanCtx := sr.Ended()[0].SpanContext()
+	traceID, spanID := spanCtx.TraceID(), spanCtx.SpanID()
+	assert.Equal(t, traceID[:], points[0].Exemplars[0].TraceID)
+	assert.Equal(t, spanID[:], points[0].Exemplars[0].SpanID)
+}
