@@ -514,11 +514,12 @@ func requestBody(promptSize int, extra string) string {
 // such as one with an image, is traced like a smaller one.
 func TestOtelMiddleware_LargeRequest(t *testing.T) {
 	tests := []struct {
-		name      string
-		path      string
-		body      string
-		wantName  string
-		wantSpans int
+		name          string
+		path          string
+		body          string
+		unknownLength bool
+		wantName      string
+		wantSpans     int
 	}{
 		{
 			name:      "messages",
@@ -541,9 +542,12 @@ func TestOtelMiddleware_LargeRequest(t *testing.T) {
 			body: requestBody(5<<20, `,"stream":true`),
 		},
 		{
-			name: "over maxRequestBodySize",
-			path: "/v1/messages",
-			body: requestBody(maxRequestBodySize, ""),
+			name:          "unknown length",
+			path:          "/v1/messages",
+			body:          requestBody(5<<20, `,"temperature":0.7`),
+			unknownLength: true,
+			wantName:      "chat claude-sonnet-4-5",
+			wantSpans:     1,
 		},
 	}
 
@@ -554,6 +558,9 @@ func TestOtelMiddleware_LargeRequest(t *testing.T) {
 
 			req, err := http.NewRequest(http.MethodPost, "http://api.anthropic.com"+tt.path, strings.NewReader(tt.body))
 			require.NoError(t, err)
+			if tt.unknownLength {
+				req.ContentLength = -1
+			}
 
 			var received []byte
 			_, err = OtelMiddleware()(req, func(r *http.Request) (*http.Response, error) {
@@ -581,6 +588,25 @@ func TestOtelMiddleware_LargeRequest(t *testing.T) {
 			assertFloat64Attribute(t, attrs, "gen_ai.request.temperature", 0.7)
 		})
 	}
+}
+
+// TestOtelMiddleware_ContentLengthOverLimit verifies that a request that is known
+// to be too large is passed through without reading its body.
+func TestOtelMiddleware_ContentLengthOverLimit(t *testing.T) {
+	sr := setupTestTracer(t)
+
+	body := strings.NewReader(requestBody(1, ""))
+	size := body.Len()
+	req, err := http.NewRequest(http.MethodPost, "http://api.anthropic.com/v1/messages", body)
+	require.NoError(t, err)
+	req.ContentLength = maxRequestBodySize + 1
+
+	_, err = OtelMiddleware()(req, func(*http.Request) (*http.Response, error) {
+		assert.Equal(t, size, body.Len(), "the middleware must not read the body")
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+	require.NoError(t, err)
+	assert.Empty(t, sr.Ended())
 }
 
 // TestOtelMiddleware_SSEResponseFallback covers the defensive path where a
