@@ -292,7 +292,13 @@ func TestHTTPClientResponseProtocol(t *testing.T) {
 	}{
 		{proto: "HTTP/1.1", want: []attribute.KeyValue{semconv.NetworkProtocolVersion("1.1")}},
 		{proto: "HTTP/2.0", want: []attribute.KeyValue{semconv.NetworkProtocolVersion("2.0")}},
-		{proto: "QUIC/1", want: []attribute.KeyValue{semconv.NetworkProtocolName("quic"), semconv.NetworkProtocolVersion("1")}},
+		{
+			proto: "QUIC/1",
+			want: []attribute.KeyValue{
+				semconv.NetworkProtocolName("quic"),
+				semconv.NetworkProtocolVersion("1"),
+			},
+		},
 		{proto: ""},
 	}
 	for _, tt := range tests {
