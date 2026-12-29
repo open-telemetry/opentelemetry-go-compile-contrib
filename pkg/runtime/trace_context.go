@@ -18,6 +18,9 @@ func SpanFromContextWithoutGLS(ctx context.Context) trace.Span {
 	if ctx == nil || ctx == context.Background() || ctx == context.TODO() {
 		return noop.Span{}
 	}
+	if GetSpanFromGLS() == nil {
+		return trace.SpanFromContext(ctx)
+	}
 	return trace.SpanFromContext(WithoutGLSFallback(ctx))
 }
 
