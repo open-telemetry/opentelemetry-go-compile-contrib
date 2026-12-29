@@ -181,7 +181,7 @@ func realRepoCases() []selectionExpectation {
 			},
 			wantIntContains:    []string{"TestRedisClient", "TestRedisClientUsedDuringInit"},
 			wantIntExcludes:    []string{"TestKafkaClient", "TestOpenAIClient"},
-			wantE2EEmpty:       true,
+			wantE2EContains:    []string{"TestRedis"},
 			wantLatestContains: []string{"redisclient", "redisinit"},
 		},
 		{
