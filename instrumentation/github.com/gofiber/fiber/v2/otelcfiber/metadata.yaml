@@ -31,12 +31,26 @@ telemetry:
               - java.net.UnknownHostException
               - server_certificate_invalid
               - timeout
+          - name: http.request.body.size
+            type: int
+            examples:
+              - 3495
           - name: http.request.method
             type: string
             examples:
               - GET
               - HEAD
               - POST
+          - name: http.request.method_original
+            type: string
+            examples:
+              - ACL
+              - GeT
+              - foo
+          - name: http.response.body.size
+            type: int
+            examples:
+              - 3495
           - name: http.response.status_code
             type: int
             examples:
@@ -46,12 +60,38 @@ telemetry:
             examples:
               - /users/:userID?
               - '{controller}/{action}/{id?}'
+          - name: network.peer.address
+            type: string
+            examples:
+              - /tmp/my.sock
+              - 10.1.2.80
+          - name: network.peer.port
+            type: int
+            examples:
+              - 65123
+          - name: network.protocol.name
+            type: string
+            examples:
+              - amqp
+              - http
+              - mqtt
+          - name: network.protocol.version
+            type: string
+            examples:
+              - "1.1"
+              - "2"
           - name: server.address
             type: string
             examples:
               - /tmp/my.sock
               - 10.1.2.80
               - example.com
+          - name: server.port
+            type: int
+            examples:
+              - 80
+              - 443
+              - 8080
           - name: url.path
             type: string
             examples:

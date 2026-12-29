@@ -778,6 +778,7 @@ func TestMiddlewareMethodRewriteKeepsInitialMethod(t *testing.T) {
 
 	assert.Equal(t, "GET /rewritten", span.Name())
 	assert.Equal(t, "GET", attrs["http.request.method"].AsString())
+	assert.NotContains(t, attrs, attribute.Key("http.request.method_original"))
 	assert.Equal(t, "/rewritten", attrs["http.route"].AsString())
 	assert.Equal(t, codes.Unset, span.Status().Code)
 }
@@ -1020,37 +1021,6 @@ func TestServerAddressAndPortComeFromHostHeader(t *testing.T) {
 			} else {
 				assert.Equal(t, tt.wantPort, attrs["server.port"].AsInt64())
 			}
-		})
-	}
-}
-
-func TestSplitHostPort(t *testing.T) {
-	tests := []struct {
-		hostport string
-		wantHost string
-		wantPort int
-	}{
-		{hostport: "example.com", wantHost: "example.com"},
-		{hostport: "example.com:8080", wantHost: "example.com", wantPort: 8080},
-		{hostport: "example.com:65535", wantHost: "example.com", wantPort: 65535},
-		{hostport: "example.com:65536", wantHost: "example.com"},
-		{hostport: "example.com:70000", wantHost: "example.com"},
-		{hostport: "example.com:0", wantHost: "example.com"},
-		{hostport: "example.com:-1", wantHost: "example.com"},
-		{hostport: "example.com:abc", wantHost: "example.com"},
-		{hostport: "[::1]:8443", wantHost: "::1", wantPort: 8443},
-		{hostport: "[::1]", wantHost: "::1"},
-		{hostport: "[bad", wantHost: "[bad"},
-		{hostport: "bad]", wantHost: "bad]"},
-		{hostport: "[", wantHost: "["},
-		{hostport: "", wantHost: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.hostport, func(t *testing.T) {
-			host, port := splitHostPort(tt.hostport)
-			assert.Equal(t, tt.wantHost, host)
-			assert.Equal(t, tt.wantPort, port)
 		})
 	}
 }

@@ -125,7 +125,7 @@ func (n HTTPClient) RequestTraceAttrs(req *http.Request) []attribute.KeyValue {
 		// query values per the URL semantic conventions.
 		redacted := *req.URL
 		redacted.User = nil
-		redacted.RawQuery = redactQuery(redacted.RawQuery)
+		redacted.RawQuery = RedactQuery(redacted.RawQuery)
 		u = redacted.String()
 	}
 	attrs = append(attrs, semconv.URLFull(u))
@@ -196,7 +196,7 @@ func (HTTPClient) ErrorType(err error) attribute.KeyValue {
 
 // method returns the HTTP method attribute and optional original method attribute.
 func (HTTPClient) method(method string) (attribute.KeyValue, attribute.KeyValue) {
-	return requestMethodAttrs(method)
+	return RequestMethodAttrs(method)
 }
 
 // MetricAttributes returns attributes for HTTP client metrics.

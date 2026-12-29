@@ -200,7 +200,7 @@ func (n HTTPServer) RequestTraceAttrs(
 	}
 
 	if req.URL != nil && req.URL.RawQuery != "" {
-		attrs = append(attrs, semconv.URLQuery(redactQuery(req.URL.RawQuery)))
+		attrs = append(attrs, semconv.URLQuery(RedactQuery(req.URL.RawQuery)))
 	}
 
 	if protoName != "" && protoName != "http" {
@@ -376,7 +376,7 @@ func (n HTTPServer) AddActiveRequests(ctx context.Context, incr int64, set attri
 
 // method returns the HTTP method attribute and optional original method attribute.
 func (HTTPServer) method(method string) (attribute.KeyValue, attribute.KeyValue) {
-	return requestMethodAttrs(method)
+	return RequestMethodAttrs(method)
 }
 
 // scheme returns the URL scheme attribute.

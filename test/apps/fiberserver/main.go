@@ -37,6 +37,10 @@ func main() {
 		return c.JSON(fiber.Map{"message": "Hello " + name})
 	})
 
+	app.Post("/echo", func(c *fiber.Ctx) error {
+		return c.Send(c.Body())
+	})
+
 	app.Get("/status/:code", func(c *fiber.Ctx) error {
 		code, err := strconv.Atoi(c.Params("code"))
 		if err != nil || code < 100 || code > 599 {

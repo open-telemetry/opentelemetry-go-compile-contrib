@@ -5,27 +5,32 @@ package server
 
 import (
 	"errors"
-	"net"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
-	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook"
 
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
-// stateLocalKey is the key under which the per-request *requestState lives in
-// (*fiber.Ctx).Locals. It stays a plain string to keep working with older
-// Fiber v2 releases.
+// stateLocalKey is the key under which the per-request *requestState (or a
+// skipState sentinel for skipped exporter requests) lives in (*fiber.Ctx).Locals.
+// It stays a plain string to keep working with older Fiber v2 releases.
 const stateLocalKey = "otelc.fiber.request.state"
+
+// skipState marks a request skipped on the outermost frame so re-entered
+// (*App).next frames stay skipped even if middleware mutates User-Agent.
+type skipState struct{}
+
+// skipFrame marks the outermost HookContext of a skipped exporter request so
+// AfterNext removes the Locals sentinel once the outermost (*App).next returns.
+type skipFrame struct{}
 
 const (
 	schemeHTTP  = "http"
@@ -53,6 +58,7 @@ type hookData struct {
 	calledChild bool
 	span        trace.Span
 	reqMethod   string
+	reqBodySize int64
 }
 
 // headerCarrier adapts the incoming Fiber request headers to the propagation
@@ -97,18 +103,38 @@ func BeforeNext(ictx hook.HookContext, _ *fiber.App, c *fiber.Ctx) {
 		return
 	}
 
-	if existing, ok := c.Locals(stateLocalKey).(*requestState); ok && existing != nil {
-		// Re-entered through (*Ctx).Next or (*Ctx).RestartRouting. The current
-		// frame is no longer a leaf, so push a child frame for this call.
-		if parent := existing.currentFrame; parent != nil {
-			parent.calledChild = true
+	switch existing := c.Locals(stateLocalKey).(type) {
+	case skipState:
+		// Outermost frame already skipped this exporter request; keep the
+		// decision sticky even if a middleware removes or rewrites User-Agent.
+		return
+	case *requestState:
+		if existing != nil {
+			// Re-entered through (*Ctx).Next or (*Ctx).RestartRouting. The current
+			// frame is no longer a leaf, so push a child frame for this call.
+			if parent := existing.currentFrame; parent != nil {
+				parent.calledChild = true
+			}
+			frame := &hookData{
+				state:  existing,
+				parent: existing.currentFrame,
+			}
+			existing.currentFrame = frame
+			ictx.SetData(frame)
+			return
 		}
-		frame := &hookData{
-			state:  existing,
-			parent: existing.currentFrame,
-		}
-		existing.currentFrame = frame
-		ictx.SetData(frame)
+	}
+
+	// Only the outermost frame checks the User-Agent, so a middleware that
+	// rewrites the header cannot turn an already-traced request into a skipped
+	// one or an already-skipped exporter request into a traced one. Requests
+	// from an OpenTelemetry OTLP/HTTP exporter are marked skipped before any
+	// requestState or span is created, so an instrumented receiver does not
+	// trace its own exports in a loop.
+	ua := c.Get(fiber.HeaderUserAgent)
+	if httpsemconv.IsOTELExporterUserAgent(ua) {
+		c.Locals(stateLocalKey, skipState{})
+		ictx.SetData(skipFrame{})
 		return
 	}
 
@@ -121,9 +147,11 @@ func BeforeNext(ictx hook.HookContext, _ *fiber.App, c *fiber.Ctx) {
 	// renamed in AfterNext, which is the same low-cardinality
 	// "{method} {route}" shape the HTTP conventions ask for.
 	method := cloneMethod(c.Method())
-	ctx, span := tracer.Start(ctx, method,
+	attrs := requestTraceAttrs(c, method, ua)
+
+	ctx, span := tracer.Start(ctx, httpsemconv.HTTPServerSpanName(method, ""),
 		trace.WithSpanKind(trace.SpanKindServer),
-		trace.WithAttributes(requestAttrs(c, method)...),
+		trace.WithAttributes(attrs...),
 	)
 
 	// Hand the span down so anything the handler calls nests under it.
@@ -135,6 +163,7 @@ func BeforeNext(ictx hook.HookContext, _ *fiber.App, c *fiber.Ctx) {
 		isOutermost: true,
 		span:        span,
 		reqMethod:   method,
+		reqBodySize: requestBodySize(c),
 	}
 	state.currentFrame = frame
 	c.Locals(stateLocalKey, state)
@@ -145,6 +174,13 @@ func BeforeNext(ictx hook.HookContext, _ *fiber.App, c *fiber.Ctx) {
 // matched; nextErr is the error a handler or the router produced.
 func AfterNext(ictx hook.HookContext, matched bool, nextErr error) {
 	if ictx == nil {
+		return
+	}
+
+	if _, skipped := ictx.GetData().(skipFrame); skipped {
+		if c, _ := ictx.GetParam(1).(*fiber.Ctx); c != nil && c.Context() != nil {
+			c.Locals(stateLocalKey, nil)
+		}
 		return
 	}
 
@@ -200,12 +236,16 @@ func AfterNext(ictx hook.HookContext, matched bool, nextErr error) {
 	route := matchedRoute(c, state.routeMatched)
 
 	if route != "" {
-		span.SetName(frame.reqMethod + " " + route)
-		span.SetAttributes(semconv.HTTPRouteKey.String(route))
+		span.SetName(httpsemconv.HTTPServerSpanName(frame.reqMethod, route))
 	}
-	if known && status > 0 {
-		span.SetAttributes(semconv.HTTPResponseStatusCodeKey.Int(status))
-	}
+	span.SetAttributes(responseTraceAttrs(responseAttrInfo{
+		statusCode:   status,
+		statusKnown:  known,
+		route:        route,
+		reqBodySize:  frame.reqBodySize,
+		respBodySize: responseBodySize(c, nextErr),
+		err:          nextErr,
+	})...)
 
 	recordSpanError(span, status, known, nextErr)
 }
@@ -226,16 +266,13 @@ func matchedRoute(c *fiber.Ctx, routeMatched bool) string {
 
 // recordSpanError marks the span failed only for server failures or errors
 // whose status cannot be known. A 4xx response is the client's problem and the
-// HTTP conventions leave such spans Unset without recording an exception or
-// error.type.
+// HTTP conventions leave such spans Unset without recording an exception.
 func recordSpanError(span trace.Span, status int, known bool, nextErr error) {
 	switch {
 	case !known && nextErr != nil:
-		span.SetAttributes(semconv.ErrorType(nextErr))
 		span.SetStatus(codes.Error, statusMessage(nextErr))
 		span.RecordError(nextErr)
 	case known && status >= fiber.StatusInternalServerError:
-		span.SetAttributes(semconv.ErrorTypeKey.String(strconv.Itoa(status)))
 		span.SetStatus(codes.Error, statusMessage(nextErr))
 		if nextErr != nil {
 			span.RecordError(nextErr)
@@ -299,34 +336,6 @@ func statusMessage(nextErr error) string {
 	return ""
 }
 
-// requestAttrs reports the attributes that are known before routing. The route
-// pattern is deliberately absent: it does not exist yet at this point. Every
-// string sourced from *fiber.Ctx is cloned because Ctx strings alias fasthttp's
-// pooled buffers under Fiber's default Immutable: false setting.
-func requestAttrs(c *fiber.Ctx, method string) []attribute.KeyValue {
-	attrs := []attribute.KeyValue{
-		semconv.HTTPRequestMethodKey.String(method),
-		semconv.URLPath(strings.Clone(c.Path())),
-		semconv.URLScheme(cloneScheme(c.Protocol())),
-	}
-	if host, port := splitHostPort(c.Hostname()); host != "" {
-		attrs = append(attrs, semconv.ServerAddress(strings.Clone(host)))
-		if port > 0 {
-			attrs = append(attrs, semconv.ServerPort(port))
-		}
-	}
-	if ua := c.Get(fiber.HeaderUserAgent); ua != "" {
-		attrs = append(attrs, semconv.UserAgentOriginal(strings.Clone(ua)))
-	}
-	if ip := c.IP(); ip != "" {
-		attrs = append(attrs, semconv.ClientAddress(strings.Clone(ip)))
-	}
-	if query := string(c.Request().URI().QueryString()); query != "" {
-		attrs = append(attrs, semconv.URLQuery(query))
-	}
-	return attrs
-}
-
 // cloneMethod detaches the request method from Fiber's pooled request buffer.
 // Known methods are returned as compile-time literals; anything else is cloned
 // because Ctx strings alias fasthttp buffers when Immutable is false.
@@ -369,24 +378,3 @@ func cloneScheme(scheme string) string {
 }
 
 var _ propagation.TextMapCarrier = headerCarrier{}
-
-// splitHostPort splits the value of a Host header into server.address and
-// server.port. Fiber v2's Hostname returns the header as sent, port included,
-// and server.address holds the host alone. A missing or invalid port is
-// returned as 0, as is one outside the 16-bit TCP range. The brackets around an
-// IPv6 literal are removed only when both are present.
-func splitHostPort(hostport string) (string, int) {
-	host, portStr, err := net.SplitHostPort(hostport)
-	if err != nil {
-		// No port, or not a host:port pair at all: keep the value as the host.
-		if len(hostport) >= 2 && strings.HasPrefix(hostport, "[") && strings.HasSuffix(hostport, "]") {
-			return hostport[1 : len(hostport)-1], 0
-		}
-		return hostport, 0
-	}
-	port, err := strconv.ParseUint(portStr, 10, 16)
-	if err != nil || port == 0 {
-		return host, 0
-	}
-	return host, int(port)
-}
