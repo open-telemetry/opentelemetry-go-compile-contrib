@@ -93,14 +93,6 @@ func (n HTTPClient) RequestTraceAttrs(req *http.Request) []attribute.KeyValue {
 		numOfAttributes++
 	}
 
-	protoName, protoVersion := NetProtocol(req.Proto)
-	if protoName != "" && protoName != "http" {
-		numOfAttributes++
-	}
-	if protoVersion != "" {
-		numOfAttributes++
-	}
-
 	method, originalMethod := n.method(req.Method)
 	if originalMethod != (attribute.KeyValue{}) {
 		numOfAttributes++
@@ -138,13 +130,6 @@ func (n HTTPClient) RequestTraceAttrs(req *http.Request) []attribute.KeyValue {
 	// Add url.scheme
 	attrs = append(attrs, n.traceScheme(req))
 
-	if protoName != "" && protoName != "http" {
-		attrs = append(attrs, semconv.NetworkProtocolName(protoName))
-	}
-	if protoVersion != "" {
-		attrs = append(attrs, semconv.NetworkProtocolVersion(protoVersion))
-	}
-
 	if useragent != "" {
 		attrs = append(attrs, semconv.UserAgentOriginal(useragent))
 	}
@@ -165,6 +150,13 @@ func (HTTPClient) ResponseTraceAttrs(resp *http.Response) []attribute.KeyValue {
 	}
 
 	attrs := make([]attribute.KeyValue, 0, count)
+	protoName, protoVersion := NetProtocol(resp.Proto)
+	if protoName != "" && protoName != "http" {
+		attrs = append(attrs, semconv.NetworkProtocolName(protoName))
+	}
+	if protoVersion != "" {
+		attrs = append(attrs, semconv.NetworkProtocolVersion(protoVersion))
+	}
 	if resp.StatusCode > 0 {
 		attrs = append(attrs, semconv.HTTPResponseStatusCode(resp.StatusCode))
 	}

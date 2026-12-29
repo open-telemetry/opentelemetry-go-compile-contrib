@@ -96,6 +96,37 @@ func TestRoundTripRecordsMetrics(t *testing.T) {
 	assert.Equal(t, int64(0), active.DataPoints[0].Value)
 }
 
+func TestRoundTripRecordsNegotiatedProtocol(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	transport := server.Client().Transport.(*http.Transport)
+	ctx := hooktest.NewMockHookContext()
+	BeforeRoundTrip(ctx, transport, req)
+	resp, err := transport.RoundTrip(ctx.GetParam(requestParamIndex).(*http.Request))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, 2, resp.ProtoMajor)
+	AfterRoundTrip(ctx, resp, nil)
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	for _, attr := range spans[0].Attributes() {
+		if string(attr.Key) == "network.protocol.version" {
+			assert.Equal(t, "2.0", attr.Value.AsString())
+			return
+		}
+	}
+	t.Fatal("negotiated protocol version missing")
+}
+
 func TestRoundTripRecordsNoResponseSizeForHEAD(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
 	initOnce = sync.Once{}
