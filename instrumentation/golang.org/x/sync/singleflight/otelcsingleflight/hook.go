@@ -41,10 +41,10 @@ type singleflightEnabler struct{}
 
 func (singleflightEnabler) Enable() bool { return runtime.Instrumented(instrumentationKey) }
 
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // process-wide instrumentation gate
 var enabler = singleflightEnabler{}
 
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // created once, on the first measurement
 var (
 	initOnce        sync.Once
 	totalCalls      metric.Int64Counter
@@ -80,7 +80,7 @@ func initMetrics() {
 	})
 }
 
-//nolint:revive
+//nolint:revive // a hook takes the hooked method's receiver before its context
 func BeforeDo(ictx hook.HookContext, g *singleflight.Group, _ string, fn func() (any, error)) {
 	if !runtime.Ready() || !enabler.Enable() {
 		return
