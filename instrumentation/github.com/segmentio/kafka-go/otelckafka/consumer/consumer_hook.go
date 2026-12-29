@@ -201,11 +201,16 @@ func AfterFetchMessage(ictx hook.HookContext, msg kafka.Message, err error) {
 //	msg, err := r.FetchMessage(ctx)
 //	ctx = consumer.ExtractContext(msg)
 //	// spans created with ctx will be children of the producer span.
+//
+// The returned context disables the GLS fallback so a headerless message
+// starts a new trace instead of inheriting an unrelated span from the
+// consumer goroutine.
 func ExtractContext(msg kafka.Message) context.Context {
+	base := runtime.WithoutGLSFallback(context.Background())
 	// The propagator is not set up before pkg/runtime has initialized.
 	if !runtime.Ready() {
-		return context.Background()
+		return base
 	}
 	initInstrumentation()
-	return propagator.Extract(runtime.WithoutGLSFallback(context.Background()), kafkaprop.NewHeaderCarrier(&msg.Headers))
+	return propagator.Extract(base, kafkaprop.NewHeaderCarrier(&msg.Headers))
 }
