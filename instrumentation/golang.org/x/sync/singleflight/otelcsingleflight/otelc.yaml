@@ -1,0 +1,12 @@
+version: "v1.2.0"
+
+singleflight_do_hook:
+  target: golang.org/x/sync/singleflight
+  where:
+    func: Do
+    recv: "*Group"
+  do:
+    - inject_hooks:
+        before: BeforeDo
+        after: AfterDo
+        path: "go.opentelemetry.io/otelc-contrib/instrumentation/golang.org/x/sync/singleflight/otelcsingleflight"
