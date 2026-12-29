@@ -281,6 +281,7 @@ func (tc *traceContext) clear() {
 func (tc *traceContext) Clone() interface{} {
 	last := tc.tail()
 	if last == nil {
+		// nil, not an empty context, so descendants don't inherit one.
 		return nil
 	}
 	sw := &spanWrapper{last, nil, tc.sw.ended}
