@@ -145,18 +145,36 @@ func OperationName(query string) string {
 	return strings.ToUpper(q)
 }
 
+// skipBlockComment returns what follows the block comment that q starts with, or
+// "" if the comment is not closed. ClickHouse nests block comments.
+func skipBlockComment(q string) string {
+	depth := 1
+	// Start after the opener, so that "/*/" does not close itself.
+	for i := 2; i+1 < len(q); {
+		switch q[i : i+2] {
+		case "/*":
+			depth++
+			i += 2
+		case "*/":
+			depth--
+			i += 2
+			if depth == 0 {
+				return q[i:]
+			}
+		default:
+			i++
+		}
+	}
+	return ""
+}
+
 func skipPrefix(q string) string {
 	for {
 		q = strings.TrimLeftFunc(q, func(r rune) bool { return unicode.IsSpace(r) || r == '(' })
 		switch {
 		case strings.HasPrefix(q, "/*"):
-			// Search after the opener, so that "/*/" does not close itself.
-			_, rest, ok := strings.Cut(q[2:], "*/")
-			if !ok {
-				return ""
-			}
-			q = rest
-		case strings.HasPrefix(q, "--"), strings.HasPrefix(q, "#"):
+			q = skipBlockComment(q)
+		case strings.HasPrefix(q, "--"), strings.HasPrefix(q, "//"), strings.HasPrefix(q, "#"):
 			end := strings.IndexAny(q, "\r\n")
 			if end < 0 {
 				return ""
