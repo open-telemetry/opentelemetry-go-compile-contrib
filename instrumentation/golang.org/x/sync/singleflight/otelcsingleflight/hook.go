@@ -80,7 +80,6 @@ func initMetrics() {
 	})
 }
 
-//nolint:revive // a hook takes the hooked method's receiver before its context
 func BeforeDo(ictx hook.HookContext, g *singleflight.Group, _ string, fn func() (any, error)) {
 	if !runtime.Ready() || !enabler.Enable() {
 		return
