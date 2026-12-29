@@ -4,8 +4,6 @@
 package zap
 
 import (
-	"slices"
-
 	"go.uber.org/zap/zapcore"
 
 	"go.opentelemetry.io/otelc/pkg/hook"
@@ -44,9 +42,10 @@ func BeforeCheckedEntryWrite(ictx hook.HookContext, ce *zapcore.CheckedEntry, fi
 
 	// The ids go before the caller's fields: zap.Namespace nests every field
 	// after it, so ids at the end would not be at the top level of the entry.
-	ids := []zapcore.Field{stringField(traceIDKey, traceID)}
+	out := make([]zapcore.Field, 0, len(fields)+2)
+	out = append(out, stringField(traceIDKey, traceID))
 	if spanID != "" {
-		ids = append(ids, stringField(spanIDKey, spanID))
+		out = append(out, stringField(spanIDKey, spanID))
 	}
-	ictx.SetParam(fieldsParamIndex, slices.Concat(ids, fields))
+	ictx.SetParam(fieldsParamIndex, append(out, fields...))
 }
