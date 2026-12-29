@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -16,6 +17,11 @@ import (
 
 var port = flag.String("port", "8080", "port to listen on")
 
+var errValidation = errors.New("name is required")
+
+// errIgnored is an error the custom handler writes no response for.
+var errIgnored = errors.New("ignored by the error handler")
+
 func main() {
 	flag.Parse()
 
@@ -25,8 +31,14 @@ func main() {
 	// Custom handler, not DefaultHTTPErrorHandler. Instrumentation must
 	// still record handler `return err` (see wrapHandler).
 	e.HTTPErrorHandler = func(err error, c echo.Context) {
+		if errors.Is(err, errIgnored) {
+			return
+		}
 		code := http.StatusInternalServerError
 		msg := err.Error()
+		if errors.Is(err, errValidation) {
+			code = http.StatusBadRequest
+		}
 		if he, ok := err.(*echo.HTTPError); ok {
 			if herr, ok := he.Internal.(*echo.HTTPError); ok {
 				he = herr
@@ -54,6 +66,16 @@ func main() {
 
 	e.GET("/returned-error", func(echo.Context) error {
 		return fmt.Errorf("handler returned error")
+	})
+
+	// An error the custom handler above writes nothing for (implicit 200).
+	e.GET("/ignored-error", func(echo.Context) error {
+		return fmt.Errorf("handle request: %w", errIgnored)
+	})
+
+	// A plain error that the custom handler above maps to 400.
+	e.GET("/validation-error", func(echo.Context) error {
+		return fmt.Errorf("validate request: %w", errValidation)
 	})
 
 	e.GET("/status/:code", func(c echo.Context) error {

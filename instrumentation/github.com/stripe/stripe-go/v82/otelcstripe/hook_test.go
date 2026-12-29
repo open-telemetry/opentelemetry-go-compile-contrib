@@ -433,3 +433,228 @@ func TestSpanCoversFullRetryLoop(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Greater(t, spans[0].EndTime().Sub(spans[0].StartTime()), lastAttempt)
 }
+
+func TestRequestPath(t *testing.T) {
+	tests := []struct {
+		name string
+		u    *url.URL
+		want string
+	}{
+		{
+			name: "plain path",
+			u:    &url.URL{Path: "/v1/customers/cus_NffrFeUfNV2Hib"},
+			want: "/v1/customers/cus_NffrFeUfNV2Hib",
+		},
+		{
+			name: "already templated path",
+			u:    &url.URL{Path: "/v1/customers/{id}", RawPath: "/v1/customers/{id}"},
+			want: "/v1/customers/{id}",
+		},
+		{
+			name: "percent-encoded slash kept intact",
+			u: &url.URL{
+				Path:    "/v1/customers/cus_NffrFeUfNV2Hib/evil_seg",
+				RawPath: "/v1/customers/cus_NffrFeUfNV2Hib%2Fevil_seg",
+			},
+			want: "/v1/customers/cus_NffrFeUfNV2Hib%2Fevil_seg",
+		},
+		{
+			name: "mismatched raw path falls back to Path",
+			u:    &url.URL{Path: "/v1/customers/cus_NffrFeUfNV2Hib", RawPath: "/v1/other"},
+			want: "/v1/customers/cus_NffrFeUfNV2Hib",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, requestPath(tt.u))
+		})
+	}
+}
+
+func lowerSubID(i int) string {
+	var buf [6]byte
+	v := i
+	for j := len(buf) - 1; j >= 0; j-- {
+		buf[j] = byte('a' + (v % 26))
+		v /= 26
+	}
+	return string(buf[:])
+}
+
+func collectDurationHistogram(t *testing.T, reader *sdkmetric.ManualReader) metricdata.Histogram[float64] {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == semconv.MetricRequestDuration {
+				hist, ok := m.Data.(metricdata.Histogram[float64])
+				require.True(t, ok, "unexpected metric data type %T", m.Data)
+				return hist
+			}
+		}
+	}
+	t.Fatalf("metric %s not found", semconv.MetricRequestDuration)
+	return metricdata.Histogram[float64]{}
+}
+
+// Nested sub-resource identifiers and percent-encoded slashes passed through
+// stripe.FormatURLPath must never create unbounded url.template metric series
+// or exhaust the default SDK cardinality limit.
+func TestRequestDurationMetricNestedIDCardinalityIsBounded(t *testing.T) {
+	nestedCases := []struct {
+		name     string
+		format   string
+		params   func(i int) []string
+		wantTmpl string
+	}{
+		{
+			name:   "v1 customers sources hyphenated",
+			format: "/v1/customers/%s/sources/%s",
+			params: func(i int) []string {
+				return []string{"cus_NffrFeUfNV2Hib", "custom-" + lowerSubID(i)}
+			},
+			wantTmpl: "/v1/customers/{id}/sources",
+		},
+		{
+			name:   "v1 customers payment_methods snake_case",
+			format: "/v1/customers/%s/payment_methods/%s",
+			params: func(i int) []string {
+				return []string{"cus_NffrFeUfNV2Hib", "custom_" + lowerSubID(i)}
+			},
+			wantTmpl: "/v1/customers/{id}/payment_methods",
+		},
+		{
+			name:   "v1 accounts external_accounts",
+			format: "/v1/accounts/%s/external_accounts/%s",
+			params: func(i int) []string {
+				return []string{"acct_1MvoiJ2eZvKYlo2C", "custom-" + lowerSubID(i)}
+			},
+			wantTmpl: "/v1/accounts/{id}/external_accounts",
+		},
+		{
+			name:   "v1 products features",
+			format: "/v1/products/%s/features/%s",
+			params: func(i int) []string {
+				return []string{"prod_NffrFeUfNV2Hib", "custom-" + lowerSubID(i)}
+			},
+			wantTmpl: "/v1/products/{id}/features",
+		},
+		{
+			name:   "v1 nested verify action",
+			format: "/v1/customers/%s/sources/%s/verify",
+			params: func(i int) []string {
+				return []string{"cus_NffrFeUfNV2Hib", "custom-" + lowerSubID(i)}
+			},
+			wantTmpl: "/v1/customers/{id}/sources",
+		},
+		{
+			name:   "v2 nested unresolved",
+			format: "/v2/core/events/%s/items/%s",
+			params: func(i int) []string {
+				return []string{"evt_1MvoiJ2eZvKYlo2C", "custom-" + lowerSubID(i)}
+			},
+			wantTmpl: "/v2/core/events/{id}/items",
+		},
+		{
+			name:   "single id encoded slash injection",
+			format: "/v1/customers/%s",
+			params: func(i int) []string {
+				return []string{"cus_NffrFeUfNV2Hib/evil_" + lowerSubID(i)}
+			},
+			wantTmpl: "/v1/customers/{id}",
+		},
+		{
+			name:   "nested id encoded slash injection",
+			format: "/v1/customers/%s/sources/%s",
+			params: func(i int) []string {
+				return []string{"cus_NffrFeUfNV2Hib", "card_1Mvo/evil_" + lowerSubID(i)}
+			},
+			wantTmpl: "/v1/customers/{id}/sources/{id}",
+		},
+	}
+
+	for _, tc := range nestedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, reader := setupTestProviders(t)
+
+			for i := range 256 {
+				path := stripe.FormatURLPath(tc.format, tc.params(i)...)
+				req := newRequest(t, http.MethodGet, "https://api.stripe.com"+path)
+				ictx := newCallContext(req)
+				BeforeRequest(ictx, nil, req, nil, nil)
+				AfterRequest(ictx, nil, nil, nil, &stripe.Error{
+					HTTPStatusCode: http.StatusNotFound,
+					Code:           stripe.ErrorCodeResourceMissing,
+					Type:           stripe.ErrorTypeInvalidRequest,
+				})
+			}
+
+			hist := collectDurationHistogram(t, reader)
+			require.Len(t, hist.DataPoints, 1)
+			assert.Equal(t, uint64(256), hist.DataPoints[0].Count)
+			v, ok := hist.DataPoints[0].Attributes.Value("url.template")
+			require.True(t, ok)
+			assert.Equal(t, tc.wantTmpl, v.AsString())
+		})
+	}
+
+	t.Run("does not overflow default cardinality limit", func(t *testing.T) {
+		_, reader := setupTestProviders(t)
+
+		for i := range 2000 {
+			path := stripe.FormatURLPath(
+				"/v1/customers/%s/sources/%s",
+				"cus_NffrFeUfNV2Hib",
+				"custom-"+lowerSubID(i),
+			)
+			req := newRequest(t, http.MethodGet, "https://api.stripe.com"+path)
+			ictx := newCallContext(req)
+			BeforeRequest(ictx, nil, req, nil, nil)
+			AfterRequest(ictx, nil, nil, nil, &stripe.Error{
+				HTTPStatusCode: http.StatusNotFound,
+				Code:           stripe.ErrorCodeResourceMissing,
+				Type:           stripe.ErrorTypeInvalidRequest,
+			})
+		}
+
+		legitReq := newRequest(t, http.MethodGet, "https://api.stripe.com/v1/charges")
+		legitCtx := newCallContext(legitReq)
+		BeforeRequest(legitCtx, nil, legitReq, nil, nil)
+		AfterRequest(legitCtx, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}}, nil, nil, nil)
+
+		hist := collectDurationHistogram(t, reader)
+		require.Len(t, hist.DataPoints, 2)
+		foundCharges := false
+		for _, dp := range hist.DataPoints {
+			if v, ok := dp.Attributes.Value("otel.metric.overflow"); ok {
+				assert.False(t, v.AsBool(), "metric overflow must not be triggered")
+			}
+			if v, ok := dp.Attributes.Value("url.template"); ok && v.AsString() == "/v1/charges" {
+				foundCharges = true
+				assert.Equal(t, uint64(1), dp.Count)
+			}
+		}
+		assert.True(t, foundCharges, "legitimate /v1/charges metric must be recorded")
+	})
+
+	t.Run("preserves resolved nested templates", func(t *testing.T) {
+		_, reader := setupTestProviders(t)
+
+		path := stripe.FormatURLPath(
+			"/v1/customers/%s/sources/%s/verify",
+			"cus_NffrFeUfNV2Hib",
+			"card_1MvoiJ2eZvKYlo2C",
+		)
+		req := newRequest(t, http.MethodPost, "https://api.stripe.com"+path)
+		ictx := newCallContext(req)
+		BeforeRequest(ictx, nil, req, nil, nil)
+		AfterRequest(ictx, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}}, nil, nil, nil)
+
+		hist := collectDurationHistogram(t, reader)
+		require.Len(t, hist.DataPoints, 1)
+		v, ok := hist.DataPoints[0].Attributes.Value("url.template")
+		require.True(t, ok)
+		assert.Equal(t, "/v1/customers/{id}/sources/{id}/verify", v.AsString())
+	})
+}

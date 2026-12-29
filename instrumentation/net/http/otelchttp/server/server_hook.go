@@ -119,6 +119,7 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 
 	// Extract trace context from incoming request headers
 	ctx := propagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+	ctx = httpsemconv.WithServerRoute(ctx)
 
 	// Get trace attributes from semconv
 	attrs := httpsemconv.HTTPServerRequestTraceAttrs("", r)
@@ -157,6 +158,20 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 	})
 }
 
+// BeforeServerServeHTTP adapts Go 1.28+'s (*http.Server).serveHTTP signature to
+// BeforeServeHTTP. Parameter slots 1 and 2 remain ResponseWriter and *Request so
+// AfterServeHTTP works identically across Go <1.28 and Go 1.28+.
+func BeforeServerServeHTTP( //nolint:revive // argument-limit: matches (*http.Server).serveHTTP (HookContext + recv + 4 params)
+	ictx hook.HookContext,
+	recv *http.Server,
+	w http.ResponseWriter,
+	r *http.Request,
+	_ bool,
+	_ http.Handler,
+) {
+	BeforeServeHTTP(ictx, recv, w, r)
+}
+
 func AfterServeHTTP(ictx hook.HookContext) {
 	data, ok := ictx.GetData().(*hookData)
 	if !ok || data == nil || data.span == nil {
@@ -178,15 +193,24 @@ func AfterServeHTTP(ictx hook.HookContext) {
 	span := data.span
 	defer span.End()
 
-	// ServeMux fills in r.Pattern on the same request after the span was created.
-	// Stays empty for routers that name the span themselves (gin, chi).
-	route := ""
-	if r, _ := ictx.GetParam(requestIndex).(*http.Request); r != nil {
+	// Inner routers (nested ServeMux, Gin, Echo, Chi, Mux) resolve their
+	// route before any enclosing ServeMux finishes and record it on the
+	// context's route holder, which survives r.WithContext / http.StripPrefix
+	// request copies. Fall back to r.Pattern when no route holder resolved one.
+	r, _ := ictx.GetParam(requestIndex).(*http.Request)
+	route, resolved := httpsemconv.ServerRoute(ctx)
+	if !resolved && r != nil {
 		route = httpsemconv.HTTPRoute(r.Pattern)
-		if route != "" && span.IsRecording() {
-			span.SetName(httpsemconv.HTTPServerSpanName(r.Method, route))
-			span.SetAttributes(httpsemconv.HTTPServerRoute(route))
+	}
+	if route != "" && span.IsRecording() {
+		method := ""
+		if r != nil {
+			method = r.Method
+		} else if data.req != nil {
+			method = data.req.Method
 		}
+		span.SetName(httpsemconv.HTTPServerSpanName(method, route))
+		span.SetAttributes(httpsemconv.HTTPServerRoute(route))
 	}
 
 	// Extract status code from wrapped ResponseWriter
@@ -234,5 +258,40 @@ func AfterServeHTTP(ictx hook.HookContext) {
 		logger.Debug("AfterServeHTTP called",
 			"status_code", statusCode,
 			"duration_ms", time.Since(data.start).Milliseconds())
+	}
+}
+
+// BeforeMuxServeHTTP runs before (*http.ServeMux).ServeHTTP and enters a
+// routing scope on the request context so deeper nested routers take
+// precedence over enclosing ones.
+func BeforeMuxServeHTTP(ictx hook.HookContext, _ *http.ServeMux, _ http.ResponseWriter, r *http.Request) {
+	if !runtime.Ready() || !serverEnabler.Enable() || ictx == nil || r == nil {
+		return
+	}
+	ictx.SetData(r)
+	httpsemconv.EnterServerRoute(r.Context())
+}
+
+// AfterMuxServeHTTP runs after (*http.ServeMux).ServeHTTP returns. Because
+// nested ServeMux handlers unwind from inner to outer, recording the matched
+// pattern at the active nesting depth ensures the deepest matched pattern
+// wins and survives request copies made by middleware such as
+// http.StripPrefix or r.WithContext.
+func AfterMuxServeHTTP(ictx hook.HookContext) {
+	if !runtime.Ready() || ictx == nil {
+		return
+	}
+	if req, ok := ictx.GetData().(*http.Request); ok && req != nil {
+		defer httpsemconv.LeaveServerRoute(req.Context())
+	}
+	if !serverEnabler.Enable() {
+		return
+	}
+	r, ok := ictx.GetParam(requestIndex).(*http.Request)
+	if !ok || r == nil {
+		return
+	}
+	if route := httpsemconv.HTTPRoute(r.Pattern); route != "" {
+		httpsemconv.SetServerRoute(r.Context(), route)
 	}
 }

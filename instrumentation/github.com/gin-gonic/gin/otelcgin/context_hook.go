@@ -50,14 +50,15 @@ func BeforeNext(ictx hook.HookContext, c *gin.Context) {
 		return
 	}
 
+	depth := 1
 	if d, exists := c.Get(nextDepthKey); exists {
-		if depth, ok := d.(int); ok {
-			c.Set(nextDepthKey, depth+1)
-		} else {
-			c.Set(nextDepthKey, 1)
+		if existing, ok := d.(int); ok {
+			depth = existing + 1
 		}
-	} else {
-		c.Set(nextDepthKey, 1)
+	}
+	c.Set(nextDepthKey, depth)
+	if depth == 1 {
+		httpsemconv.EnterServerRoute(c.Request.Context())
 	}
 
 	route := c.FullPath()
@@ -71,6 +72,8 @@ func BeforeNext(ictx hook.HookContext, c *gin.Context) {
 	if _, already := c.Get(routeSetKey); already {
 		return
 	}
+
+	httpsemconv.SetServerRoute(c.Request.Context(), route)
 
 	span := trace.SpanFromContext(c.Request.Context())
 	if !span.IsRecording() {
@@ -111,6 +114,9 @@ func AfterNext(ictx hook.HookContext) {
 
 	if depth > 0 {
 		return
+	}
+	if depth == 0 {
+		defer httpsemconv.LeaveServerRoute(c.Request.Context())
 	}
 
 	if len(c.Errors) == 0 {

@@ -836,3 +836,88 @@ func TestHasOtelhttpClientSpan(t *testing.T) {
 	t.Cleanup(func() { span.End() })
 	assert.True(t, hasOtelhttpClientSpan(ctx))
 }
+
+// A forwarded or reused HTTP request can still carry the previous hop's trace
+// headers. BeforeRoundTrip must replace all propagator fields from ctx rather
+// than leaving an old tracestate next to the new traceparent.
+func TestBeforeRoundTrip_ReplacesForwardedTraceHeaders(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+	t.Cleanup(func() {
+		otel.SetTextMapPropagator(prevProp)
+		initOnce = sync.Once{}
+	})
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/ok", nil)
+	require.NoError(t, err)
+	req.Header.Set("X-App", "keep")
+	req.Header.Set("Traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+	req.Header.Set("Tracestate", "vendor=old-hop")
+	req.Header.Set("Baggage", "tenant=old")
+
+	mockCtx := hooktest.NewMockHookContext()
+	BeforeRoundTrip(mockCtx, &http.Transport{}, req)
+
+	outReq, ok := mockCtx.GetParam(requestParamIndex).(*http.Request)
+	require.True(t, ok)
+	spans := sr.Started()
+	require.Len(t, spans, 1)
+
+	assert.Contains(t, outReq.Header.Get("Traceparent"), spans[0].SpanContext().SpanID().String())
+	assert.Empty(t, outReq.Header.Get("Tracestate"), "previous hop's tracestate must not survive")
+	assert.Empty(t, outReq.Header.Get("Baggage"), "previous hop's baggage must not survive")
+	assert.Equal(t, "keep", outReq.Header.Get("X-App"), "non-trace headers must be kept")
+	assert.Equal(t, "vendor=old-hop", req.Header.Get("Tracestate"), "caller's headers must stay unchanged")
+	assert.Equal(t, "tenant=old", req.Header.Get("Baggage"), "caller's baggage header must stay unchanged")
+}
+
+// Callers occasionally assign non-canonical keys directly in req.Header, which
+// http.Header.Del misses. BeforeRoundTrip must remove those keys too without
+// disturbing unrelated non-canonical headers or mutating the caller's map.
+func TestBeforeRoundTrip_ReplacesNonCanonicalForwardedTraceHeaders(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, _ := setupTestTracer(t)
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+	t.Cleanup(func() {
+		otel.SetTextMapPropagator(prevProp)
+		initOnce = sync.Once{}
+	})
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/ok", nil)
+	require.NoError(t, err)
+	rawReq := map[string][]string(req.Header)
+	rawReq["x-app"] = []string{"keep"}
+	rawReq["traceparent"] = []string{"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+	rawReq["tracestate"] = []string{"vendor=old-hop"}
+	rawReq["BAGGAGE"] = []string{"tenant=old"}
+
+	mockCtx := hooktest.NewMockHookContext()
+	BeforeRoundTrip(mockCtx, &http.Transport{}, req)
+
+	outReq, ok := mockCtx.GetParam(requestParamIndex).(*http.Request)
+	require.True(t, ok)
+	spans := sr.Started()
+	require.Len(t, spans, 1)
+
+	rawOut := map[string][]string(outReq.Header)
+	assert.Contains(t, outReq.Header.Get("Traceparent"), spans[0].SpanContext().SpanID().String())
+	assert.NotContains(t, rawOut, "traceparent")
+	assert.NotContains(t, rawOut, "tracestate")
+	assert.NotContains(t, rawOut, "BAGGAGE")
+	assert.Empty(t, outReq.Header.Get("Tracestate"))
+	assert.Empty(t, outReq.Header.Get("Baggage"))
+	assert.Equal(t, []string{"keep"}, rawOut["x-app"])
+	assert.Equal(t, []string{"vendor=old-hop"}, rawReq["tracestate"])
+	assert.Equal(t, []string{"tenant=old"}, rawReq["BAGGAGE"])
+}

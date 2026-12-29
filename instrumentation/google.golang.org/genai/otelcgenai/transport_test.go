@@ -212,6 +212,37 @@ func TestResponseAttrs_ThoughtsCountAsOutput(t *testing.T) {
 	assert.Equal(t, int64(37), byKey["gen_ai.usage.total_tokens"].AsInt64())
 }
 
+func TestResponseAttrs_CachedPromptTokens(t *testing.T) {
+	// promptTokenCount already includes the cached tokens, so the cache read is
+	// a breakdown of input_tokens and must not be added to it.
+	body := []byte(`{
+		"usageMetadata": {
+			"promptTokenCount": 100,
+			"cachedContentTokenCount": 80,
+			"candidatesTokenCount": 20,
+			"totalTokenCount": 120
+		}
+	}`)
+
+	byKey := make(map[attribute.Key]attribute.Value)
+	for _, kv := range responseAttrs(body) {
+		byKey[kv.Key] = kv.Value
+	}
+
+	require.Contains(t, byKey, attribute.Key("gen_ai.usage.cache_read.input_tokens"))
+	assert.Equal(t, int64(80), byKey["gen_ai.usage.cache_read.input_tokens"].AsInt64())
+	assert.Equal(t, int64(100), byKey["gen_ai.usage.input_tokens"].AsInt64())
+	assert.Equal(t, int64(120), byKey["gen_ai.usage.total_tokens"].AsInt64())
+}
+
+func TestResponseAttrs_NoCachedPromptTokens(t *testing.T) {
+	body := []byte(`{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}`)
+
+	for _, kv := range responseAttrs(body) {
+		assert.NotEqual(t, attribute.Key("gen_ai.usage.cache_read.input_tokens"), kv.Key)
+	}
+}
+
 func TestResponseAttrs_DerivesMissingTotal(t *testing.T) {
 	body := []byte(`{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}`)
 

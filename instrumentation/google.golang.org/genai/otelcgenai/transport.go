@@ -9,12 +9,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 
@@ -104,6 +107,7 @@ func (t *otelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.roundTripper().RoundTrip(req)
 	}
 
+	start := time.Now()
 	attrs := []attribute.KeyValue{
 		semconv.GenAISystem(t.system),
 		otelsemconv.GenAIProviderNameKey.String(t.provider),
@@ -113,6 +117,9 @@ func (t *otelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if address, port := netutil.HTTPServerEndpoint(req.URL); address != "" && port > 0 {
 		attrs = append(attrs, otelsemconv.ServerAddress(address), otelsemconv.ServerPort(port))
 	}
+	// The metric leaves out the generation parameters and everything taken from
+	// the response, to keep its cardinality bounded.
+	metricAttrs := slices.Clone(attrs)
 	attrs = append(attrs, requestConfigAttrs(req)...)
 	if op == opStreamChat {
 		attrs = append(attrs, otelcconv.GenAIRequestIsStream(true))
@@ -122,11 +129,24 @@ func (t *otelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attrs...),
 	)
+	recordDuration := func(errorType attribute.KeyValue) {
+		if operationDuration == nil {
+			return
+		}
+		if errorType.Valid() {
+			metricAttrs = append(metricAttrs, errorType)
+		}
+		operationDuration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(metricAttrs...))
+	}
+
 	// A streaming span outlives RoundTrip: once the body is handed to
-	// streamReader, that reader ends the span when the stream finishes.
+	// streamReader, that reader records the duration and ends the span when the
+	// stream finishes.
+	var errorType attribute.KeyValue
 	handedOff := false
 	defer func() {
 		if !handedOff {
+			recordDuration(errorType)
 			span.End()
 		}
 	}()
@@ -141,20 +161,22 @@ func (t *otelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.RecordError(err)
-		span.SetAttributes(otelsemconv.ErrorType(err))
+		errorType = otelsemconv.ErrorType(err)
+		span.SetAttributes(errorType)
 		return resp, err
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {
 		span.RecordError(errors.New(resp.Status))
 		span.SetStatus(codes.Error, resp.Status)
-		span.SetAttributes(otelsemconv.ErrorTypeKey.String(strconv.Itoa(resp.StatusCode)))
+		errorType = otelsemconv.ErrorTypeKey.String(strconv.Itoa(resp.StatusCode))
+		span.SetAttributes(errorType)
 		return resp, nil
 	}
 
 	if op == opStreamChat {
 		if resp.Body != nil && resp.Body != http.NoBody {
-			resp.Body = newStreamReader(resp.Body, span)
+			resp.Body = newStreamReader(resp.Body, span, recordDuration)
 			handedOff = true
 		}
 		return resp, nil
@@ -289,10 +311,11 @@ type generateContentResponse struct {
 }
 
 type usageMetadata struct {
-	PromptTokenCount     int64 `json:"promptTokenCount"`
-	CandidatesTokenCount int64 `json:"candidatesTokenCount"`
-	ThoughtsTokenCount   int64 `json:"thoughtsTokenCount"`
-	TotalTokenCount      int64 `json:"totalTokenCount"`
+	PromptTokenCount        int64 `json:"promptTokenCount"`
+	CachedContentTokenCount int64 `json:"cachedContentTokenCount"`
+	CandidatesTokenCount    int64 `json:"candidatesTokenCount"`
+	ThoughtsTokenCount      int64 `json:"thoughtsTokenCount"`
+	TotalTokenCount         int64 `json:"totalTokenCount"`
 }
 
 // responseSummary collects the response attributes across one
@@ -371,11 +394,17 @@ func (s *responseSummary) attrs() []attribute.KeyValue {
 		totalTokens = usage.PromptTokenCount + outputTokens
 	}
 
-	return append(attrs,
+	attrs = append(attrs,
 		otelsemconv.GenAIUsageInputTokensKey.Int64(usage.PromptTokenCount),
 		otelsemconv.GenAIUsageOutputTokensKey.Int64(outputTokens),
 		otelcconv.GenAIUsageTotalTokensKey.Int64(totalTokens),
 	)
+	// A breakdown of the input tokens above, recorded only when the request
+	// read from the cache, like the other GenAI instrumentations.
+	if usage.CachedContentTokenCount > 0 {
+		attrs = append(attrs, otelcconv.GenAIUsageCacheReadInputTokensKey.Int64(usage.CachedContentTokenCount))
+	}
+	return attrs
 }
 
 func responseAttrs(body []byte) []attribute.KeyValue {

@@ -114,6 +114,16 @@ func TestGinServer(t *testing.T) {
 				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/no-such-route")
 			},
 		},
+		{
+			name:       "nested ServeMux overrides outer gin route",
+			path:       "/proxy/orders/9",
+			wantStatus: http.StatusOK,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /proxy/orders/{id}", span.Name())
+				testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), "/proxy/orders/{id}")
+				testutil.RequireAttribute(t, span, string(semconv.URLPathKey), "/proxy/orders/9")
+			},
+		},
 	}
 
 	for _, tc := range testCases {

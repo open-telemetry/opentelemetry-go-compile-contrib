@@ -112,6 +112,25 @@ func TestAmqpClient(t *testing.T) {
 		require.Equal(t, send.SpanID(), process.ParentSpanID())
 	})
 
+	t.Run("HeaderlessConsumeUnderOpenSpan", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		// No propagator: the message carries no trace headers.
+		f.SetEnv("OTEL_PROPAGATORS", "none")
+		out := f.Run("amqpclient", "-amqp-url="+amqpURL, "-queue=headerless", "-consume-under-span")
+		require.Contains(t, out, "published message")
+		require.Contains(t, out, "consumed message")
+
+		spawner := testutil.RequireSpan(t, f.Traces(),
+			func(s ptrace.Span) bool { return s.Name() == "spawner" },
+		)
+		process := testutil.RequireSpan(t, f.Traces(),
+			func(s ptrace.Span) bool { return s.Kind() == ptrace.SpanKindConsumer },
+		)
+		require.True(t, process.ParentSpanID().IsEmpty(), "a headerless delivery must start a new trace")
+		require.NotEqual(t, spawner.TraceID(), process.TraceID(),
+			"a headerless delivery must not join the trace of the span open when Consume was called")
+	})
+
 	t.Run("Disabled", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
 		f.SetEnv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "amqp")

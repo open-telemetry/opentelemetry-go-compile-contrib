@@ -14,6 +14,7 @@ import (
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
@@ -63,7 +64,10 @@ func newOtelObserver(
 func (o *otelObserver) getTracer() trace.Tracer {
 	o.tracerOnce.Do(func() {
 		if o.tracer == nil {
-			o.tracer = otel.GetTracerProvider().Tracer(instrumentationName)
+			o.tracer = otel.GetTracerProvider().Tracer(
+				instrumentationName,
+				trace.WithInstrumentationVersion(runtime.ModuleVersion()),
+			)
 		}
 	})
 	return o.tracer
@@ -96,28 +100,51 @@ func (o *otelObserver) ObserveConnect(oc gocql.ObservedConnect) {
 	}
 }
 
-func (o *otelObserver) recordQuerySpan(ctx context.Context, q gocql.ObservedQuery) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	opName := parseOpName(q.Statement)
-	spanName := querySpanName(opName, q.Keyspace)
+type clientObservation struct {
+	spanName    string
+	startTime   time.Time
+	endTime     time.Time
+	traceAttrs  []attribute.KeyValue
+	metricAttrs []attribute.KeyValue
+	err         error
+}
 
-	startTime := q.Start
+func ensureContext(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+func (o *otelObserver) recordClientObservation(ctx context.Context, obs clientObservation) {
+	ctx = ensureContext(ctx)
+	startTime := obs.startTime
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	endTime := q.End
+	endTime := obs.endTime
 	if endTime.IsZero() {
 		endTime = time.Now()
 	}
 
-	_, span := o.getTracer().Start(ctx, spanName,
+	ctx, span := o.getTracer().Start(ctx, obs.spanName,
 		trace.WithTimestamp(startTime),
 		trace.WithSpanKind(trace.SpanKindClient),
 	)
 	defer span.End(trace.WithTimestamp(endTime))
 
+	span.SetAttributes(obs.traceAttrs...)
+	if obs.err != nil {
+		span.RecordError(obs.err)
+		span.SetAttributes(otelsemconv.ErrorType(obs.err))
+		span.SetStatus(codes.Error, obs.err.Error())
+	}
+
+	recordDuration(ctx, startTime, endTime, obs.metricAttrs, obs.err)
+}
+
+func (o *otelObserver) recordQuerySpan(ctx context.Context, q gocql.ObservedQuery) {
+	opName := parseOpName(q.Statement)
 	req := gocqlsemconv.QueryRequest{
 		OpName:    opName,
 		Statement: q.Statement,
@@ -127,36 +154,17 @@ func (o *otelObserver) recordQuerySpan(ctx context.Context, q gocql.ObservedQuer
 		req.Host = q.Host.ConnectAddress()
 		req.Port = q.Host.Port()
 	}
-	span.SetAttributes(gocqlsemconv.QueryClientTraceAttrs(req)...)
-
-	if q.Err != nil {
-		span.RecordError(q.Err)
-		span.SetAttributes(otelsemconv.ErrorType(q.Err))
-		span.SetStatus(codes.Error, q.Err.Error())
-	}
+	o.recordClientObservation(ctx, clientObservation{
+		spanName:    querySpanName(opName, q.Keyspace),
+		startTime:   q.Start,
+		endTime:     q.End,
+		traceAttrs:  gocqlsemconv.QueryClientTraceAttrs(req),
+		metricAttrs: gocqlsemconv.QueryClientMetricAttrs(req),
+		err:         q.Err,
+	})
 }
 
 func (o *otelObserver) recordBatchSpan(ctx context.Context, b gocql.ObservedBatch) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	spanName := batchSpanName(b.Keyspace)
-
-	startTime := b.Start
-	if startTime.IsZero() {
-		startTime = time.Now()
-	}
-	endTime := b.End
-	if endTime.IsZero() {
-		endTime = time.Now()
-	}
-
-	_, span := o.getTracer().Start(ctx, spanName,
-		trace.WithTimestamp(startTime),
-		trace.WithSpanKind(trace.SpanKindClient),
-	)
-	defer span.End(trace.WithTimestamp(endTime))
-
 	req := gocqlsemconv.BatchRequest{
 		Statement: strings.Join(b.Statements, "; "),
 		BatchSize: len(b.Statements),
@@ -166,46 +174,30 @@ func (o *otelObserver) recordBatchSpan(ctx context.Context, b gocql.ObservedBatc
 		req.Host = b.Host.ConnectAddress()
 		req.Port = b.Host.Port()
 	}
-	span.SetAttributes(gocqlsemconv.BatchClientTraceAttrs(req)...)
-
-	if b.Err != nil {
-		span.RecordError(b.Err)
-		span.SetAttributes(otelsemconv.ErrorType(b.Err))
-		span.SetStatus(codes.Error, b.Err.Error())
-	}
+	o.recordClientObservation(ctx, clientObservation{
+		spanName:    batchSpanName(b.Keyspace),
+		startTime:   b.Start,
+		endTime:     b.End,
+		traceAttrs:  gocqlsemconv.BatchClientTraceAttrs(req),
+		metricAttrs: gocqlsemconv.BatchClientMetricAttrs(req),
+		err:         b.Err,
+	})
 }
 
 func (o *otelObserver) recordConnectSpan(oc gocql.ObservedConnect) {
-	startTime := oc.Start
-	if startTime.IsZero() {
-		startTime = time.Now()
-	}
-	endTime := oc.End
-	if endTime.IsZero() {
-		endTime = time.Now()
-	}
-
 	req := gocqlsemconv.ConnectRequest{}
 	if oc.Host != nil {
 		req.Host = oc.Host.ConnectAddress()
 		req.Port = oc.Host.Port()
 	}
-
-	spanName := connectSpanName(req.Host, req.Port)
-
-	_, span := o.getTracer().Start(context.Background(), spanName,
-		trace.WithTimestamp(startTime),
-		trace.WithSpanKind(trace.SpanKindClient),
-	)
-	defer span.End(trace.WithTimestamp(endTime))
-
-	span.SetAttributes(gocqlsemconv.ConnectClientTraceAttrs(req)...)
-
-	if oc.Err != nil {
-		span.RecordError(oc.Err)
-		span.SetAttributes(otelsemconv.ErrorType(oc.Err))
-		span.SetStatus(codes.Error, oc.Err.Error())
-	}
+	o.recordClientObservation(context.Background(), clientObservation{
+		spanName:    connectSpanName(req.Host, req.Port),
+		startTime:   oc.Start,
+		endTime:     oc.End,
+		traceAttrs:  gocqlsemconv.ConnectClientTraceAttrs(req),
+		metricAttrs: gocqlsemconv.ConnectClientMetricAttrs(req),
+		err:         oc.Err,
+	})
 }
 
 func querySpanName(opName, keyspace string) string {

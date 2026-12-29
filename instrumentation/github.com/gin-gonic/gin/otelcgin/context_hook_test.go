@@ -22,6 +22,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func init() {
@@ -425,4 +427,88 @@ func TestAfterNext_StatusDependsOnResponseCode(t *testing.T) {
 			assert.Len(t, ended.Events(), tc.wantEvents)
 		})
 	}
+}
+
+func TestBeforeNext_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	var captured *gin.Context
+	r := gin.New()
+	r.GET("/g/users/:id", func(c *gin.Context) {
+		captured = c
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/g/users/5", nil).WithContext(ctx)
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	require.NotNil(t, captured)
+
+	BeforeNext(hooktest.NewMockHookContext(captured), captured)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/g/users/:id", got)
+}
+
+func TestBeforeNext_InnerDeeperRouteOverridesOuterGin(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ictx := hooktest.NewMockHookContext(c)
+		BeforeNext(ictx, c)
+		c.Next()
+		AfterNext(ictx)
+	})
+	r.Any("/proxy/*path", func(c *gin.Context) {
+		// Simulate an inner ServeMux resolved while inside the Gin handler.
+		httpsemconv.EnterServerRoute(c.Request.Context())
+		httpsemconv.SetServerRoute(c.Request.Context(), "/proxy/orders/{id}")
+		httpsemconv.LeaveServerRoute(c.Request.Context())
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/proxy/orders/9", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/proxy/orders/{id}", got)
+}
+
+func TestBeforeNext_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	httpsemconv.EnterServerRoute(ctx)
+	httpsemconv.SetServerRoute(ctx, "/outer/*")
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ictx := hooktest.NewMockHookContext(c)
+		BeforeNext(ictx, c)
+		c.Next()
+		AfterNext(ictx)
+	})
+	r.GET("/g/users/:id", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/g/users/5", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	httpsemconv.LeaveServerRoute(ctx)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/g/users/:id", got)
 }

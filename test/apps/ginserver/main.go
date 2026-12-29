@@ -50,6 +50,12 @@ func main() {
 		c.Status(code)
 	})
 
+	proxyMux := http.NewServeMux()
+	proxyMux.HandleFunc("GET /proxy/orders/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	})
+	r.Any("/proxy/*path", gin.WrapH(proxyMux))
+
 	addr := fmt.Sprintf(":%s", *port)
 	if err := r.Run(addr); err != nil {
 		log.Fatalf("server error: %v", err)

@@ -49,6 +49,14 @@ func Inject(ctx context.Context, propagators propagation.TextMapPropagator) cont
 	if !ok {
 		md = metadata.MD{}
 	}
+	// Outgoing metadata may still carry a previous hop's propagation headers.
+	// Inject only writes the fields ctx has, so a stale tracestate would
+	// otherwise travel with this RPC's traceparent.
+	if len(md) > 0 {
+		for _, f := range propagators.Fields() {
+			md.Delete(f)
+		}
+	}
 	propagators.Inject(ctx, NewMetadataSupplier(&md))
 	return metadata.NewOutgoingContext(ctx, md)
 }

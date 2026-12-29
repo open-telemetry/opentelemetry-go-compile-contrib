@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 func TestQueryClientTraceAttrs(t *testing.T) {
@@ -121,4 +122,70 @@ func TestConnectClientTraceAttrs_NoHost(t *testing.T) {
 	require.Len(t, attrMap, 2)
 	assert.Equal(t, "cassandra", attrMap["db.system.name"])
 	assert.Equal(t, "CONNECT", attrMap["db.operation.name"])
+}
+
+func TestQueryClientMetricAttrs(t *testing.T) {
+	req := QueryRequest{
+		OpName:    "SELECT",
+		Statement: "SELECT * FROM users WHERE id = 1",
+		Keyspace:  "app_ks",
+		Host:      net.ParseIP("10.0.0.1"),
+		Port:      9042,
+	}
+
+	attrMap := toAttrMap(QueryClientMetricAttrs(req))
+	assert.Equal(t, map[string]any{
+		"db.system.name":    "cassandra",
+		"db.operation.name": "SELECT",
+		"db.namespace":      "app_ks",
+		"server.address":    "10.0.0.1",
+		"server.port":       int64(9042),
+	}, attrMap)
+	assert.NotContains(t, attrMap, "db.query.text")
+}
+
+func TestBatchClientMetricAttrs(t *testing.T) {
+	req := BatchRequest{
+		Statement: "INSERT INTO a VALUES (1); UPDATE b SET x = 2",
+		BatchSize: 2,
+		Keyspace:  "batch_ks",
+		Host:      net.ParseIP("10.0.0.1"),
+		Port:      9042,
+	}
+
+	attrMap := toAttrMap(BatchClientMetricAttrs(req))
+	assert.Equal(t, map[string]any{
+		"db.system.name":    "cassandra",
+		"db.operation.name": "BATCH",
+		"db.namespace":      "batch_ks",
+		"server.address":    "10.0.0.1",
+		"server.port":       int64(9042),
+	}, attrMap)
+	assert.NotContains(t, attrMap, "db.query.text")
+	assert.NotContains(t, attrMap, "db.operation.batch.size")
+}
+
+func TestConnectClientMetricAttrs(t *testing.T) {
+	attrMap := toAttrMap(ConnectClientMetricAttrs(ConnectRequest{
+		Host: net.ParseIP("10.0.0.2"),
+		Port: 9042,
+	}))
+	assert.Equal(t, map[string]any{
+		"db.system.name":    "cassandra",
+		"db.operation.name": "CONNECT",
+		"server.address":    "10.0.0.2",
+		"server.port":       int64(9042),
+	}, attrMap)
+}
+
+func TestOperationDurationBuckets(t *testing.T) {
+	assert.Equal(t, []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}, OperationDurationBuckets())
+}
+
+func toAttrMap(attrs []attribute.KeyValue) map[string]any {
+	attrMap := make(map[string]any, len(attrs))
+	for _, attr := range attrs {
+		attrMap[string(attr.Key)] = attr.Value.AsInterface()
+	}
+	return attrMap
 }

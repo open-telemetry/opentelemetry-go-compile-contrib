@@ -15,6 +15,7 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -28,6 +29,8 @@ func main() {
 	autoAck := flag.Bool("auto-ack", false, "consume with auto-ack")
 	canceledFirst := flag.Bool("canceled-publish-first", false,
 		"call PublishWithContext with a canceled context first, then publish with Publish")
+	underSpan := flag.Bool("consume-under-span", false,
+		"call Consume while a spawner span is open, so the delivery goroutine inherits it")
 	flag.Parse()
 
 	conn, err := amqp.Dial(*url)
@@ -45,6 +48,13 @@ func main() {
 	q, err := ch.QueueDeclare(*queue, false, true, false, false, nil)
 	if err != nil {
 		log.Fatalf("declare: %v", err)
+	}
+
+	if *underSpan {
+		// The span stays open until main returns, so the goroutine Consume
+		// spawns still sees it as its GLS span when the message arrives.
+		_, spawner := otel.Tracer("amqpclient").Start(context.Background(), "spawner")
+		defer spawner.End()
 	}
 
 	deliveries, err := ch.Consume(q.Name, "", *autoAck, false, false, false, nil)

@@ -20,6 +20,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
@@ -485,4 +487,100 @@ func TestMatch_ConcurrentRequests(t *testing.T) {
 		assert.Equal(t, "GET /items/{id}", s.Name())
 		assert.Equal(t, "/items/{id}", spanAttrsMap(s)["http.route"])
 	}
+}
+
+func TestMatch_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	r := mux.NewRouter()
+	r.HandleFunc("/m/items/{id}", func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodGet)
+
+	req := httptest.NewRequest(http.MethodGet, "/m/items/8", nil).WithContext(ctx)
+	var match mux.RouteMatch
+	require.True(t, runHookedMatch(r, req, &match))
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/m/items/{id}", got)
+}
+
+func TestServeHTTP_InnerDeeperRouteOverridesOuterMux(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	r := mux.NewRouter()
+	r.PathPrefix("/m").HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		// Inner ServeMux runs inside Gorilla Mux's matched handler.
+		httpsemconv.EnterServerRoute(req.Context())
+		httpsemconv.SetServerRoute(req.Context(), "/m/items/{id}")
+		httpsemconv.LeaveServerRoute(req.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/m/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(r, rec, req)
+	BeforeServeHTTP(serveCtx, r, rec, req)
+	var match mux.RouteMatch
+	require.True(t, runHookedMatch(r, req, &match))
+	r.ServeHTTP(rec, req)
+	AfterServeHTTP(serveCtx)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/m/items/{id}", got)
+}
+
+func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
+	assert.NotPanics(t, func() {
+		BeforeServeHTTP(nil, nil, nil, nil)
+		BeforeServeHTTP(hooktest.NewMockHookContext(), nil, nil, nil)
+		AfterServeHTTP(nil)
+		AfterServeHTTP(hooktest.NewMockHookContext())
+	})
+
+	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "mux")
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	r := mux.NewRouter()
+	req := httptest.NewRequest(http.MethodGet, "/m/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(r, rec, req)
+	BeforeServeHTTP(serveCtx, r, rec, req)
+	AfterServeHTTP(serveCtx)
+}
+
+func TestServeHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	httpsemconv.EnterServerRoute(ctx)
+	httpsemconv.SetServerRoute(ctx, "/outer/*")
+
+	r := mux.NewRouter()
+	r.HandleFunc("/m/items/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}).Methods(http.MethodGet)
+
+	req := httptest.NewRequest(http.MethodGet, "/m/items/8", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	serveCtx := hooktest.NewMockHookContext(r, rec, req)
+	BeforeServeHTTP(serveCtx, r, rec, req)
+	var match mux.RouteMatch
+	require.True(t, runHookedMatch(r, req, &match))
+	r.ServeHTTP(rec, req)
+	AfterServeHTTP(serveCtx)
+	httpsemconv.LeaveServerRoute(ctx)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/m/items/{id}", got)
 }

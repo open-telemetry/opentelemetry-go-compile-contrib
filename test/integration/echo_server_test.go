@@ -81,6 +81,31 @@ func TestEchoServer(t *testing.T) {
 			},
 		},
 		{
+			name:       "error mapped to 4xx by a custom handler leaves status unset",
+			method:     http.MethodGet,
+			path:       "/validation-error",
+			wantStatus: http.StatusBadRequest,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, "GET /validation-error", span.Name())
+				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(400))
+				assert.Equal(t, ptrace.StatusCodeUnset, span.Status().Code(),
+					"a 4xx response must leave the server span status unset")
+				assert.Equal(t, 0, span.Events().Len(),
+					"a 4xx response must not record an exception event")
+			},
+		},
+		{
+			name:       "error a custom handler writes nothing for is recorded",
+			method:     http.MethodGet,
+			path:       "/ignored-error",
+			wantStatus: http.StatusOK,
+			assertSpan: func(t *testing.T, span ptrace.Span) {
+				assert.Equal(t, ptrace.StatusCodeError, span.Status().Code(),
+					"an error answered with an implicit 200 must set the span status to Error")
+				assert.Equal(t, 1, span.Events().Len(), "the error must be recorded as an exception event")
+			},
+		},
+		{
 			name:       "method not allowed keeps plain method as span name",
 			method:     http.MethodPost,
 			path:       "/hello/OpenTelemetry",

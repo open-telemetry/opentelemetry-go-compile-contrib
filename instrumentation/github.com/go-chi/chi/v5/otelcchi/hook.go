@@ -79,6 +79,7 @@ func BeforeRouteHTTP(ictx hook.HookContext, _ *chi.Mux, _ http.ResponseWriter, r
 		prevLen: len(rctx.RoutePatterns),
 		isRoot:  isRoot,
 	})
+	httpsemconv.EnterServerRoute(r.Context())
 }
 
 // AfterRouteHTTP runs after (*Mux).routeHTTP returns. When a route matched, it
@@ -90,6 +91,7 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 	if !ok || data == nil || data.state == nil || data.rctx == nil || data.req == nil {
 		return
 	}
+	defer httpsemconv.LeaveServerRoute(data.req.Context())
 	if data.isRoot {
 		defer activeRoutes.Delete(data.rctx)
 	}
@@ -105,6 +107,8 @@ func AfterRouteHTTP(ictx hook.HookContext) {
 	if route == "" {
 		return
 	}
+
+	httpsemconv.SetServerRoute(data.req.Context(), route)
 
 	span := trace.SpanFromContext(data.req.Context())
 	if !span.IsRecording() {

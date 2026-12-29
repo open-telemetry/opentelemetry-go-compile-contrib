@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -28,12 +29,33 @@ func informationalHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("created"))
 }
 
+type contextKey string
+
+func withRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey("req-id"), "123")))
+	})
+}
+
 func main() {
 	flag.Parse()
 
 	addr := fmt.Sprintf(":%s", *port)
 	http.HandleFunc("/hello", greetHandler)
 	http.HandleFunc("/informational", informationalHandler)
+
+	mwMux := http.NewServeMux()
+	mwMux.HandleFunc("GET /mw/orders/{id}", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "order:%s", r.PathValue("id"))
+	})
+	http.Handle("/mw/", withRequestID(mwMux))
+
+	v2Mux := http.NewServeMux()
+	v2Mux.HandleFunc("GET /items/{id}", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "item:%s", r.PathValue("id"))
+	})
+	http.Handle("/v2/", http.StripPrefix("/v2", v2Mux))
+
 	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatalf("failed to serve: %v", err)
 	}

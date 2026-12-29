@@ -15,6 +15,7 @@ import (
 	"time"
 
 	kafka "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
 )
 
 var (
@@ -30,6 +31,8 @@ func brokers() []string {
 }
 
 func main() {
+	underSpan := flag.Bool("read-under-span", false,
+		"read the message on a goroutine spawned while a spawner span is open")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -52,7 +55,23 @@ func main() {
 	})
 	defer r.Close()
 
-	msg, err := r.ReadMessage(ctx)
+	var msg kafka.Message
+	var err error
+	if *underSpan {
+		// The goroutine is spawned while the span is open and the span ends
+		// only after the read, so the reader goroutine still sees it as its
+		// GLS span when the message arrives.
+		_, spawner := otel.Tracer("kafkaconsumer").Start(context.Background(), "spawner")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			msg, err = r.ReadMessage(ctx)
+		}()
+		<-done
+		spawner.End()
+	} else {
+		msg, err = r.ReadMessage(ctx)
+	}
 	if err != nil {
 		log.Fatalf("failed to read message: %v", err)
 	}

@@ -9,9 +9,14 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"log/slog"
+	"runtime"
+	"runtime/debug"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	_ "go.opentelemetry.io/otel/sdk/trace"
@@ -20,12 +25,20 @@ import (
 	_ "go.opentelemetry.io/otelc-contrib/test/shared/testdb"
 )
 
+// How long waitForTxDone waits, and how often it checks.
+const (
+	txDoneTimeout = 5 * time.Second
+	txDonePoll    = 10 * time.Millisecond
+)
+
 var (
 	parent = flag.String("parent", "none",
 		"parent of the transaction: none, explicit (span in the BeginTx context), "+
 			"or implicit (span only in goroutine-local storage)")
 	begin = flag.String("begin", "db", "BeginTx receiver: db or conn")
-	end   = flag.String("end", "commit", "how the transaction ends: commit or rollback")
+	end   = flag.String("end", "commit",
+		"how the transaction ends: commit, rollback, commit-deferred-rollback, "+
+			"rollback-twice, commit-twice, cancel-rollback or cancel-commit-rollback")
 )
 
 func main() {
@@ -49,6 +62,10 @@ func main() {
 		log.Fatalf("unknown parent: %s", *parent)
 	}
 
+	// cancel-rollback ends the transaction by cancelling the BeginTx context.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	tx, conn := beginTx(ctx, db)
 	if conn != nil {
 		defer conn.Close()
@@ -62,6 +79,25 @@ func main() {
 		err = tx.Commit()
 	case "rollback":
 		err = tx.Rollback()
+	case "commit-deferred-rollback":
+		err = commitWithDeferredRollback(tx)
+	case "rollback-twice":
+		if err = tx.Rollback(); err == nil {
+			err = expectTxDone(tx.Rollback())
+		}
+	case "commit-twice":
+		if err = tx.Commit(); err == nil {
+			err = expectTxDone(tx.Commit())
+		}
+	case "cancel-rollback":
+		cancel()
+		if err = waitForTxDone(tx); err == nil {
+			if err = expectTxDone(tx.Rollback()); err == nil {
+				err = expectTxDone(tx.Rollback())
+			}
+		}
+	case "cancel-commit-rollback":
+		err = cancelCommitRollback(tx, cancel)
 	default:
 		log.Fatalf("unknown end: %s", *end)
 	}
@@ -73,6 +109,66 @@ func main() {
 		parentSpan.End()
 	}
 	slog.Info("transaction finished", "parent", *parent, "begin", *begin, "end", *end)
+}
+
+// commitWithDeferredRollback is the usual way to write a transaction: the
+// deferred Rollback does nothing once Commit has succeeded.
+func commitWithDeferredRollback(tx *sql.Tx) error {
+	defer func() { _ = tx.Rollback() }()
+	return tx.Commit()
+}
+
+// cancelCommitRollback commits on a cancelled context and then rolls back. One
+// P keeps database/sql's own rollback goroutine from running before Commit, so
+// Commit returns the context error rather than sql.ErrTxDone. Rollback may or
+// may not win the race against that goroutine.
+func cancelCommitRollback(tx *sql.Tx, cancel context.CancelFunc) error {
+	runtime.GOMAXPROCS(1)
+	debug.SetGCPercent(-1)
+	runtime.Gosched() // start a fresh time slice
+	cancel()
+	if err := tx.Commit(); !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("want context.Canceled from Commit, got %w", err)
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
+	return nil
+}
+
+// expectTxDone checks that a call on a finished transaction returned
+// sql.ErrTxDone.
+func expectTxDone(err error) error {
+	switch {
+	case errors.Is(err, sql.ErrTxDone):
+		return nil
+	case err == nil:
+		return errors.New("want sql.ErrTxDone, got nil")
+	default:
+		return fmt.Errorf("want sql.ErrTxDone: %w", err)
+	}
+}
+
+// waitForTxDone waits until database/sql has rolled back a transaction whose
+// context was cancelled. It polls with PrepareContext, which creates no span.
+func waitForTxDone(tx *sql.Tx) error {
+	deadline := time.Now().Add(txDoneTimeout)
+	for time.Now().Before(deadline) {
+		if errors.Is(prepareOnTx(tx), sql.ErrTxDone) {
+			return nil
+		}
+		time.Sleep(txDonePoll)
+	}
+	return errors.New("transaction was not rolled back after its context was cancelled")
+}
+
+func prepareOnTx(tx *sql.Tx) error {
+	stmt, err := tx.PrepareContext(context.Background(), "SELECT 1")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	return nil
 }
 
 func beginTx(ctx context.Context, db *sql.DB) (*sql.Tx, *sql.Conn) {

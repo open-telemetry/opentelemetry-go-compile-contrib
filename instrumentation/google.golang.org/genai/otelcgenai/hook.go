@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/semconv/v1.37.0/genaiconv"
 	"go.opentelemetry.io/otel/trace"
 	genaisdk "google.golang.org/genai"
 
@@ -21,12 +23,19 @@ const (
 	instrumentationKey  = "gemini"
 )
 
-// tracer is created on first use, after the application has had a chance to
-// install its tracer provider.
+// tracer and operationDuration are created on first use, after the application
+// has had a chance to install its providers.
 var (
-	tracer   trace.Tracer //nolint:gochecknoglobals // set once by initInstrumentation
-	initOnce sync.Once    //nolint:gochecknoglobals // guards the tracer initialisation
+	tracer            trace.Tracer            //nolint:gochecknoglobals // set once by initInstrumentation
+	operationDuration metric.Float64Histogram //nolint:gochecknoglobals // set once by initInstrumentation
+	initOnce          sync.Once               //nolint:gochecknoglobals // guards the initialisation
 )
+
+// operationDurationBuckets returns the bucket boundaries, in seconds, that the
+// GenAI semantic conventions recommend for gen_ai.client.operation.duration.
+func operationDurationBuckets() []float64 {
+	return []float64{0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92}
+}
 
 // enabled reports whether the Gemini instrumentation is switched on.
 func enabled() bool {
@@ -39,6 +48,19 @@ func initInstrumentation() {
 			instrumentationName,
 			trace.WithInstrumentationVersion(runtime.ModuleVersion()),
 		)
+
+		meter := otel.GetMeterProvider().Meter(
+			instrumentationName,
+			metric.WithInstrumentationVersion(runtime.ModuleVersion()),
+		)
+		duration, err := genaiconv.NewClientOperationDuration(meter,
+			metric.WithExplicitBucketBoundaries(operationDurationBuckets()...))
+		if err != nil {
+			// The spans are still recorded.
+			runtime.Logger().Error("failed to create gen_ai.client.operation.duration histogram", "error", err)
+		} else {
+			operationDuration = duration.Inst()
+		}
 
 		runtime.Logger().Info("Gemini instrumentation initialized")
 	})

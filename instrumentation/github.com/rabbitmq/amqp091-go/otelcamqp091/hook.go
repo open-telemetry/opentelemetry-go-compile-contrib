@@ -368,7 +368,10 @@ func startDeliverySpan(
 		Operation:       op,
 		MessageBodySize: len(d.Body),
 	}
-	parent := propagator.Extract(runtime.WithoutGLSFallback(context.Background()), amqprop.NewTableCarrier(&d.Headers))
+	// The delivery's headers are its only parent. Consume reads deliveries on
+	// a goroutine it spawned, which inherits the caller's GLS span, so a
+	// headerless delivery would otherwise join that unrelated trace.
+	parent := ExtractContext(d)
 	_, span := startSpan(parent, req, trace.SpanKindConsumer)
 	if autoAck {
 		// Auto-ack span ends when the Delivery is read. See README.md.
@@ -392,6 +395,32 @@ func startDeliverySpan(
 	}
 	d.Acknowledger = s
 	return d
+}
+
+// ExtractContext extracts the trace context and baggage from a RabbitMQ
+// delivery's headers and returns a context.Context carrying them.
+//
+// Use this with deliveries returned by (*amqp.Channel).Consume,
+// (*amqp.Channel).ConsumeWithContext, or (*amqp.Channel).Get to continue the
+// trace in downstream message-processing code. Both this package and
+// github.com/rabbitmq/amqp091-go declare package amqp091, so import this
+// package with an alias such as otelcamqp091:
+//
+//	for d := range deliveries {
+//		ctx := otelcamqp091.ExtractContext(d)
+//		// spans created with ctx will be children of the producer span.
+//	}
+//
+// The returned context disables the GLS fallback so a headerless delivery
+// starts a new trace instead of inheriting an unrelated span from the
+// consumer goroutine.
+func ExtractContext(d amqp.Delivery) context.Context {
+	base := runtime.WithoutGLSFallback(context.Background())
+	if !runtime.Ready() {
+		return base
+	}
+	initInstrumentation()
+	return propagator.Extract(base, amqprop.NewTableCarrier(&d.Headers))
 }
 
 // -----------------------------------------------------------------------------
