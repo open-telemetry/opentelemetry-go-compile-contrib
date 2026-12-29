@@ -285,6 +285,29 @@ func TestHTTPClientResponseTraceAttrs(t *testing.T) {
 	}
 }
 
+func TestHTTPClientResponseProtocol(t *testing.T) {
+	tests := []struct {
+		proto string
+		want  []attribute.KeyValue
+	}{
+		{proto: "HTTP/1.1", want: []attribute.KeyValue{semconv.NetworkProtocolVersion("1.1")}},
+		{proto: "HTTP/2.0", want: []attribute.KeyValue{semconv.NetworkProtocolVersion("2.0")}},
+		{proto: "QUIC/1", want: []attribute.KeyValue{semconv.NetworkProtocolName("quic"), semconv.NetworkProtocolVersion("1")}},
+		{proto: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.proto, func(t *testing.T) {
+			attrs := (HTTPClient{}).ResponseTraceAttrs(&http.Response{StatusCode: http.StatusOK, Proto: tt.proto})
+			for _, want := range tt.want {
+				assert.Contains(t, attrs, want)
+			}
+			if tt.proto == "" {
+				assert.Equal(t, []attribute.KeyValue{semconv.HTTPResponseStatusCode(http.StatusOK)}, attrs)
+			}
+		})
+	}
+}
+
 func TestHTTPClientMetrics(t *testing.T) {
 	meter := noop.NewMeterProvider().Meter("test")
 	client := NewHTTPClient(meter)
