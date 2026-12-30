@@ -19,6 +19,11 @@ groups:
   #     monitor, one measurement per command. It sets db.namespace on success,
   #     error.type on failure, and the network.peer.* / network.transport
   #     attributes.
+  #   go.mongodb.org/mongo-driver/mongo (mongo.yaml): one measurement per
+  #     command, recorded by the hook next to the v1 otelmongo monitor, which
+  #     records spans only. It sets the same attributes as v2. The v1 driver
+  #     reports a failure only as text, so error.type is the server's code name
+  #     when the text starts with one, and _OTHER otherwise.
   #   github.com/jackc/pgx/v5 (pgx.yaml): one measurement per query, batch,
   #     copy from and prepare operation, whether or not its span is sampled,
   #     covering the same time as the span. A batch is measured once, as failed
@@ -57,9 +62,9 @@ groups:
     instrument: histogram
     unit: s
     stability: development
-    brief: Duration of database client operations (database/sql operations, MongoDB v2 commands, pgx v5 operations, go-redis
-      v9 commands and pipelines, native clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects, olivere/elastic
-      requests).
+    brief: Duration of database client operations (database/sql operations, MongoDB v1 and v2 commands, pgx v5 operations,
+      go-redis v9 commands and pipelines, native clickhouse-go calls, cassandra-gocql-driver queries, batches, and connects,
+      olivere/elastic requests).
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
