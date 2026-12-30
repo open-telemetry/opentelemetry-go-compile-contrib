@@ -38,25 +38,26 @@ type requestConfigAccessors struct {
 
 var rcAccessors requestConfigAccessors //nolint:gochecknoglobals // populated via linkname from requestconfig init
 
-// setRequestConfigAccessors is called from requestconfig's init via go:linkname.
-//
-//nolint:unused // linked from injected accessors.go
-func setRequestConfigAccessors(
+// setRequestConfigRequestAccessors is called from requestconfig's init via go:linkname.
+func setRequestConfigRequestAccessors(
 	request func(any) *http.Request,
 	setRequestContext func(any, context.Context),
 	effectiveURL func(any) *url.URL,
+) {
+	rcAccessors.request = request
+	rcAccessors.setRequestContext = setRequestContext
+	rcAccessors.effectiveURL = effectiveURL
+}
+
+// setRequestConfigBodyAccessors is called from requestconfig's init via go:linkname.
+func setRequestConfigBodyAccessors(
 	body func(any) io.Reader,
 	setBody func(any, io.Reader),
 	responseBodyInto func(any) any,
 ) {
-	rcAccessors = requestConfigAccessors{
-		request:           request,
-		setRequestContext: setRequestContext,
-		effectiveURL:      effectiveURL,
-		body:              body,
-		setBody:           setBody,
-		responseBodyInto:  responseBodyInto,
-	}
+	rcAccessors.body = body
+	rcAccessors.setBody = setBody
+	rcAccessors.responseBodyInto = responseBodyInto
 }
 
 type executeState struct {
@@ -107,12 +108,13 @@ func BeforeExecute(ictx hook.HookContext, recv any) {
 	if targetURL == nil {
 		targetURL = req.URL
 	}
-	spanName, baseAttrs, spanAttrs := buildSpanAttributes(op, model, targetURL, reqAttrs)
+	built := buildSpanAttributes(op, model, targetURL, reqAttrs)
 
 	start := time.Now()
-	ctx, span := tracer.Start(req.Context(), spanName,
+	//nolint:spancheck // span ownership transfers to AfterExecute via ictx.SetData
+	ctx, span := tracer.Start(req.Context(), built.spanName,
 		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(spanAttrs...),
+		trace.WithAttributes(built.spanAttrs...),
 	)
 	ctx = runtime.SuppressHTTPClientInstrumentation(ctx)
 	rcAccessors.setRequestContext(recv, ctx)
@@ -123,9 +125,9 @@ func BeforeExecute(ictx hook.HookContext, recv any) {
 		span:      span,
 		op:        op,
 		start:     start,
-		baseAttrs: baseAttrs,
+		baseAttrs: built.baseAttrs,
 	})
-}
+} //nolint:spancheck // span ownership transfers to AfterExecute via ictx.SetData
 
 // AfterExecute completes the span and records gen_ai.client.operation.duration
 // when (*RequestConfig).Execute returns.
@@ -214,16 +216,15 @@ func recordDecodedResponse(dst any, span trace.Span, op operationType) {
 		if msg.StopReason != "" {
 			reasons = append(reasons, string(msg.StopReason))
 		}
-		setMessageResponseAttributes(
-			span,
-			msg.ID,
-			string(msg.Model),
-			reasons,
-			msg.Usage.InputTokens,
-			msg.Usage.OutputTokens,
-			msg.Usage.CacheReadInputTokens,
-			msg.Usage.CacheCreationInputTokens,
-		)
+		setMessageResponseAttributes(span, messageResponseAttrs{
+			id:                  msg.ID,
+			model:               msg.Model,
+			reasons:             reasons,
+			inputTokens:         msg.Usage.InputTokens,
+			outputTokens:        msg.Usage.OutputTokens,
+			cacheReadTokens:     msg.Usage.CacheReadInputTokens,
+			cacheCreationTokens: msg.Usage.CacheCreationInputTokens,
+		})
 		return
 	}
 
@@ -232,25 +233,30 @@ func recordDecodedResponse(dst any, span trace.Span, op operationType) {
 	}
 }
 
-func setMessageResponseAttributes(
-	span trace.Span,
-	id, model string,
-	reasons []string,
-	inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens int64,
-) {
-	totalInput := inputTokens + cacheReadTokens + cacheCreationTokens
+type messageResponseAttrs struct {
+	id                  string
+	model               string
+	reasons             []string
+	inputTokens         int64
+	outputTokens        int64
+	cacheReadTokens     int64
+	cacheCreationTokens int64
+}
+
+func setMessageResponseAttributes(span trace.Span, attrs messageResponseAttrs) {
+	totalInput := attrs.inputTokens + attrs.cacheReadTokens + attrs.cacheCreationTokens
 	span.SetAttributes(
-		otelsemconv.GenAIResponseID(id),
-		otelsemconv.GenAIResponseModel(model),
-		otelsemconv.GenAIResponseFinishReasonsKey.StringSlice(reasons),
+		otelsemconv.GenAIResponseID(attrs.id),
+		otelsemconv.GenAIResponseModel(attrs.model),
+		otelsemconv.GenAIResponseFinishReasonsKey.StringSlice(attrs.reasons),
 		otelsemconv.GenAIUsageInputTokensKey.Int64(totalInput),
-		otelsemconv.GenAIUsageOutputTokensKey.Int64(outputTokens),
-		otelcconv.GenAIUsageTotalTokensKey.Int64(totalInput+outputTokens),
+		otelsemconv.GenAIUsageOutputTokensKey.Int64(attrs.outputTokens),
+		otelcconv.GenAIUsageTotalTokensKey.Int64(totalInput+attrs.outputTokens),
 	)
-	if cacheReadTokens > 0 {
-		span.SetAttributes(otelcconv.GenAIUsageCacheReadInputTokensKey.Int64(cacheReadTokens))
+	if attrs.cacheReadTokens > 0 {
+		span.SetAttributes(otelcconv.GenAIUsageCacheReadInputTokensKey.Int64(attrs.cacheReadTokens))
 	}
-	if cacheCreationTokens > 0 {
-		span.SetAttributes(otelcconv.GenAIUsageCacheCreationInputTokensKey.Int64(cacheCreationTokens))
+	if attrs.cacheCreationTokens > 0 {
+		span.SetAttributes(otelcconv.GenAIUsageCacheCreationInputTokensKey.Int64(attrs.cacheCreationTokens))
 	}
 }

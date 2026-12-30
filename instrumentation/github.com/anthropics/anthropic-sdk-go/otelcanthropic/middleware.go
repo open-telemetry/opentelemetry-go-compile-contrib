@@ -131,7 +131,10 @@ func OtelMiddleware() func(*http.Request, func(*http.Request) (*http.Response, e
 			return next(req)
 		}
 
-		spanName, baseAttrs, spanAttrs := buildSpanAttributes(op, model, req.URL, spanAttrs)
+		built := buildSpanAttributes(op, model, req.URL, spanAttrs)
+		spanName := built.spanName
+		baseAttrs := built.baseAttrs
+		spanAttrs = built.spanAttrs
 
 		ctx := req.Context()
 		ctx, span := tracer.Start(ctx, spanName,
@@ -281,16 +284,21 @@ func parseMessagesResponse(body []byte, span trace.Span) {
 		reasons = append(reasons, resp.StopReason)
 	}
 
-	setMessageResponseAttributes(
-		span,
-		resp.ID,
-		resp.Model,
-		reasons,
-		resp.Usage.InputTokens,
-		resp.Usage.OutputTokens,
-		resp.Usage.CacheReadInputTokens,
-		resp.Usage.CacheCreationInputTokens,
-	)
+	setMessageResponseAttributes(span, messageResponseAttrs{
+		id:                  resp.ID,
+		model:               resp.Model,
+		reasons:             reasons,
+		inputTokens:         resp.Usage.InputTokens,
+		outputTokens:        resp.Usage.OutputTokens,
+		cacheReadTokens:     resp.Usage.CacheReadInputTokens,
+		cacheCreationTokens: resp.Usage.CacheCreationInputTokens,
+	})
+}
+
+type spanAttributes struct {
+	spanName  string
+	baseAttrs []attribute.KeyValue
+	spanAttrs []attribute.KeyValue
 }
 
 func buildSpanAttributes(
@@ -298,7 +306,7 @@ func buildSpanAttributes(
 	model string,
 	u *url.URL,
 	reqAttrs []attribute.KeyValue,
-) (string, []attribute.KeyValue, []attribute.KeyValue) {
+) spanAttributes {
 	opName := operationName(op)
 	provider := "anthropic"
 	if u != nil {
@@ -321,5 +329,9 @@ func buildSpanAttributes(
 		}
 	}
 	spanAttrs := append(append([]attribute.KeyValue(nil), baseAttrs...), reqAttrs...)
-	return spanName, baseAttrs, spanAttrs
+	return spanAttributes{
+		spanName:  spanName,
+		baseAttrs: baseAttrs,
+		spanAttrs: spanAttrs,
+	}
 }

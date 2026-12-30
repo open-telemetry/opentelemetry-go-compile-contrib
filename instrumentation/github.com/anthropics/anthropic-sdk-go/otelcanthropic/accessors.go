@@ -17,18 +17,22 @@ import (
 // *RequestConfig as `any` because internal/requestconfig is an internal package,
 // so this file provides accessors to its fields.
 
-//go:linkname otelcSetRequestConfigAccessors go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic.setRequestConfigAccessors
-func otelcSetRequestConfigAccessors(
+//go:linkname otelcSetRequestConfigRequestAccessors go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic.setRequestConfigRequestAccessors
+func otelcSetRequestConfigRequestAccessors(
 	request func(any) *http.Request,
 	setRequestContext func(any, context.Context),
 	effectiveURL func(any) *url.URL,
+)
+
+//go:linkname otelcSetRequestConfigBodyAccessors go.opentelemetry.io/otelc-contrib/instrumentation/github.com/anthropics/anthropic-sdk-go/otelcanthropic.setRequestConfigBodyAccessors
+func otelcSetRequestConfigBodyAccessors(
 	body func(any) io.Reader,
 	setBody func(any, io.Reader),
 	responseBodyInto func(any) any,
 )
 
 func init() {
-	otelcSetRequestConfigAccessors(
+	otelcSetRequestConfigRequestAccessors(
 		func(v any) *http.Request {
 			if cfg, ok := v.(*RequestConfig); ok && cfg != nil {
 				return cfg.Request
@@ -56,6 +60,8 @@ func init() {
 			}
 			return cfg.DefaultBaseURL
 		},
+	)
+	otelcSetRequestConfigBodyAccessors(
 		func(v any) io.Reader {
 			if cfg, ok := v.(*RequestConfig); ok && cfg != nil {
 				return cfg.Body
