@@ -87,7 +87,7 @@ func (r *durationRecorder) failed(ctx context.Context, e *event.CommandFailedEve
 // errorType returns error.type for the failure text of a command.
 func errorType(failure string) attribute.KeyValue {
 	if rest, ok := strings.CutPrefix(failure, "("); ok {
-		if name, _, ok := strings.Cut(rest, ")"); ok && isCodeName(name) {
+		if name, _, closed := strings.Cut(rest, ")"); closed && isCodeName(name) {
 			return semconv.ErrorTypeKey.String(name)
 		}
 	}

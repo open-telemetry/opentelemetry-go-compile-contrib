@@ -169,7 +169,9 @@ func TestDuration_UserMonitorStillFires(t *testing.T) {
 		Succeeded: func(context.Context, *event.CommandSucceededEvent) { userSucceeded = true },
 	}))
 
-	m.Succeeded(context.Background(), &event.CommandSucceededEvent{CommandFinishedEvent: finished("find", time.Millisecond)})
+	m.Succeeded(context.Background(), &event.CommandSucceededEvent{
+		CommandFinishedEvent: finished("find", time.Millisecond),
+	})
 
 	assert.True(t, userSucceeded)
 	assert.Len(t, durationPoints(t, reader), 1)
