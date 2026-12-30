@@ -6,6 +6,8 @@ package amqp091
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 
@@ -482,6 +484,127 @@ func TestWrapDeliveries_NackErrorSetsStatus(t *testing.T) {
 	require.Len(t, spans, 1)
 	require.Equal(t, codes.Error, spans[0].Status().Code)
 	require.Equal(t, "*errors.errorString", spanAttrs(spans[0])["error.type"])
+}
+
+// pendingTags returns the delivery tags p still holds, in ascending order.
+func pendingTags(p *pendingAcks) []uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Sorted(maps.Keys(p.acks))
+}
+
+func TestChannelSettle_RemovesFromConsumer(t *testing.T) {
+	tests := map[string]struct {
+		settle   func(ictx hook.HookContext, ch *amqp.Channel)
+		wantLeft []uint64
+	}{
+		"ack": {
+			settle: func(ictx hook.HookContext, ch *amqp.Channel) {
+				BeforeAck(ictx, ch, 2, false)
+				AfterAck(ictx, nil)
+			},
+			wantLeft: []uint64{1, 3},
+		},
+		"ack multiple": {
+			settle: func(ictx hook.HookContext, ch *amqp.Channel) {
+				BeforeAck(ictx, ch, 2, true)
+				AfterAck(ictx, nil)
+			},
+			wantLeft: []uint64{3},
+		},
+		"nack": {
+			settle: func(ictx hook.HookContext, ch *amqp.Channel) {
+				BeforeNack(ictx, ch, 2, false, false)
+				AfterNack(ictx, nil)
+			},
+			wantLeft: []uint64{1, 3},
+		},
+		"nack multiple": {
+			settle: func(ictx hook.HookContext, ch *amqp.Channel) {
+				BeforeNack(ictx, ch, 2, true, false)
+				AfterNack(ictx, nil)
+			},
+			wantLeft: []uint64{3},
+		},
+		"reject": {
+			settle: func(ictx hook.HookContext, ch *amqp.Channel) {
+				BeforeReject(ictx, ch, 2, false)
+				AfterReject(ictx, nil)
+			},
+			wantLeft: []uint64{1, 3},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			sr := setupTest(t)
+
+			ch := &amqp.Channel{}
+			in := make(chan amqp.Delivery)
+			out := wrapDeliveries(ch, "orders", false, in)
+			var consumer *pendingAcks
+			for _, tag := range []uint64{1, 2, 3} {
+				in <- amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: tag}
+				consumer = (<-out).Acknowledger.(*settlingAcknowledger).local
+			}
+			require.Equal(t, []uint64{1, 2, 3}, pendingTags(consumer))
+
+			tt.settle(hooktest.NewMockHookContext(), ch)
+			require.Equal(t, tt.wantLeft, pendingTags(consumer))
+			require.Equal(t, tt.wantLeft, pendingTags(acksFor(ch)))
+			require.Len(t, sr.Ended(), 3-len(tt.wantLeft))
+
+			// Closing the stream ends the rest, each span once.
+			close(in)
+			<-out
+			require.Len(t, sr.Ended(), 3)
+		})
+	}
+}
+
+// Ack(true) covers the whole channel, so it also settles deliveries that
+// another consumer on the channel received.
+func TestDeliveryAck_MultipleRemovesFromOtherConsumer(t *testing.T) {
+	sr := setupTest(t)
+
+	ch := &amqp.Channel{}
+	inA, inB := make(chan amqp.Delivery), make(chan amqp.Delivery)
+	outA := wrapDeliveries(ch, "orders", false, inA)
+	outB := wrapDeliveries(ch, "invoices", false, inB)
+
+	inB <- amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: 1}
+	b := (<-outB).Acknowledger.(*settlingAcknowledger).local
+	inA <- amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: 2}
+	dA := <-outA
+	a := dA.Acknowledger.(*settlingAcknowledger).local
+	inB <- amqp.Delivery{Acknowledger: stubAck{}, DeliveryTag: 3}
+	<-outB
+	require.Equal(t, []uint64{2}, pendingTags(a))
+	require.Equal(t, []uint64{1, 3}, pendingTags(b))
+
+	require.NoError(t, dA.Ack(true))
+	require.Empty(t, pendingTags(a))
+	require.Equal(t, []uint64{3}, pendingTags(b))
+	require.Equal(t, []uint64{3}, pendingTags(acksFor(ch)))
+	require.Len(t, sr.Ended(), 2)
+
+	close(inA)
+	close(inB)
+	<-outA
+	<-outB
+	require.Len(t, sr.Ended(), 3)
+}
+
+func TestPendingAcksRemove_KeepsNewerDeliveryWithSameTag(t *testing.T) {
+	var p pendingAcks
+	older := &settlingAcknowledger{tag: 1}
+	newer := &settlingAcknowledger{tag: 1}
+	p.add(1, older)
+	p.add(1, newer)
+
+	p.remove(older)
+	require.Equal(t, []uint64{1}, pendingTags(&p))
+	p.remove(newer)
+	require.Empty(t, pendingTags(&p))
 }
 
 func TestBeforeGet_StoresChannel(t *testing.T) {
