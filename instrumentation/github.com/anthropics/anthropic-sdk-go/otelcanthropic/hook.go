@@ -36,6 +36,9 @@ var (
 	// sdkTracingDisabledByOtelc reports whether disableSDKOpenTelemetry set
 	// ANTHROPIC_OPEN_TELEMETRY=false, as opposed to the user setting it.
 	sdkTracingDisabledByOtelc atomic.Bool //nolint:gochecknoglobals // mirrors the process-wide environment variable
+	// hasSDKOpenTelemetry reports whether NewClient ran on an SDK version with
+	// built-in OpenTelemetry support (v1.81.0+).
+	hasSDKOpenTelemetry atomic.Bool //nolint:gochecknoglobals // mirrors the process-wide SDK capability
 )
 
 type anthropicEnabler struct{}
@@ -92,39 +95,26 @@ func SDKTracingDisabledByOtelc() bool {
 	return enabler.Enable() && sdkTracingDisabledByOtelc.Load()
 }
 
-// BeforeNewClientPreV1_81 is injected into NewClient for anthropic-sdk-go
-// versions < v1.81.0. These earlier versions do not support built-in
-// OpenTelemetry tracing, so otelc's middleware is injected unconditionally
-// without checking ANTHROPIC_OPEN_TELEMETRY.
-func BeforeNewClientPreV1_81(ictx hook.HookContext, opts ...option.RequestOption) {
-	if !enabler.Enable() {
-		return
+// sdkNativeTracingActive reports whether the SDK's built-in OpenTelemetry
+// tracing (v1.81.0+) was explicitly enabled by the user.
+func sdkNativeTracingActive() bool {
+	if !hasSDKOpenTelemetry.Load() {
+		return false
 	}
-
-	newOpts := make([]option.RequestOption, 0, len(opts)+1)
-	//nolint:bodyclose // returns middleware func
-	newOpts = append(newOpts, option.WithMiddleware(OtelMiddleware()))
-	newOpts = append(newOpts, opts...)
-	ictx.SetParam(0, newOpts)
+	v := os.Getenv(sdkOpenTelemetryEnv)
+	return v != "" && !strings.EqualFold(v, "false")
 }
 
 func BeforeNewClient(ictx hook.HookContext, opts ...option.RequestOption) {
 	if !enabler.Enable() {
 		return
 	}
+	hasSDKOpenTelemetry.Store(true)
 	// If the user explicitly opted into the SDK's built-in tracing,
-	// skip otelc's middleware to avoid emitting duplicate spans.
+	// skip disabling it so the SDK emits its own spans instead of otelc.
 	// In anthropic-sdk-go, any value other than "false" enables tracing.
 	if v := os.Getenv(sdkOpenTelemetryEnv); v != "" && !strings.EqualFold(v, "false") {
 		return
 	}
 	disableSDKOpenTelemetry()
-
-	// The middleware initializes the instrumentation, so a client created during
-	// package initialization keeps it.
-	newOpts := make([]option.RequestOption, 0, len(opts)+1)
-	//nolint:bodyclose // returns middleware func
-	newOpts = append(newOpts, option.WithMiddleware(OtelMiddleware()))
-	newOpts = append(newOpts, opts...)
-	ictx.SetParam(0, newOpts)
 }

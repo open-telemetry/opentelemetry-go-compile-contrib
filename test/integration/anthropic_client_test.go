@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -83,6 +84,36 @@ func TestAnthropicClient(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("messages_with_retries", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		var attempts atomic.Int32
+		server := startMockAnthropicServerWithFailures(t, 2, &attempts)
+
+		f.Run("anthropicclient",
+			fmt.Sprintf("-addr=%s", server.URL),
+			"-api-key=test-key",
+			"-model=claude-sonnet-4-5",
+		)
+
+		require.Equal(t, int32(3), attempts.Load(), "expected 2 failed attempts plus 1 success")
+		span := f.RequireSingleSpan()
+		testutil.RequireGenAIClientSemconv(
+			t,
+			span,
+			"anthropic",
+			"chat",
+			"claude-sonnet-4-5",
+			"local",
+			server.Listener.Addr().String(),
+			"msg-test-123",
+			"claude-sonnet-4-5",
+			[]string{"end_turn"},
+			10,
+			20,
+			30,
+		)
+	})
 
 	t.Run("count_tokens", func(t *testing.T) {
 		f := testutil.NewTestFixture(t)
@@ -203,6 +234,14 @@ data: {"type":"message_stop"}
 // Non-zero cache token values are included in the response usage to exercise
 // the prompt-cache attribute path.
 func startMockAnthropicServer(t *testing.T, cacheRead, cacheCreation int64) *httptest.Server {
+	return startMockAnthropicServerInternal(t, cacheRead, cacheCreation, 0, nil)
+}
+
+func startMockAnthropicServerWithFailures(t *testing.T, failCount int32, attempts *atomic.Int32) *httptest.Server {
+	return startMockAnthropicServerInternal(t, 0, 0, failCount, attempts)
+}
+
+func startMockAnthropicServerInternal(t *testing.T, cacheRead, cacheCreation int64, failCount int32, attempts *atomic.Int32) *httptest.Server {
 	t.Helper()
 
 	mux := http.NewServeMux()
@@ -213,6 +252,12 @@ func startMockAnthropicServer(t *testing.T, cacheRead, cacheCreation int64) *htt
 		}
 	})
 	mux.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) {
+		if attempts != nil && attempts.Add(1) <= failCount {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"api_error","message":"transient failure"}}`))
+			return
+		}
 		// Parse model from request body
 		var reqBody struct {
 			Model  string `json:"model"`

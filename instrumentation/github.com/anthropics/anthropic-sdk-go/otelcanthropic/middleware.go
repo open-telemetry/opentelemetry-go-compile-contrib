@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,8 +98,6 @@ func OtelMiddleware() func(*http.Request, func(*http.Request) (*http.Response, e
 		}
 
 		start := time.Now()
-		provider := getProviderName(req.URL.Host)
-		opName := operationName(op)
 
 		// Read a bounded copy for attribute parsing, but preserve the full body for the SDK.
 		var buf bytes.Buffer
@@ -132,21 +131,10 @@ func OtelMiddleware() func(*http.Request, func(*http.Request) (*http.Response, e
 			return next(req)
 		}
 
-		spanName := opName + " " + model
-		baseAttrs := []attribute.KeyValue{
-			semconv.GenAISystem("anthropic"),
-			otelsemconv.GenAIOperationNameKey.String(opName),
-			otelsemconv.GenAIRequestModel(model),
-			otelsemconv.GenAIProviderNameKey.String(provider),
-		}
-		serverAddress, serverPort := netutil.HTTPServerEndpoint(req.URL)
-		if serverAddress != "" && serverPort > 0 {
-			baseAttrs = append(baseAttrs,
-				otelsemconv.ServerAddress(serverAddress),
-				otelsemconv.ServerPort(serverPort),
-			)
-		}
-		spanAttrs = append(baseAttrs, spanAttrs...)
+		built := buildSpanAttributes(op, model, req.URL, spanAttrs)
+		spanName := built.spanName
+		baseAttrs := built.baseAttrs
+		spanAttrs = built.spanAttrs
 
 		ctx := req.Context()
 		ctx, span := tracer.Start(ctx, spanName,
@@ -296,31 +284,54 @@ func parseMessagesResponse(body []byte, span trace.Span) {
 		reasons = append(reasons, resp.StopReason)
 	}
 
-	// Unlike OpenAI's prompt_tokens, Anthropic's input_tokens excludes cache
-	// reads and creations, which are reported separately. Fold them back in so
-	// gen_ai.usage.input_tokens reflects the full prompt per semconv.
-	totalInput := resp.Usage.InputTokens +
-		resp.Usage.CacheReadInputTokens +
-		resp.Usage.CacheCreationInputTokens
+	setMessageResponseAttributes(span, messageResponseAttrs{
+		id:                  resp.ID,
+		model:               resp.Model,
+		reasons:             reasons,
+		inputTokens:         resp.Usage.InputTokens,
+		outputTokens:        resp.Usage.OutputTokens,
+		cacheReadTokens:     resp.Usage.CacheReadInputTokens,
+		cacheCreationTokens: resp.Usage.CacheCreationInputTokens,
+	})
+}
 
-	span.SetAttributes(
-		otelsemconv.GenAIResponseID(resp.ID),
-		otelsemconv.GenAIResponseModel(resp.Model),
-		otelsemconv.GenAIResponseFinishReasonsKey.StringSlice(reasons),
-		otelsemconv.GenAIUsageInputTokensKey.Int64(totalInput),
-		otelsemconv.GenAIUsageOutputTokensKey.Int64(resp.Usage.OutputTokens),
-		// The Messages API reports no total_tokens field; derive it so the
-		// span shape matches the other GenAI instrumentations.
-		otelcconv.GenAIUsageTotalTokensKey.Int64(totalInput+resp.Usage.OutputTokens),
-	)
+type spanAttributes struct {
+	spanName  string
+	baseAttrs []attribute.KeyValue
+	spanAttrs []attribute.KeyValue
+}
 
-	// Prompt-cache usage: cache reads are shared with the openai-go
-	// instrumentation, cache creation is Anthropic-specific. Only record them
-	// when the request actually used the cache.
-	if resp.Usage.CacheReadInputTokens > 0 {
-		span.SetAttributes(otelcconv.GenAIUsageCacheReadInputTokensKey.Int64(resp.Usage.CacheReadInputTokens))
+func buildSpanAttributes(
+	op operationType,
+	model string,
+	u *url.URL,
+	reqAttrs []attribute.KeyValue,
+) spanAttributes {
+	opName := operationName(op)
+	provider := "anthropic"
+	if u != nil {
+		provider = getProviderName(u.Host)
 	}
-	if resp.Usage.CacheCreationInputTokens > 0 {
-		span.SetAttributes(otelcconv.GenAIUsageCacheCreationInputTokensKey.Int64(resp.Usage.CacheCreationInputTokens))
+	spanName := opName + " " + model
+	baseAttrs := []attribute.KeyValue{
+		semconv.GenAISystem("anthropic"),
+		otelsemconv.GenAIOperationNameKey.String(opName),
+		otelsemconv.GenAIRequestModel(model),
+		otelsemconv.GenAIProviderNameKey.String(provider),
+	}
+	if u != nil {
+		serverAddress, serverPort := netutil.HTTPServerEndpoint(u)
+		if serverAddress != "" && serverPort > 0 {
+			baseAttrs = append(baseAttrs,
+				otelsemconv.ServerAddress(serverAddress),
+				otelsemconv.ServerPort(serverPort),
+			)
+		}
+	}
+	spanAttrs := append(append([]attribute.KeyValue(nil), baseAttrs...), reqAttrs...)
+	return spanAttributes{
+		spanName:  spanName,
+		baseAttrs: baseAttrs,
+		spanAttrs: spanAttrs,
 	}
 }
