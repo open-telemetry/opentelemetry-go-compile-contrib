@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 
 	"go.opentelemetry.io/otelc-contrib/test/testutil"
@@ -151,4 +152,27 @@ func TestHTTPServer(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestHTTPServerHandlerPanic(t *testing.T) {
+	testutil.Build(t, "", "httpserver", "go", "build", "-a")
+
+	f := testutil.NewTestFixture(t)
+	port := testutil.FreePort(t)
+
+	f.Start("httpserver", fmt.Sprintf("-port=%d", port))
+	testutil.WaitForTCP(t, fmt.Sprintf("127.0.0.1:%d", port))
+
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/panic", port))
+	if resp != nil {
+		require.NoError(t, resp.Body.Close())
+	}
+	require.Error(t, err, "client must not receive a response when the handler panics")
+
+	f.WaitForSpans(1)
+	span := f.RequireSingleSpan()
+	testutil.RequireNoAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey))
+	require.Equal(t, ptrace.StatusCodeError, span.Status().Code())
+	testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "panic")
+	testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), "/panic")
 }
