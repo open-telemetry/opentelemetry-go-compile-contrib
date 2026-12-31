@@ -17,6 +17,8 @@ import (
 	"go.opentelemetry.io/otel/semconv/v1.37.0/httpconv"
 )
 
+const httpScheme = "http"
+
 // HTTPClient provides HTTP semantic convention attributes and metrics for client requests.
 type HTTPClient struct {
 	requestBodySize  httpconv.ClientRequestBodySize
@@ -93,14 +95,6 @@ func (n HTTPClient) RequestTraceAttrs(req *http.Request) []attribute.KeyValue {
 		numOfAttributes++
 	}
 
-	protoName, protoVersion := NetProtocol(req.Proto)
-	if protoName != "" && protoName != "http" {
-		numOfAttributes++
-	}
-	if protoVersion != "" {
-		numOfAttributes++
-	}
-
 	method, originalMethod := n.method(req.Method)
 	if originalMethod != (attribute.KeyValue{}) {
 		numOfAttributes++
@@ -138,13 +132,6 @@ func (n HTTPClient) RequestTraceAttrs(req *http.Request) []attribute.KeyValue {
 	// Add url.scheme
 	attrs = append(attrs, n.traceScheme(req))
 
-	if protoName != "" && protoName != "http" {
-		attrs = append(attrs, semconv.NetworkProtocolName(protoName))
-	}
-	if protoVersion != "" {
-		attrs = append(attrs, semconv.NetworkProtocolVersion(protoVersion))
-	}
-
 	if useragent != "" {
 		attrs = append(attrs, semconv.UserAgentOriginal(useragent))
 	}
@@ -165,6 +152,13 @@ func (HTTPClient) ResponseTraceAttrs(resp *http.Response) []attribute.KeyValue {
 	}
 
 	attrs := make([]attribute.KeyValue, 0, count)
+	protoName, protoVersion := NetProtocol(resp.Proto)
+	if protoName != "" && protoName != httpScheme {
+		attrs = append(attrs, semconv.NetworkProtocolName(protoName))
+	}
+	if protoVersion != "" {
+		attrs = append(attrs, semconv.NetworkProtocolVersion(protoVersion))
+	}
 	if resp.StatusCode > 0 {
 		attrs = append(attrs, semconv.HTTPResponseStatusCode(resp.StatusCode))
 	}
@@ -301,7 +295,7 @@ func (HTTPClient) scheme(req *http.Request) attribute.KeyValue {
 	if req.TLS != nil {
 		return semconv.URLScheme("https")
 	}
-	return semconv.URLScheme("http")
+	return semconv.URLScheme(httpScheme)
 }
 
 // traceScheme returns the URL scheme attribute for traces.
@@ -312,7 +306,7 @@ func (HTTPClient) traceScheme(req *http.Request) attribute.KeyValue {
 	if req.TLS != nil {
 		return semconv.URLScheme("https")
 	}
-	return semconv.URLScheme("http")
+	return semconv.URLScheme(httpScheme)
 }
 
 // isErrorStatusCode returns true if the HTTP status code indicates an error.

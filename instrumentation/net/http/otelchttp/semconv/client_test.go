@@ -41,12 +41,11 @@ func TestHTTPClientRequestTraceAttrs(t *testing.T) {
 				},
 			},
 			expected: map[string]interface{}{
-				"http.request.method":      "GET",
-				"url.full":                 "https://example.com/api/v1/users",
-				"server.address":           "example.com",
-				"url.scheme":               "https",
-				"network.protocol.version": "1.1",
-				"user_agent.original":      "test-agent/1.0",
+				"http.request.method": "GET",
+				"url.full":            "https://example.com/api/v1/users",
+				"server.address":      "example.com",
+				"url.scheme":          "https",
+				"user_agent.original": "test-agent/1.0",
 			},
 		},
 		{
@@ -61,12 +60,11 @@ func TestHTTPClientRequestTraceAttrs(t *testing.T) {
 				Proto: "HTTP/2",
 			},
 			expected: map[string]interface{}{
-				"http.request.method":      "POST",
-				"url.full":                 "http://example.com:8080/api/data",
-				"server.address":           "example.com",
-				"server.port":              int64(8080),
-				"url.scheme":               "http",
-				"network.protocol.version": "2",
+				"http.request.method": "POST",
+				"url.full":            "http://example.com:8080/api/data",
+				"server.address":      "example.com",
+				"server.port":         int64(8080),
+				"url.scheme":          "http",
 			},
 		},
 		{
@@ -282,6 +280,35 @@ func TestHTTPClientResponseTraceAttrs(t *testing.T) {
 				errorType, hasError := attrMap["error.type"]
 				assert.True(t, hasError, "expected error.type attribute for status %d", tt.statusCode)
 				assert.NotEmpty(t, errorType)
+			}
+		})
+	}
+}
+
+func TestHTTPClientResponseProtocol(t *testing.T) {
+	tests := []struct {
+		proto string
+		want  []attribute.KeyValue
+	}{
+		{proto: "HTTP/1.1", want: []attribute.KeyValue{semconv.NetworkProtocolVersion("1.1")}},
+		{proto: "HTTP/2.0", want: []attribute.KeyValue{semconv.NetworkProtocolVersion("2.0")}},
+		{
+			proto: "QUIC/1",
+			want: []attribute.KeyValue{
+				semconv.NetworkProtocolName("quic"),
+				semconv.NetworkProtocolVersion("1"),
+			},
+		},
+		{proto: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.proto, func(t *testing.T) {
+			attrs := (HTTPClient{}).ResponseTraceAttrs(&http.Response{StatusCode: http.StatusOK, Proto: tt.proto})
+			for _, want := range tt.want {
+				assert.Contains(t, attrs, want)
+			}
+			if tt.proto == "" {
+				assert.Equal(t, []attribute.KeyValue{semconv.HTTPResponseStatusCode(http.StatusOK)}, attrs)
 			}
 		})
 	}
