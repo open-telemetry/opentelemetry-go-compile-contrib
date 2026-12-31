@@ -29,6 +29,10 @@ func informationalHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("created"))
 }
 
+func panicHandler(_ http.ResponseWriter, _ *http.Request) {
+	panic("handler panic")
+}
+
 type contextKey string
 
 func withRequestID(next http.Handler) http.Handler {
@@ -43,6 +47,7 @@ func main() {
 	addr := fmt.Sprintf(":%s", *port)
 	http.HandleFunc("/hello", greetHandler)
 	http.HandleFunc("/informational", informationalHandler)
+	http.HandleFunc("/panic", panicHandler)
 
 	mwMux := http.NewServeMux()
 	mwMux.HandleFunc("GET /mw/orders/{id}", func(w http.ResponseWriter, r *http.Request) {

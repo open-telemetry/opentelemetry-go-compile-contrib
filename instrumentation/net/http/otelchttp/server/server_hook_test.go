@@ -1058,3 +1058,144 @@ func TestBeforeServerServeHTTP_RecordsSpanAndMetrics(t *testing.T) {
 	}
 	assert.Equal(t, uint64(1), durationCount)
 }
+
+// recoverPanicValue runs fn and returns the value it panicked with, or nil if
+// it returned normally.
+func recoverPanicValue(fn func()) any {
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		fn()
+	}()
+	return recovered
+}
+
+func collectDurationDataPoint(t *testing.T, reader *sdkmetric.ManualReader) metricdata.HistogramDataPoint[float64] {
+	t.Helper()
+	var got metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &got))
+	for _, scope := range got.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "http.server.request.duration" {
+				continue
+			}
+			hist, ok := m.Data.(metricdata.Histogram[float64])
+			require.True(t, ok)
+			require.Len(t, hist.DataPoints, 1)
+			return hist.DataPoints[0]
+		}
+	}
+	t.Fatal("http.server.request.duration metric not recorded")
+	return metricdata.HistogramDataPoint[float64]{}
+}
+
+func TestHandlerPanicked(t *testing.T) {
+	assert.False(t, handlerPanicked(), "no panic is active on a normal call")
+
+	var detected bool
+	recovered := recoverPanicValue(func() {
+		defer func() { detected = handlerPanicked() }()
+		panic("boom")
+	})
+	assert.Equal(t, "boom", recovered, "panic must propagate unchanged")
+	assert.True(t, detected, "unwinding panic must be detected")
+}
+
+func TestAfterServeHTTPHandlerPanic(t *testing.T) {
+	tests := []struct {
+		name           string
+		writeStatus    int
+		writeBody      bool
+		wantStatusAttr bool
+		wantStatusCode int64
+	}{
+		{
+			name:           "before any response is written",
+			writeStatus:    0,
+			wantStatusAttr: false,
+		},
+		{
+			name:           "after headers were written",
+			writeStatus:    http.StatusCreated,
+			writeBody:      true,
+			wantStatusAttr: true,
+			wantStatusCode: http.StatusCreated,
+		},
+		{
+			name:           "after a 500 was written",
+			writeStatus:    http.StatusInternalServerError,
+			writeBody:      true,
+			wantStatusAttr: true,
+			wantStatusCode: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+			initOnce = sync.Once{}
+			sr, _ := setupTestTracer(t)
+			reader := setupTestMeter(t)
+
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/panic", nil)
+			ctx := hooktest.NewMockHookContext()
+			BeforeServeHTTP(ctx, nil, httptest.NewRecorder(), req)
+
+			if tt.writeStatus != 0 {
+				w, ok := ctx.GetParam(responseWriterIndex).(http.ResponseWriter)
+				require.True(t, ok)
+				w.WriteHeader(tt.writeStatus)
+				if tt.writeBody {
+					_, err := w.Write([]byte("partial"))
+					require.NoError(t, err)
+				}
+			}
+
+			recovered := recoverPanicValue(func() {
+				defer AfterServeHTTP(ctx)
+				panic("handler panic")
+			})
+			require.Equal(t, "handler panic", recovered, "handler panic must propagate")
+
+			ended := sr.Ended()
+			require.Len(t, ended, 1)
+			span := ended[0]
+			assert.Equal(t, codes.Error, span.Status().Code)
+			assert.Equal(t, "handler panic", span.Status().Description)
+
+			var gotErrorType string
+			var gotStatus any
+			hasStatus := false
+			for _, attr := range span.Attributes() {
+				switch attr.Key {
+				case semconv.ErrorTypeKey:
+					gotErrorType = attr.Value.AsString()
+				case semconv.HTTPResponseStatusCodeKey:
+					hasStatus = true
+					gotStatus = attr.Value.AsInt64()
+				}
+			}
+			assert.Equal(t, "panic", gotErrorType)
+			if tt.wantStatusAttr {
+				assert.True(t, hasStatus, "http.response.status_code must be set once headers were written")
+				assert.Equal(t, tt.wantStatusCode, gotStatus)
+			} else {
+				assert.False(t, hasStatus, "http.response.status_code must be omitted when no response was written")
+			}
+
+			dp := collectDurationDataPoint(t, reader)
+			assert.Equal(t, uint64(1), dp.Count)
+			metricErrorType, ok := dp.Attributes.Value(semconv.ErrorTypeKey)
+			require.True(t, ok, "http.server.request.duration must carry error.type")
+			assert.Equal(t, "panic", metricErrorType.AsString())
+
+			metricStatus, ok := dp.Attributes.Value(semconv.HTTPResponseStatusCodeKey)
+			if tt.wantStatusAttr {
+				require.True(t, ok, "http.server.request.duration must carry http.response.status_code")
+				assert.Equal(t, tt.wantStatusCode, metricStatus.AsInt64())
+			} else {
+				assert.False(t, ok, "http.server.request.duration must omit http.response.status_code")
+			}
+		})
+	}
+}

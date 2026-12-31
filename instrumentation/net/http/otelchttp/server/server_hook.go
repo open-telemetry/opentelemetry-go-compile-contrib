@@ -7,7 +7,9 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	goruntime "runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +32,13 @@ const (
 	instrumentationKey  = "nethttp"
 	responseWriterIndex = 1
 	requestIndex        = 2
+
+	// handlerPanicErrorType is recorded as error.type when a handler panics.
+	// The panic value is not available to the After hook, so a fixed
+	// low-cardinality class is used.
+	handlerPanicErrorType  = "panic"
+	panicStackFrames       = 16
+	handlerPanicCallerSkip = 2
 )
 
 var (
@@ -73,6 +82,51 @@ func (n netHttpServerEnabler) Enable() bool {
 }
 
 var serverEnabler = netHttpServerEnabler{}
+
+// handlerPanicked reports whether the After hook is running while a panic
+// from the instrumented handler unwinds the goroutine.
+//
+// The trampoline defers the After hook (see otelc's apply_func.go), so a
+// handler panic runs AfterServeHTTP with runtime.gopanic still on the stack.
+// The panic value is not reachable from this hook and recover must not be
+// called, because the panic has to propagate to net/http unchanged. Scanning
+// the first few frames for runtime.gopanic detects the unwind without
+// altering it. The search stops at the first non-trampoline net/http frame so
+// a panic in a caller above ServeHTTP is not mistaken for a handler panic.
+func handlerPanicked() bool {
+	var pcs [panicStackFrames]uintptr
+	n := goruntime.Callers(handlerPanicCallerSkip, pcs[:])
+	frames := goruntime.CallersFrames(pcs[:n])
+	for {
+		frame, more := frames.Next()
+		name := frame.Function
+		if name == "runtime.gopanic" {
+			return true
+		}
+		if strings.HasPrefix(name, "net/http.") &&
+			!strings.Contains(name, "OtelAfterTrampoline") &&
+			!strings.Contains(name, "OtelBeforeTrampoline") {
+			return false
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+// withErrorType returns attrs with any existing error.type removed and the
+// given class appended, so a panic after a 5xx response does not leave two
+// values for the same key.
+func withErrorType(attrs []attribute.KeyValue, value string) []attribute.KeyValue {
+	out := make([]attribute.KeyValue, 0, len(attrs)+1)
+	for _, attr := range attrs {
+		if attr.Key == otelsemconv.ErrorTypeKey {
+			continue
+		}
+		out = append(out, attr)
+	}
+	return append(out, otelsemconv.ErrorTypeKey.String(value))
+}
 
 // hookData carries span state from BeforeServeHTTP to AfterServeHTTP. A typed
 // struct instead of SetKeyData's map[string]interface{} keeps the per-request
@@ -213,32 +267,58 @@ func AfterServeHTTP(ictx hook.HookContext) {
 		span.SetAttributes(httpsemconv.HTTPServerRoute(route))
 	}
 
+	recordResponse(ctx, ictx, data, route, span)
+}
+
+// recordResponse records response attributes, span status, and server metrics
+// for a request, handling a handler panic that unwinds through the After hook.
+func recordResponse(ctx context.Context, ictx hook.HookContext, data *hookData, route string, span trace.Span) {
 	// Extract status code from wrapped ResponseWriter
+	panicked := handlerPanicked()
 	statusCode := http.StatusOK
 	responseSize := int64(0)
+	wroteHeader := false
 	if p, ok := ictx.GetParam(responseWriterIndex).(http.ResponseWriter); ok {
 		if wrapper, ok := p.(*writerWrapper); ok {
 			statusCode = wrapper.statusCode
+			wroteHeader = wrapper.wroteHeader
 			// net/http discards body writes for HEAD requests, so none reach the client.
 			if data.req == nil || data.req.Method != http.MethodHead {
 				responseSize = wrapper.written
 			}
 		}
 	}
+	if panicked && !wroteHeader {
+		// The handler panicked before committing a response. net/http recovers
+		// the panic and closes the connection without sending one, so there is
+		// no response status code to record.
+		statusCode = 0
+	}
 
 	// Add response attributes
 	attrs := httpsemconv.HTTPServerResponseTraceAttrs(statusCode, responseSize)
+	if panicked {
+		attrs = withErrorType(attrs, handlerPanicErrorType)
+	}
 	span.SetAttributes(attrs...)
 
-	// Set span status based on status code
-	code, desc := httpsemconv.HTTPServerStatus(statusCode)
-	if code != codes.Unset {
-		span.SetStatus(code, desc)
+	// Set span status based on status code, or Error on a handler panic so the
+	// panic is not recorded as a successful 2xx response.
+	if panicked {
+		span.SetStatus(codes.Error, "handler panic")
+	} else {
+		code, desc := httpsemconv.HTTPServerStatus(statusCode)
+		if code != codes.Unset {
+			span.SetStatus(code, desc)
+		}
 	}
 
 	if req := data.req; req != nil {
 		metricAttrs := []attribute.KeyValue(nil)
-		if statusCode >= 500 && statusCode < 600 {
+		switch {
+		case panicked:
+			metricAttrs = append(metricAttrs, otelsemconv.ErrorTypeKey.String(handlerPanicErrorType))
+		case statusCode >= 500 && statusCode < 600:
 			metricAttrs = append(metricAttrs, otelsemconv.ErrorTypeKey.String(strconv.Itoa(statusCode)))
 		}
 		metrics.RecordMetrics(
