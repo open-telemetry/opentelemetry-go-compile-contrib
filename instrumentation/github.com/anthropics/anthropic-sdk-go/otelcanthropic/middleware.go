@@ -27,8 +27,11 @@ import (
 )
 
 const (
-	maxRequestBodySize  = 1 << 20 // 1 MB
-	maxResponseBodySize = 4 << 20 // 4 MB
+	// maxRequestBodySize is the request limit of the first-party Messages API.
+	// The SDK writes model and stream after messages, so a cut-off body has
+	// neither.
+	maxRequestBodySize  = 128 << 20 // 128 MB
+	maxResponseBodySize = 4 << 20   // 4 MB
 )
 
 // providerEntries is an ordered slice so keyword matching has deterministic
@@ -96,20 +99,28 @@ func OtelMiddleware() func(*http.Request, func(*http.Request) (*http.Response, e
 			return next(req)
 		}
 
+		if req.ContentLength > maxRequestBodySize {
+			return next(req)
+		}
+
 		start := time.Now()
 		provider := getProviderName(req.URL.Host)
 		opName := operationName(op)
 
 		// Read a bounded copy for attribute parsing, but preserve the full body for the SDK.
+		// The SDK sets ContentLength, so the buffer rarely has to grow.
 		var buf bytes.Buffer
-		tee := io.TeeReader(req.Body, &buf)
-		bodyBytes, err := io.ReadAll(io.LimitReader(tee, maxRequestBodySize))
+		if req.ContentLength > 0 {
+			buf.Grow(int(req.ContentLength) + bytes.MinRead)
+		}
+		_, err := buf.ReadFrom(io.LimitReader(req.Body, maxRequestBodySize))
+		bodyBytes := buf.Bytes()
 		// Reassemble regardless of the read outcome so the SDK always sees
 		// the full body: buffered bytes + remaining unread body.
 		req.Body = struct {
 			io.Reader
 			io.Closer
-		}{io.MultiReader(&buf, req.Body), req.Body}
+		}{io.MultiReader(bytes.NewReader(bodyBytes), req.Body), req.Body}
 		if err != nil {
 			return next(req)
 		}
