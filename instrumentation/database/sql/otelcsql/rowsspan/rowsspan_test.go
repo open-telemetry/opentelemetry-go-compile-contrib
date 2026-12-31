@@ -52,7 +52,7 @@ func TestAttempted(t *testing.T) {
 
 func TestReadToEnd(t *testing.T) {
 	sr, tracer := setup(t)
-	ctx, query := tracer.Start(context.Background(), "SELECT testdb")
+	ctx, query := tracer.Start(t.Context(), "SELECT testdb")
 	query.End()
 
 	r := Start(ctx, tracer, "rows SELECT testdb")
@@ -79,7 +79,7 @@ func TestReadToEnd(t *testing.T) {
 func TestEmptyResult(t *testing.T) {
 	sr, tracer := setup(t)
 
-	r := Start(context.Background(), tracer, "rows SELECT")
+	r := Start(t.Context(), tracer, "rows SELECT")
 	read(r, 0)
 	r.End(nil)
 
@@ -90,7 +90,7 @@ func TestEmptyResult(t *testing.T) {
 func TestClosedEarly(t *testing.T) {
 	sr, tracer := setup(t)
 
-	r := Start(context.Background(), tracer, "rows SELECT")
+	r := Start(t.Context(), tracer, "rows SELECT")
 	r.Next()
 	r.Row()
 	r.Next()
@@ -104,7 +104,7 @@ func TestClosedEarly(t *testing.T) {
 func TestClosedUnread(t *testing.T) {
 	sr, tracer := setup(t)
 
-	r := Start(context.Background(), tracer, "rows SELECT")
+	r := Start(t.Context(), tracer, "rows SELECT")
 	r.End(nil)
 	// A Next after Close does not bring the span back.
 	r.Next()
@@ -116,7 +116,7 @@ func TestClosedUnread(t *testing.T) {
 func TestReadError(t *testing.T) {
 	sr, tracer := setup(t)
 
-	r := Start(context.Background(), tracer, "rows SELECT")
+	r := Start(t.Context(), tracer, "rows SELECT")
 	r.Next()
 	r.Row()
 	r.Next()
@@ -140,7 +140,7 @@ func (driverError) Error() string { return "bad connection" }
 func TestReadErrorType(t *testing.T) {
 	sr, tracer := setup(t)
 
-	r := Start(context.Background(), tracer, "rows SELECT")
+	r := Start(t.Context(), tracer, "rows SELECT")
 	r.Next()
 	r.End(fmt.Errorf("reading rows: %w", driverError{}))
 
@@ -148,7 +148,7 @@ func TestReadErrorType(t *testing.T) {
 	// The type of the error itself, as semconv.ErrorType names it.
 	assert.Equal(t, "*fmt.wrapError", attrs(sr.Ended()[0])["error.type"].AsString())
 
-	r = Start(context.Background(), tracer, "rows SELECT")
+	r = Start(t.Context(), tracer, "rows SELECT")
 	r.Next()
 	r.End(driverError{})
 
@@ -161,7 +161,7 @@ func TestReadErrorType(t *testing.T) {
 func TestConcurrentCloseAndNext(t *testing.T) {
 	sr, tracer := setup(t)
 
-	r := Start(context.Background(), tracer, "rows SELECT")
+	r := Start(t.Context(), tracer, "rows SELECT")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -177,7 +177,7 @@ func TestConcurrentCloseAndNext(t *testing.T) {
 
 func TestNoAllocationPerRow(t *testing.T) {
 	_, tracer := setup(t)
-	r := Start(context.Background(), tracer, "rows SELECT")
+	r := Start(t.Context(), tracer, "rows SELECT")
 
 	allocs := testing.AllocsPerRun(1000, func() {
 		r.Next()

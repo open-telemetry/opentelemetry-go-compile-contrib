@@ -63,9 +63,21 @@ func TestSpanFromContextWithoutGLS(t *testing.T) {
 	assert.Equal(t, sc, SpanFromContextWithoutGLS(withSpan).SpanContext())
 }
 
+func TestSpanFromContextWithoutGLSDoesNotAllocate(t *testing.T) {
+	original := spanFromGLSFunc
+	RegisterSpanFromGLSFunc(defaultSpanFromGLS)
+	defer RegisterSpanFromGLSFunc(original)
+
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "v")
+	assert.Zero(t, testing.AllocsPerRun(100, func() {
+		SpanFromContextWithoutGLS(ctx)
+	}))
+}
+
 func TestWithoutGLSFallback(t *testing.T) {
 	var nilCtx context.Context
-	ctx := context.Background()
+	ctx := t.Context()
 	assert.False(t, IsGLSFallbackDisabled(nilCtx))
 	assert.False(t, IsGLSFallbackDisabled(ctx))
 

@@ -47,7 +47,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 func durationPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.HistogramDataPoint[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		if sm.Scope.Name != instrumentationName {
 			continue
@@ -92,7 +92,7 @@ func mockConn(t *testing.T) *pgx.Conn {
 		go handleMockPostgresConn(server)
 		return client, nil
 	}
-	conn, err := pgx.ConnectConfig(context.Background(), cfg)
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 	return conn
@@ -104,21 +104,21 @@ func TestCallsRecordDuration(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		op   string
-		run  func(tr *tracer, conn *pgx.Conn)
+		run  func(t *testing.T, tr *tracer, conn *pgx.Conn)
 	}{
 		{
 			name: "Query",
 			op:   "SELECT",
-			run: func(tr *tracer, conn *pgx.Conn) {
-				ctx := tr.TraceQueryStart(context.Background(), conn, pgx.TraceQueryStartData{SQL: "SELECT * FROM users WHERE id = $1"})
+			run: func(t *testing.T, tr *tracer, conn *pgx.Conn) {
+				ctx := tr.TraceQueryStart(t.Context(), conn, pgx.TraceQueryStartData{SQL: "SELECT * FROM users WHERE id = $1"})
 				tr.TraceQueryEnd(ctx, conn, pgx.TraceQueryEndData{})
 			},
 		},
 		{
 			name: "Batch",
 			op:   "BATCH",
-			run: func(tr *tracer, conn *pgx.Conn) {
-				ctx := tr.TraceBatchStart(context.Background(), conn, pgx.TraceBatchStartData{})
+			run: func(t *testing.T, tr *tracer, conn *pgx.Conn) {
+				ctx := tr.TraceBatchStart(t.Context(), conn, pgx.TraceBatchStartData{})
 				tr.TraceBatchQuery(ctx, conn, pgx.TraceBatchQueryData{SQL: "INSERT INTO items VALUES (1)"})
 				tr.TraceBatchQuery(ctx, conn, pgx.TraceBatchQueryData{SQL: "INSERT INTO items VALUES (2)"})
 				tr.TraceBatchEnd(ctx, conn, pgx.TraceBatchEndData{})
@@ -127,16 +127,16 @@ func TestCallsRecordDuration(t *testing.T) {
 		{
 			name: "CopyFrom",
 			op:   "COPY",
-			run: func(tr *tracer, conn *pgx.Conn) {
-				ctx := tr.TraceCopyFromStart(context.Background(), conn, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"items"}})
+			run: func(t *testing.T, tr *tracer, conn *pgx.Conn) {
+				ctx := tr.TraceCopyFromStart(t.Context(), conn, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"items"}})
 				tr.TraceCopyFromEnd(ctx, conn, pgx.TraceCopyFromEndData{})
 			},
 		},
 		{
 			name: "Prepare",
 			op:   "PREPARE",
-			run: func(tr *tracer, conn *pgx.Conn) {
-				ctx := tr.TracePrepareStart(context.Background(), conn, pgx.TracePrepareStartData{SQL: "SELECT 1"})
+			run: func(t *testing.T, tr *tracer, conn *pgx.Conn) {
+				ctx := tr.TracePrepareStart(t.Context(), conn, pgx.TracePrepareStartData{SQL: "SELECT 1"})
 				tr.TracePrepareEnd(ctx, conn, pgx.TracePrepareEndData{})
 			},
 		},
@@ -146,7 +146,7 @@ func TestCallsRecordDuration(t *testing.T) {
 			_, tr := setupTestTracer(t)
 			reader := setupMetrics(t)
 
-			tt.run(tr, conn)
+			tt.run(t, tr, conn)
 
 			points := durationPoints(t, reader)
 			require.Len(t, points, 1)
@@ -170,7 +170,7 @@ func TestQueryWithoutConnRecordsSystemName(t *testing.T) {
 	reader := setupMetrics(t)
 
 	// No connection and no operation name: db.system.name is still set.
-	ctx := tr.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{})
+	ctx := tr.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{})
 	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
 
 	points := durationPoints(t, reader)
@@ -185,10 +185,10 @@ func TestFailedCallsRecordDuration(t *testing.T) {
 	_, tr := setupTestTracer(t)
 	reader := setupMetrics(t)
 
-	ctx := tr.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "SELECT * FROM missing"})
+	ctx := tr.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{SQL: "SELECT * FROM missing"})
 	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: &pgconn.PgError{Code: "42P01"}})
 
-	ctx = tr.TracePrepareStart(context.Background(), nil, pgx.TracePrepareStartData{SQL: "SELECT 1"})
+	ctx = tr.TracePrepareStart(t.Context(), nil, pgx.TracePrepareStartData{SQL: "SELECT 1"})
 	tr.TracePrepareEnd(ctx, nil, pgx.TracePrepareEndData{Err: errors.New("connection reset")})
 
 	points := durationPoints(t, reader)
@@ -214,7 +214,7 @@ func TestNoRowsIsNotAnError(t *testing.T) {
 	_, tr := setupTestTracer(t)
 	reader := setupMetrics(t)
 
-	ctx := tr.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	ctx := tr.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
 	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: pgx.ErrNoRows})
 
 	points := durationPoints(t, reader)
@@ -228,7 +228,7 @@ func TestBatchWithFailedQueryRecordsError(t *testing.T) {
 	reader := setupMetrics(t)
 
 	// A query of the batch fails, but the batch itself ends without an error.
-	ctx := tr.TraceBatchStart(context.Background(), nil, pgx.TraceBatchStartData{})
+	ctx := tr.TraceBatchStart(t.Context(), nil, pgx.TraceBatchStartData{})
 	tr.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{SQL: "SELECT 1"})
 	tr.TraceBatchQuery(
 		ctx,
@@ -252,7 +252,7 @@ func TestBatchWithFailedQueriesRecordsLastError(t *testing.T) {
 	reader := setupMetrics(t)
 
 	// Two queries of the batch fail with distinct errors.
-	ctx := tr.TraceBatchStart(context.Background(), nil, pgx.TraceBatchStartData{})
+	ctx := tr.TraceBatchStart(t.Context(), nil, pgx.TraceBatchStartData{})
 	tr.TraceBatchQuery(
 		ctx,
 		nil,
@@ -316,19 +316,19 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	tr := &tracer{tr: tp.Tracer(instrumentationName)}
 	reader := setupMetrics(t)
 
-	ctx := tr.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	ctx := tr.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
 	querySpan := trackSpanEnd(ctx, t, queryCallKey{})
 	tr.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
 	assert.Equal(t, 1, querySpan.ends, "TraceQueryEnd must end the non-recording span")
 
-	ctx = tr.TraceBatchStart(context.Background(), nil, pgx.TraceBatchStartData{})
+	ctx = tr.TraceBatchStart(t.Context(), nil, pgx.TraceBatchStartData{})
 	batchSpan := trackSpanEnd(ctx, t, batchCallKey{})
 	tr.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{SQL: "SELECT 1", Err: errors.New("boom")})
 	tr.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{})
 	assert.Equal(t, 1, batchSpan.ends, "TraceBatchEnd must end the non-recording span")
 
 	ctx = tr.TraceCopyFromStart(
-		context.Background(),
+		t.Context(),
 		nil,
 		pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"items"}},
 	)
@@ -336,7 +336,7 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	tr.TraceCopyFromEnd(ctx, nil, pgx.TraceCopyFromEndData{})
 	assert.Equal(t, 1, copySpan.ends, "TraceCopyFromEnd must end the non-recording span")
 
-	ctx = tr.TracePrepareStart(context.Background(), nil, pgx.TracePrepareStartData{SQL: "SELECT 1"})
+	ctx = tr.TracePrepareStart(t.Context(), nil, pgx.TracePrepareStartData{SQL: "SELECT 1"})
 	prepareSpan := trackSpanEnd(ctx, t, prepareCallKey{})
 	tr.TracePrepareEnd(ctx, nil, pgx.TracePrepareEndData{})
 	assert.Equal(t, 1, prepareSpan.ends, "TracePrepareEnd must end the non-recording span")
@@ -374,7 +374,7 @@ func TestDisabledOrSuppressedRecordsNoDuration(t *testing.T) {
 		_, tr := setupTestTracer(t)
 		reader := setupMetrics(t)
 
-		run(tr, context.Background())
+		run(tr, t.Context())
 
 		assert.Empty(t, durationPoints(t, reader))
 	})
@@ -386,7 +386,7 @@ func TestDisabledOrSuppressedRecordsNoDuration(t *testing.T) {
 		reader := setupMetrics(t)
 
 		// database/sql measures these calls itself.
-		run(tr, runtime.SuppressSQLDriverInstrumentation(context.Background()))
+		run(tr, runtime.SuppressSQLDriverInstrumentation(t.Context()))
 
 		assert.Empty(t, durationPoints(t, reader))
 	})

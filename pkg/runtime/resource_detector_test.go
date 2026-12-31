@@ -75,7 +75,7 @@ func TestRegisterResourceDetectorAfterResourceIsBuilt(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	logs := captureLogs(t)
 
-	newResource(context.Background())
+	newResource(t.Context())
 
 	assert.False(t, RegisterResourceDetector("late", staticDetector()))
 	assert.Contains(t, logs.String(), "registered after the resource was built")
@@ -96,7 +96,7 @@ func TestNewResourceMergeOrder(t *testing.T) {
 		attribute.String("faas.name", "from-second"),
 	)))
 
-	res := newResource(context.Background())
+	res := newResource(t.Context())
 
 	assert.Equal(t, "from-detector", resourceValue(t, res, "service.name"),
 		"a registered detector overrides the built-in detectors")
@@ -129,7 +129,7 @@ func TestNewResourceSkipsFailingDetectors(t *testing.T) {
 		attribute.String("cloud.provider", "aws"),
 	)))
 
-	res := newResource(context.Background())
+	res := newResource(t.Context())
 	set := res.Set()
 
 	_, ok := set.Value(attribute.Key("cloud.region"))
@@ -160,7 +160,7 @@ func TestNewResourceKeepsAttributesOnSchemaURLConflict(t *testing.T) {
 		},
 	)))
 
-	res := newResource(context.Background())
+	res := newResource(t.Context())
 
 	assert.Equal(t, "my-function", resourceValue(t, res, "faas.name"))
 	_, ok := res.Set().Value(attribute.Key("process.pid"))

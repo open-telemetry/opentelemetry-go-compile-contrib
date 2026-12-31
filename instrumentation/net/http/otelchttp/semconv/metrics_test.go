@@ -92,7 +92,7 @@ func TestHTTPClientActiveRequests(t *testing.T) {
 	})
 	set := attribute.NewSet(attrs...)
 
-	client.AddActiveRequests(context.Background(), 1, set)
+	client.AddActiveRequests(t.Context(), 1, set)
 
 	require.Len(t, adds, 1)
 	assert.Equal(t, int64(1), adds[0].value)
@@ -125,7 +125,7 @@ func TestHTTPServerActiveRequests(t *testing.T) {
 	})
 	set := attribute.NewSet(attrs...)
 
-	server.AddActiveRequests(context.Background(), -1, set)
+	server.AddActiveRequests(t.Context(), -1, set)
 
 	require.Len(t, adds, 1)
 	assert.Equal(t, int64(-1), adds[0].value)

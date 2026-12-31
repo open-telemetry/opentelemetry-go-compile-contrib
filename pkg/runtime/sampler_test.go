@@ -184,13 +184,13 @@ func TestSetupTraceProviderWithFilteringSampler(t *testing.T) {
 	t.Setenv(envDropRootClientProducer, "true")
 	t.Setenv(envExcludedServerPaths, "/healthz")
 
-	err := setupTraceProvider(context.Background(), resource.Default())
+	err := setupTraceProvider(t.Context(), resource.Default())
 	require.NoError(t, err)
 	require.NotNil(t, tracerProvider)
 
 	// Tracer from initialized provider should drop root CLIENT
 	tr := otel.GetTracerProvider().Tracer("test")
-	_, span := tr.Start(context.Background(), "client-op", trace.WithSpanKind(trace.SpanKindClient))
+	_, span := tr.Start(t.Context(), "client-op", trace.WithSpanKind(trace.SpanKindClient))
 	assert.False(t, span.IsRecording(), "span should be non-recording under filtering sampler")
 	span.End()
 }
@@ -213,7 +213,7 @@ func TestSetupTraceProvider_NoErrorDuplication(t *testing.T) {
 	t.Setenv(envDropRootClientProducer, "true")
 	t.Setenv(tracesSamplerKey, "invalid_sampler_choice")
 
-	err := setupTraceProvider(context.Background(), resource.Default())
+	err := setupTraceProvider(t.Context(), resource.Default())
 	require.NoError(t, err)
 	assert.Equal(t, 1, relevantErrors, "SDK error handler should be called exactly once for invalid sampler")
 }
@@ -377,15 +377,15 @@ func TestSDKSamplerFromEnv_Parity(t *testing.T) {
 
 			// sdkTP uses the SDK's own environment parsing
 			sdkTP := sdktrace.NewTracerProvider(sdktrace.WithIDGenerator(idGen))
-			defer func() { _ = sdkTP.Shutdown(context.Background()) }()
+			defer func() { _ = sdkTP.Shutdown(t.Context()) }()
 
 			// customTP uses sdkSamplerFromEnv()
 			customTP := sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler), sdktrace.WithIDGenerator(idGen))
-			defer func() { _ = customTP.Shutdown(context.Background()) }()
+			defer func() { _ = customTP.Shutdown(t.Context()) }()
 
 			// 1. Root span
-			_, sdkRoot := sdkTP.Tracer("test").Start(context.Background(), "root")
-			_, customRoot := customTP.Tracer("test").Start(context.Background(), "root")
+			_, sdkRoot := sdkTP.Tracer("test").Start(t.Context(), "root")
+			_, customRoot := customTP.Tracer("test").Start(t.Context(), "root")
 			defer sdkRoot.End()
 			defer customRoot.End()
 			assert.Equal(
@@ -463,20 +463,20 @@ func TestAcceptanceScenarios(t *testing.T) {
 		tp := sdktrace.NewTracerProvider(
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 		)
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("acceptance-tracer")
 
-		_, clientSpan := tr.Start(context.Background(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
+		_, clientSpan := tr.Start(t.Context(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
 		assert.True(t, clientSpan.IsRecording())
 		assert.True(t, clientSpan.SpanContext().IsSampled())
 		clientSpan.End()
 
-		_, producerSpan := tr.Start(context.Background(), "producer-root", trace.WithSpanKind(trace.SpanKindProducer))
+		_, producerSpan := tr.Start(t.Context(), "producer-root", trace.WithSpanKind(trace.SpanKindProducer))
 		assert.True(t, producerSpan.IsRecording())
 		assert.True(t, producerSpan.SpanContext().IsSampled())
 		producerSpan.End()
 
-		_, serverSpan := tr.Start(context.Background(), "server-healthz",
+		_, serverSpan := tr.Start(t.Context(), "server-healthz",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz")),
 		)
@@ -499,15 +499,15 @@ func TestAcceptanceScenarios(t *testing.T) {
 		tp := sdktrace.NewTracerProvider(
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 		)
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("acceptance-tracer")
 
-		_, clientSpan := tr.Start(context.Background(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
+		_, clientSpan := tr.Start(t.Context(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
 		assert.False(t, clientSpan.IsRecording())
 		assert.False(t, clientSpan.SpanContext().IsSampled())
 		clientSpan.End()
 
-		_, serverSpan := tr.Start(context.Background(), "server-api",
+		_, serverSpan := tr.Start(t.Context(), "server-api",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/api/data")),
 		)
@@ -527,20 +527,20 @@ func TestAcceptanceScenarios(t *testing.T) {
 			sdktrace.WithSampler(samplerClientOnly),
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporterA)),
 		)
-		defer func() { _ = tpA.Shutdown(context.Background()) }()
+		defer func() { _ = tpA.Shutdown(t.Context()) }()
 		trA := tpA.Tracer("tr-a")
 
 		// Root CLIENT and PRODUCER dropped
-		_, cSpan := trA.Start(context.Background(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
+		_, cSpan := trA.Start(t.Context(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
 		assert.False(t, cSpan.IsRecording())
 		cSpan.End()
 
-		_, pSpan := trA.Start(context.Background(), "producer-root", trace.WithSpanKind(trace.SpanKindProducer))
+		_, pSpan := trA.Start(t.Context(), "producer-root", trace.WithSpanKind(trace.SpanKindProducer))
 		assert.False(t, pSpan.IsRecording())
 		pSpan.End()
 
 		// Root SERVER on /healthz is NOT dropped
-		_, sSpan := trA.Start(context.Background(), "GET /healthz",
+		_, sSpan := trA.Start(t.Context(), "GET /healthz",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz")),
 		)
@@ -565,20 +565,20 @@ func TestAcceptanceScenarios(t *testing.T) {
 			sdktrace.WithSampler(samplerPathOnly),
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporterB)),
 		)
-		defer func() { _ = tpB.Shutdown(context.Background()) }()
+		defer func() { _ = tpB.Shutdown(t.Context()) }()
 		trB := tpB.Tracer("tr-b")
 
 		// Root CLIENT and PRODUCER are NOT dropped
-		_, cSpan2 := trB.Start(context.Background(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
+		_, cSpan2 := trB.Start(t.Context(), "client-root", trace.WithSpanKind(trace.SpanKindClient))
 		assert.True(t, cSpan2.IsRecording())
 		cSpan2.End()
 
-		_, pSpan2 := trB.Start(context.Background(), "producer-root", trace.WithSpanKind(trace.SpanKindProducer))
+		_, pSpan2 := trB.Start(t.Context(), "producer-root", trace.WithSpanKind(trace.SpanKindProducer))
 		assert.True(t, pSpan2.IsRecording())
 		pSpan2.End()
 
 		// Root SERVER on /healthz IS dropped
-		_, sSpan2 := trB.Start(context.Background(), "GET /healthz",
+		_, sSpan2 := trB.Start(t.Context(), "GET /healthz",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz")),
 		)
@@ -602,12 +602,12 @@ func TestAcceptanceScenarios(t *testing.T) {
 			sdktrace.WithSampler(sampler),
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 		)
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("tr-4")
 
 		// Exact matches dropped
 		_, s1 := tr.Start(
-			context.Background(),
+			t.Context(),
 			"GET /healthz",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz")),
@@ -616,7 +616,7 @@ func TestAcceptanceScenarios(t *testing.T) {
 		s1.End()
 
 		_, s2 := tr.Start(
-			context.Background(),
+			t.Context(),
 			"GET /readyz",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/readyz")),
@@ -625,14 +625,14 @@ func TestAcceptanceScenarios(t *testing.T) {
 		s2.End()
 
 		// Query string on exact path is still dropped (url.path is matched)
-		_, s3 := tr.Start(context.Background(), "GET /healthz?full=1", trace.WithSpanKind(trace.SpanKindServer),
+		_, s3 := tr.Start(t.Context(), "GET /healthz?full=1", trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz"), attribute.String("url.query", "full=1")))
 		assert.False(t, s3.IsRecording())
 		s3.End()
 
 		// Trailing slash, sub-path, and case differences are NOT dropped
 		_, s4 := tr.Start(
-			context.Background(),
+			t.Context(),
 			"GET /healthz/",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz/")),
@@ -641,7 +641,7 @@ func TestAcceptanceScenarios(t *testing.T) {
 		s4.End()
 
 		_, s5 := tr.Start(
-			context.Background(),
+			t.Context(),
 			"GET /healthz/all",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz/all")),
@@ -650,7 +650,7 @@ func TestAcceptanceScenarios(t *testing.T) {
 		s5.End()
 
 		_, s6 := tr.Start(
-			context.Background(),
+			t.Context(),
 			"GET /Healthz",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/Healthz")),
@@ -680,10 +680,10 @@ func TestAcceptanceScenarios(t *testing.T) {
 			sdktrace.WithSampler(sampler),
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 		)
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("tr-5")
 
-		ctx, root := tr.Start(context.Background(), "GET /items",
+		ctx, root := tr.Start(t.Context(), "GET /items",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/items")),
 		)
@@ -716,10 +716,10 @@ func TestAcceptanceScenarios(t *testing.T) {
 			sdktrace.WithSampler(sampler),
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 		)
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("tr-6")
 
-		ctx, root := tr.Start(context.Background(), "GET /healthz",
+		ctx, root := tr.Start(t.Context(), "GET /healthz",
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(attribute.String("url.path", "/healthz")),
 		)
@@ -751,7 +751,7 @@ func TestAcceptanceScenarios(t *testing.T) {
 				sdktrace.WithSampler(sampler),
 				sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 			)
-			defer func() { _ = tp.Shutdown(context.Background()) }()
+			defer func() { _ = tp.Shutdown(t.Context()) }()
 			tr := tp.Tracer("tr-7")
 
 			// Create a context with an unrelated local unsampled parent
@@ -779,7 +779,7 @@ func TestAcceptanceScenarios(t *testing.T) {
 			sdktrace.WithSampler(sampler),
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 		)
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("tr-8")
 
 		remoteUnsampled := makeParentContext(true, false, trace.TraceState{})
@@ -803,7 +803,7 @@ func TestAcceptanceScenarios(t *testing.T) {
 			sdktrace.WithSampler(sampler),
 			sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
 		)
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("tr-9")
 
 		// Remote sampled -> sampled
@@ -832,7 +832,7 @@ func TestAcceptanceScenarios(t *testing.T) {
 
 		sampler := newRootFilteringSampler(sdktrace.AlwaysSample(), true, map[string]struct{}{"/healthz": {}})
 		tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler))
-		defer func() { _ = tp.Shutdown(context.Background()) }()
+		defer func() { _ = tp.Shutdown(t.Context()) }()
 		tr := tp.Tracer("tr-10")
 
 		// Create a local unsampled parent that carries TraceState

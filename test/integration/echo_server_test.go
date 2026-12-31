@@ -51,7 +51,7 @@ func TestEchoServer(t *testing.T) {
 			wantStatus: http.StatusInternalServerError,
 			assertSpan: func(t *testing.T, span ptrace.Span) {
 				testutil.RequireAttribute(t, span, string(semconv.HTTPResponseStatusCodeKey), int64(500))
-				testutil.RequireAttributeExists(t, span, string(semconv.ErrorTypeKey))
+				testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "500")
 			},
 		},
 		{
@@ -65,6 +65,8 @@ func TestEchoServer(t *testing.T) {
 					"span status must be Error when c.Error() was called")
 				assert.GreaterOrEqual(t, span.Events().Len(), 1,
 					"span must have at least one exception event from RecordError")
+				// The net/http hook replaces the error's type with the status code for a 5xx.
+				testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "500")
 			},
 		},
 		{
@@ -78,6 +80,8 @@ func TestEchoServer(t *testing.T) {
 					"span status must be Error when the handler returned an error")
 				assert.GreaterOrEqual(t, span.Events().Len(), 1,
 					"span must have at least one exception event from RecordError")
+				// The net/http hook replaces the error's type with the status code for a 5xx.
+				testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "500")
 			},
 		},
 		{
@@ -103,6 +107,7 @@ func TestEchoServer(t *testing.T) {
 				assert.Equal(t, ptrace.StatusCodeError, span.Status().Code(),
 					"an error answered with an implicit 200 must set the span status to Error")
 				assert.Equal(t, 1, span.Events().Len(), "the error must be recorded as an exception event")
+				testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "*fmt.wrapError")
 			},
 		},
 		{

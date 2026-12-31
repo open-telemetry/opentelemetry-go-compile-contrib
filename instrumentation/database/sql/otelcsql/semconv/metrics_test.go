@@ -38,7 +38,7 @@ func (customDBError) Error() string { return "query failed" }
 func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) metricdata.ResourceMetrics {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	return rm
 }
 
@@ -83,7 +83,7 @@ func TestNewClientMetrics_HistogramConfigAndRecording(t *testing.T) {
 		DbName:     "testdb",
 	}
 
-	metrics.RecordOperationDuration(context.Background(), 0.025, req, nil)
+	metrics.RecordOperationDuration(t.Context(), 0.025, req, nil)
 
 	rm := collectMetrics(t, reader)
 	hist := findHistogramMetric(t, rm, "db.client.operation.duration")
@@ -121,8 +121,8 @@ func TestClientMetrics_ErrorPathSetsErrorType(t *testing.T) {
 		DbName:     "appdb",
 	}
 
-	metrics.RecordOperationDuration(context.Background(), 0.12, req, errors.New("connection refused"))
-	metrics.RecordOperationDuration(context.Background(), 0.004, req, customDBError{})
+	metrics.RecordOperationDuration(t.Context(), 0.12, req, errors.New("connection refused"))
+	metrics.RecordOperationDuration(t.Context(), 0.004, req, customDBError{})
 
 	rm := collectMetrics(t, reader)
 	hist := findHistogramMetric(t, rm, "db.client.operation.duration")
@@ -254,10 +254,10 @@ func TestClientMetrics_NilAndZeroSafety(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		var zero ClientMetrics
-		zero.RecordOperationDuration(context.Background(), 0.01, req, nil)
+		zero.RecordOperationDuration(t.Context(), 0.01, req, nil)
 
 		nilMeter := NewClientMetrics(nil)
-		nilMeter.RecordOperationDuration(context.Background(), 0.01, req, nil)
+		nilMeter.RecordOperationDuration(t.Context(), 0.01, req, nil)
 	})
 
 	reader := sdkmetric.NewManualReader()
@@ -290,6 +290,6 @@ func TestNewClientMetrics_HistogramCreationError(t *testing.T) {
 	require.Len(t, handled, 1)
 	require.ErrorIs(t, handled[0], wantErr)
 	assert.NotPanics(t, func() {
-		metrics.RecordOperationDuration(context.Background(), 0.01, DatabaseSqlRequest{DriverName: "mysql"}, nil)
+		metrics.RecordOperationDuration(t.Context(), 0.01, DatabaseSqlRequest{DriverName: "mysql"}, nil)
 	})
 }
