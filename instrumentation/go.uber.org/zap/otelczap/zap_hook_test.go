@@ -4,6 +4,7 @@
 package zap
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -142,9 +143,44 @@ func TestBeforeCheckedEntryWrite_PreservesExistingFields(t *testing.T) {
 
 	got := requireFields(t, ictx)
 	require.Len(t, got, 3)
-	assert.Equal(t, existing, got[0])
-	assert.Equal(t, stringField(traceIDKey, "abc123traceId"), got[1])
-	assert.Equal(t, stringField(spanIDKey, "def456spanId"), got[2])
+	assert.Equal(t, stringField(traceIDKey, "abc123traceId"), got[0])
+	assert.Equal(t, stringField(spanIDKey, "def456spanId"), got[1])
+	assert.Equal(t, existing, got[2])
+}
+
+// zap.Namespace nests every field after it, so the ids have to come first.
+func TestBeforeCheckedEntryWrite_NamespaceDoesNotNestIDs(t *testing.T) {
+	runtime.RegisterTraceAndSpanIDFunc(func() (string, string) {
+		return "abc123traceId", "def456spanId"
+	})
+	t.Cleanup(func() {
+		runtime.RegisterTraceAndSpanIDFunc(func() (string, string) {
+			return "", ""
+		})
+	})
+
+	var buf bytes.Buffer
+	core := zapcore.NewCore(
+		zapcore.NewJSONEncoder(zapcore.EncoderConfig{MessageKey: "msg"}),
+		zapcore.AddSync(&buf),
+		zapcore.InfoLevel,
+	)
+	ce := core.Check(zapcore.Entry{Message: "hello"}, nil)
+	require.NotNil(t, ce)
+
+	ictx := hooktest.NewMockHookContext()
+	BeforeCheckedEntryWrite(ictx, ce,
+		zapcore.Field{Key: "request", Type: zapcore.NamespaceType},
+		stringField("method", "GET"),
+	)
+	ce.Write(requireFields(t, ictx)...)
+
+	assert.JSONEq(t, `{
+		"msg": "hello",
+		"trace_id": "abc123traceId",
+		"span_id": "def456spanId",
+		"request": {"method": "GET"}
+	}`, buf.String())
 }
 
 func TestBeforeCheckedEntryWrite_DoesNotAliasCallerSlice(t *testing.T) {
@@ -169,9 +205,9 @@ func TestBeforeCheckedEntryWrite_DoesNotAliasCallerSlice(t *testing.T) {
 
 	got := requireFields(t, ictx)
 	require.Len(t, got, 3)
-	assert.Equal(t, stringField("key", "value"), got[0])
-	assert.Equal(t, stringField(traceIDKey, "abc123traceId"), got[1])
-	assert.Equal(t, stringField(spanIDKey, "def456spanId"), got[2])
+	assert.Equal(t, stringField(traceIDKey, "abc123traceId"), got[0])
+	assert.Equal(t, stringField(spanIDKey, "def456spanId"), got[1])
+	assert.Equal(t, stringField("key", "value"), got[2])
 }
 
 func requireFields(t *testing.T, ictx *hooktest.MockHookContext) []zapcore.Field {
