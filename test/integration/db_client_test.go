@@ -317,11 +317,12 @@ func TestDBClient(t *testing.T) {
 
 		// Regression for #1187: Commit must land in the same trace as BeginTx,
 		// not get orphaned onto its own trace by starting from
-		// context.Background(). (ExecContext's span isn't asserted here: it
-		// takes its own ctx argument from the caller, independent of the
-		// transaction's begin context, so it isn't guaranteed to match.)
+		// context.Background(). The statement's context has no span, so it must
+		// land there too.
 		require.Equal(t, beginSpan.TraceID(), commitSpan.TraceID(),
 			"commit span must share the transaction's trace, not start a new one")
+		require.Equal(t, beginSpan.TraceID(), execSpan.TraceID(),
+			"exec span must share the transaction's trace, not start a new one")
 	})
 
 	t.Run("TransactionRollback", func(t *testing.T) {

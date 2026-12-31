@@ -58,6 +58,9 @@ type connInfo struct {
 	dbName   string
 	// sql is the statement text. Only the Prepare and Tx.Stmt hooks set it.
 	sql string
+	// txCtx is the transaction's context. Only the Tx hooks that return a
+	// statement set it.
+	txCtx context.Context
 }
 
 // applyToStmt copies the connection identity onto a statement, which keeps it in
@@ -70,6 +73,7 @@ func (c *connInfo) applyToStmt(stmt *sql.Stmt) {
 		"dbName":   c.dbName,
 	}
 	stmt.DSN = c.dsn
+	stmt.OtelCtx = c.txCtx
 }
 
 // queryState is what instrumentStart hands to instrumentEnd and to the BeginTx
@@ -523,6 +527,7 @@ func beforeTxPrepareContextInstrumentation(ictx hook.HookContext, tx *sql.Tx, ct
 		driver:   tx.DriverName,
 		dsn:      tx.DSN,
 		dbName:   tx.DbName,
+		txCtx:    tx.OtelCtx,
 	})
 }
 
@@ -539,7 +544,7 @@ func beforeTxStmtContextInstrumentation(ictx hook.HookContext, tx *sql.Tx, ctx c
 	if !clientEnabler.Enable() {
 		return
 	}
-	if stmt == nil || stmt.Data == nil {
+	if tx == nil || stmt == nil || stmt.Data == nil {
 		return
 	}
 	ictx.SetData(&connInfo{
@@ -548,6 +553,7 @@ func beforeTxStmtContextInstrumentation(ictx hook.HookContext, tx *sql.Tx, ctx c
 		dsn:      stmt.DSN,
 		sql:      stmt.Data["sql"],
 		dbName:   stmt.Data["dbName"],
+		txCtx:    tx.OtelCtx,
 	})
 }
 
@@ -573,7 +579,7 @@ func beforeTxExecContextInstrumentation(
 	if tx == nil {
 		return
 	}
-	ctx = suppressSQLDriver(ictx, ctx)
+	ctx = withTxParent(suppressSQLDriver(ictx, ctx), tx.OtelCtx)
 	instrumentStart(ictx, ctx, query, tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName, args...)
 }
 
@@ -594,7 +600,7 @@ func beforeTxQueryContextInstrumentation(
 	if tx == nil {
 		return
 	}
-	ctx = suppressSQLDriver(ictx, ctx)
+	ctx = withTxParent(suppressSQLDriver(ictx, ctx), tx.OtelCtx)
 	instrumentStart(ictx, ctx, query, tx.Endpoint, tx.DriverName, tx.DSN, tx.DbName, args...)
 }
 
@@ -657,6 +663,18 @@ func txContext(tx *sql.Tx) context.Context {
 	return context.Background()
 }
 
+// withTxParent returns ctx with the span from txCtx, the context stored on the
+// transaction, when ctx has no span of its own. Tx.Exec, Tx.Query and the Stmt
+// methods without a context pass context.Background(), so outside a traced
+// request each of their spans would otherwise start a separate trace. txCtx is
+// nil for a statement that does not belong to a transaction.
+func withTxParent(ctx, txCtx context.Context) context.Context {
+	if ctx == nil || txCtx == nil || trace.SpanFromContext(ctx).SpanContext().IsValid() {
+		return ctx
+	}
+	return trace.ContextWithSpan(ctx, trace.SpanFromContext(txCtx))
+}
+
 func afterTxRollbackInstrumentation(ictx hook.HookContext, err error) {
 	markTxDone(ictx)
 	// Rollback returns ErrTxDone when the transaction is already finished, for
@@ -680,7 +698,7 @@ func beforeStmtExecContextInstrumentation(
 	if stmt == nil {
 		return
 	}
-	ctx = suppressSQLDriver(ictx, ctx)
+	ctx = withTxParent(suppressSQLDriver(ictx, ctx), stmt.OtelCtx)
 	sql1, endpoint, driverName, dsn, dbName := "", "", "", "", ""
 	if stmt.Data != nil {
 		sql1, endpoint, driverName, dsn, dbName = stmt.Data["sql"], stmt.Data["endpoint"], stmt.Data["driver"], stmt.DSN, stmt.Data["dbName"]
@@ -704,7 +722,7 @@ func beforeStmtQueryContextInstrumentation(
 	if stmt == nil {
 		return
 	}
-	ctx = suppressSQLDriver(ictx, ctx)
+	ctx = withTxParent(suppressSQLDriver(ictx, ctx), stmt.OtelCtx)
 	sql1, endpoint, driverName, dsn, dbName := "", "", "", "", ""
 	if stmt.Data != nil {
 		sql1, endpoint, driverName, dsn, dbName = stmt.Data["sql"], stmt.Data["endpoint"], stmt.Data["driver"], stmt.DSN, stmt.Data["dbName"]

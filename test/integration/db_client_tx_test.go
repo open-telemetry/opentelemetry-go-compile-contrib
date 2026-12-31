@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
@@ -121,6 +122,63 @@ func TestDBClientTxParent(t *testing.T) {
 						"%s span parent must be tx-parent", end)
 				})
 			}
+		}
+	}
+
+	t.Run("statements", testDBClientTxStatements)
+}
+
+// testDBClientTxStatements checks the parent of statements run in a
+// transaction. With no active span they are children of the begin span, or of
+// the transaction's parent if it has one, like the commit and rollback spans
+// above. A statement run under another span, whether passed in its context or
+// only active in goroutine-local storage, stays under that span.
+func testDBClientTxStatements(t *testing.T) {
+	statements := map[string]string{
+		"exec":      "INSERT INTO tx_exec VALUES (1)",
+		"query":     "SELECT id, name FROM tx_query",
+		"query row": "SELECT id, name FROM tx_query_row",
+		"prepare":   "INSERT INTO tx_prepare VALUES (1)",
+		"stmt":      "SELECT id, name FROM tx_stmt",
+	}
+
+	for _, parent := range []string{"none", "explicit", "implicit", "implicit-ended"} {
+		for _, begin := range []string{"db", "conn"} {
+			t.Run(parent+"/"+begin, func(t *testing.T) {
+				f := testutil.NewTestFixture(t)
+				f.Run("dbclienttx", "-parent="+parent, "-begin="+begin, "-statements")
+
+				txParent := testutil.RequireSpan(t, f.Traces(),
+					testutil.IsClient,
+					testutil.HasAttribute("db.operation.name", "START"),
+				)
+				if parent != "none" {
+					txParent = testutil.RequireSpan(t, f.Traces(), testutil.HasName("tx-parent"))
+				}
+				for name, query := range statements {
+					span := testutil.RequireSpan(t, f.Traces(),
+						testutil.IsClient,
+						testutil.HasAttribute("db.query.text", query),
+					)
+					assert.Equal(t, txParent.TraceID(), span.TraceID(),
+						"%s span must share the transaction's trace", name)
+					assert.Equal(t, txParent.SpanID(), span.ParentSpanID(),
+						"%s span parent must be %s", name, txParent.Name())
+				}
+
+				ownParent := testutil.RequireSpan(t, f.Traces(), testutil.HasName("statement-parent"))
+				for _, query := range []string{
+					"INSERT INTO tx_own_span VALUES (1)",
+					"INSERT INTO tx_active_span VALUES (1)",
+				} {
+					own := testutil.RequireSpan(t, f.Traces(),
+						testutil.IsClient,
+						testutil.HasAttribute("db.query.text", query),
+					)
+					assert.Equal(t, ownParent.SpanID(), own.ParentSpanID(),
+						"%q must stay under the span it ran in", query)
+				}
+			})
 		}
 	}
 }
