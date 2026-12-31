@@ -158,6 +158,20 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 	})
 }
 
+// BeforeServerServeHTTP adapts Go 1.28+'s (*http.Server).serveHTTP signature to
+// BeforeServeHTTP. Parameter slots 1 and 2 remain ResponseWriter and *Request so
+// AfterServeHTTP works identically across Go <1.28 and Go 1.28+.
+func BeforeServerServeHTTP( //nolint:revive // argument-limit: matches (*http.Server).serveHTTP (HookContext + recv + 4 params)
+	ictx hook.HookContext,
+	recv *http.Server,
+	w http.ResponseWriter,
+	r *http.Request,
+	_ bool,
+	_ http.Handler,
+) {
+	BeforeServeHTTP(ictx, recv, w, r)
+}
+
 func AfterServeHTTP(ictx hook.HookContext) {
 	data, ok := ictx.GetData().(*hookData)
 	if !ok || data == nil || data.span == nil {
