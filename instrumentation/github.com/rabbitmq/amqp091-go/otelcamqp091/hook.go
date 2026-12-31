@@ -380,6 +380,7 @@ func startDeliverySpan(
 	}
 	s := &settlingAcknowledger{
 		inner:   d.Acknowledger,
+		tag:     d.DeliveryTag,
 		span:    span,
 		local:   local,
 		channel: nil,
@@ -542,8 +543,22 @@ func (p *pendingAcks) settle(tag uint64, multiple bool, err error) {
 	}
 	p.mu.Unlock()
 	for _, s := range toEnd {
+		// A settle on the channel can cover deliveries of any of its consumers.
+		if s.local != nil {
+			s.local.remove(s)
+		}
 		s.end(err)
 	}
+}
+
+// remove drops s without ending its span. Delivery tags restart when the client
+// reopens a channel, so a newer delivery stored under the same tag is kept.
+func (p *pendingAcks) remove(s *settlingAcknowledger) {
+	p.mu.Lock()
+	if p.acks[s.tag] == s {
+		delete(p.acks, s.tag)
+	}
+	p.mu.Unlock()
 }
 
 func (p *pendingAcks) endAll() {
@@ -558,6 +573,7 @@ func (p *pendingAcks) endAll() {
 
 type settlingAcknowledger struct {
 	inner   amqp.Acknowledger
+	tag     uint64
 	span    trace.Span
 	once    sync.Once
 	local   *pendingAcks
