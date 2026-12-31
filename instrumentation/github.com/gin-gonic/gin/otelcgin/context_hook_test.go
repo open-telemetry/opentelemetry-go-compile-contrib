@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
@@ -313,6 +314,44 @@ func TestAfterNext_RecordsGinErrors(t *testing.T) {
 	require.Len(t, events, 2)
 	assert.Equal(t, "exception", events[0].Name)
 	assert.Equal(t, "exception", events[1].Name)
+	assert.Contains(t, ended.Attributes(), semconv.ErrorType(errors.New("")),
+		"error.type must be set from the last error")
+}
+
+type fallbackError struct{}
+
+func (fallbackError) Error() string { return "fallback failed" }
+
+func TestAfterNext_ErrorTypeFromLastErrorOn2xx(t *testing.T) {
+	sr, tr := setupContextTracer(t)
+	_, span := tr.Start(context.Background(), "GET")
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ictx := hooktest.NewMockHookContext(c)
+		BeforeNext(ictx, c)
+		c.Next()
+		AfterNext(ictx)
+	})
+	r.GET("/users/:id", func(c *gin.Context) {
+		_ = c.Error(errors.New("cache miss"))
+		_ = c.Error(fallbackError{})
+		c.String(http.StatusOK, "served stale data")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+	req = req.WithContext(trace.ContextWithSpan(context.Background(), span))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	span.End()
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Len(t, sr.Ended(), 1)
+	ended := sr.Ended()[0]
+	assert.Equal(t, codes.Error, ended.Status().Code)
+	// The net/http server hook sets error.type only for 5xx, so on a 2xx the
+	// gin hook is the only place it comes from.
+	assert.Contains(t, ended.Attributes(), semconv.ErrorType(fallbackError{}))
 }
 
 func TestAfterNext_NoErrorsIsNoop(t *testing.T) {

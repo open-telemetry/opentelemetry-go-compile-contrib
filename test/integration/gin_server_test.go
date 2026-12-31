@@ -64,6 +64,8 @@ func TestGinServer(t *testing.T) {
 					"span status must be Error when c.Error() was called")
 				assert.GreaterOrEqual(t, span.Events().Len(), 1,
 					"span must have at least one exception event from RecordError")
+				// A 200 response, so error.type comes from the gin hook.
+				testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "*errors.errorString")
 			},
 		},
 		{
@@ -90,6 +92,8 @@ func TestGinServer(t *testing.T) {
 					"span status must be Error for a 5xx response")
 				assert.GreaterOrEqual(t, span.Events().Len(), 1,
 					"span must have an exception event from RecordError")
+				// The net/http hook replaces the error's type with the status code for a 5xx.
+				testutil.RequireAttribute(t, span, string(semconv.ErrorTypeKey), "500")
 			},
 		},
 		{

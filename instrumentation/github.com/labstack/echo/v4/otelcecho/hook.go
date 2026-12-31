@@ -184,6 +184,9 @@ func recordRequestError(c echo.Context, err error) {
 func setSpanError(span trace.Span, err error) {
 	span.SetStatus(codes.Error, err.Error())
 	span.RecordError(err)
+	// A failed request needs error.type. The net/http server hook sets it
+	// only for a 5xx response, later, so it replaces this value then.
+	span.SetAttributes(semconv.ErrorType(err))
 }
 
 func isClientErrorStatus(status int) bool {

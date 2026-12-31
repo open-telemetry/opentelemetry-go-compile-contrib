@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
@@ -650,6 +651,9 @@ func TestRecordRequestError_NoOpCustomErrorHandlerRecordsError(t *testing.T) {
 			ended := sr.Ended()[0]
 			assert.Equal(t, codes.Error, ended.Status().Code)
 			assert.Len(t, ended.Events(), 1)
+			// No 5xx response, so the net/http server hook adds no error.type.
+			assert.Contains(t, ended.Attributes(),
+				semconv.ErrorType(fmt.Errorf("validate user: %w", errValidation)))
 		})
 	}
 }
@@ -688,6 +692,11 @@ func TestRecordRequestError_ResponseWrittenAfterContextError(t *testing.T) {
 			ended := sr.Ended()[0]
 			assert.Equal(t, tt.wantCode, ended.Status().Code)
 			assert.Len(t, ended.Events(), tt.wantEvents)
+			hasErrorType := false
+			for _, kv := range ended.Attributes() {
+				hasErrorType = hasErrorType || kv.Key == semconv.ErrorTypeKey
+			}
+			assert.Equal(t, tt.wantCode == codes.Error, hasErrorType)
 		})
 	}
 }
