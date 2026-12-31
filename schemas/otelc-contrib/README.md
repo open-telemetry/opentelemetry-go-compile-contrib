@@ -28,6 +28,7 @@ schemas/otelc-contrib/
 │   ├── clickhouse.yaml      # ClickHouse/clickhouse-go (v2) native API client and rows spans + operation-duration metric
 │   ├── pgx.yaml             # jackc/pgx (v5) client spans + operation-duration metric
 │   ├── semaphore.yaml       # golang.org/x/sync/semaphore acquire-wait histogram
+│   ├── singleflight.yaml    # golang.org/x/sync/singleflight call and execution counters
 │   ├── gin.yaml             # gin-gonic/gin server-span enrichment
 │   ├── chi.yaml             # go-chi/chi/v5 server-span enrichment
 │   ├── mux.yaml             # gorilla/mux server-span enrichment
@@ -74,6 +75,7 @@ signals an undeclared instrumentation.
 | `github.com/ClickHouse/clickhouse-go/v2`                           | `clickhouse.yaml`    | DB client and rows spans, operation duration (`database.yaml`)         |
 | `github.com/jackc/pgx/v5`                                          | `pgx.yaml`           | DB client spans, operation duration (`database.yaml`)                  |
 | `golang.org/x/sync/semaphore`                                      | `semaphore.yaml`     | Semaphore acquire-wait histogram                                       |
+| `golang.org/x/sync/singleflight`                                   | `singleflight.yaml`  | Singleflight call and execution counters                               |
 | `github.com/gin-gonic/gin`                                         | `gin.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/go-chi/chi/v5`                                         | `chi.yaml`           | `http.route` on the enclosing `net/http` server span                   |
 | `github.com/gorilla/mux`                                           | `mux.yaml`           | `http.route` on the enclosing `net/http` server span                   |

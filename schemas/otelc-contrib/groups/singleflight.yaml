@@ -1,0 +1,33 @@
+groups:
+  # ---------------------------------------------------------------------------
+  # golang.org/x/sync/singleflight instrumentation emission contract.
+  #
+  # Source of truth for this file:
+  #   instrumentation/golang.org/x/sync/singleflight/otelcsingleflight/hook.go
+  #
+  # The instrumentation records one incrementation of singleflight.total.calls
+  # for every (*singleflight.Group).Do call and one incrementation of
+  # singleflight.total.executions when the function passed to that Do call is
+  # actually executed. Failed calls and executions carry error.type, derived
+  # with semconv.ErrorType. Successful ones emit no attributes.
+  # ---------------------------------------------------------------------------
+
+  - id: metric.otelc.singleflight.total.calls
+    type: metric
+    metric_name: singleflight.total.calls
+    instrument: counter
+    unit: "{call}"
+    stability: development
+    brief: Number of calls to (*singleflight.Group).Do.
+    attributes:
+      - ref: error.type
+
+  - id: metric.otelc.singleflight.total.executions
+    type: metric
+    metric_name: singleflight.total.executions
+    instrument: counter
+    unit: "{execution}"
+    stability: development
+    brief: Number of executions of the function passed to (*singleflight.Group).Do.
+    attributes:
+      - ref: error.type
