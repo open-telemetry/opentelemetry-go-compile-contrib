@@ -150,6 +150,14 @@ func (o *otelRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redi
 
 		// Get trace attributes from semconv
 		attrs := semconv.RedisClientRequestTraceAttrs(request)
+		batchSize := len(cmds)
+		// Transaction pipelines include the MULTI and EXEC framing commands.
+		if batchSize >= 2 && cmds[0].Name() == "multi" && cmds[batchSize-1].Name() == "exec" {
+			batchSize -= 2
+		}
+		if batchSize != 1 {
+			attrs = append(attrs, otelsemconv.DBOperationBatchSize(batchSize))
+		}
 
 		// Start span
 		spanName := request.FullName

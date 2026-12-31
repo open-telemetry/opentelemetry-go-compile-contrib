@@ -19,6 +19,12 @@ telemetry:
     spans:
       - kind: client
         attributes:
+          - name: db.operation.batch.size
+            type: int
+            examples:
+              - 2
+              - 3
+              - 4
           - name: db.operation.name
             type: string
             examples:

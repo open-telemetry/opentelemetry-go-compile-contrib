@@ -59,7 +59,8 @@ func operationDuration() metric.Float64Histogram {
 func metricAttrs(spanAttrs []attribute.KeyValue) []attribute.KeyValue {
 	attrs := make([]attribute.KeyValue, 0, len(spanAttrs))
 	for _, kv := range spanAttrs {
-		if kv.Key == otelsemconv.DBQueryTextKey || kv.Key == otelsemconv.NetworkTransportKey {
+		if kv.Key == otelsemconv.DBQueryTextKey || kv.Key == otelsemconv.NetworkTransportKey ||
+			kv.Key == otelsemconv.DBOperationBatchSizeKey {
 			continue
 		}
 		attrs = append(attrs, kv)

@@ -465,7 +465,7 @@ func TestProcessHook_RedactsAuthCredentials(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			initOnce = *new(sync.Once)
+			initOnce = sync.Once{}
 			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "redis")
 
 			sr := setupTestTracer(t)
@@ -713,6 +713,46 @@ func TestProcessPipelineHook_CreatesSpan(t *testing.T) {
 	}
 	assert.Equal(t, "redis", attrMap["db.system.name"])
 	assert.Equal(t, "pipeline", attrMap["db.operation.name"])
+	assert.Equal(t, int64(3), attrMap["db.operation.batch.size"])
+}
+
+func TestProcessPipelineHook_BatchSize(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "redis")
+	for _, tt := range []struct {
+		name     string
+		commands []string
+		want     int64
+		present  bool
+	}{
+		{name: "empty", want: 0, present: true},
+		{name: "single", commands: []string{"get"}},
+		{name: "transaction", commands: []string{"multi", "get", "set", "exec"}, want: 2, present: true},
+		{name: "single transaction", commands: []string{"multi", "get", "exec"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			initOnce = sync.Once{}
+			sr := setupTestTracer(t)
+			cmds := make([]redis.Cmder, 0, len(tt.commands))
+			for _, name := range tt.commands {
+				cmds = append(cmds, redis.NewCmd(context.Background(), name))
+			}
+			hook := newOtelRedisHook("localhost:6379", "tcp").ProcessPipelineHook(
+				func(context.Context, []redis.Cmder) error { return nil },
+			)
+			require.NoError(t, hook(context.Background(), cmds))
+			spans := sr.Ended()
+			require.Len(t, spans, 1)
+			attrs := make(map[string]any)
+			for _, attr := range spans[0].Attributes() {
+				attrs[string(attr.Key)] = attr.Value.AsInterface()
+			}
+			if tt.present {
+				assert.Equal(t, tt.want, attrs["db.operation.batch.size"])
+			} else {
+				assert.NotContains(t, attrs, "db.operation.batch.size")
+			}
+		})
+	}
 }
 
 func TestProcessPipelineHook_TruncatesLongPipeline(t *testing.T) {
