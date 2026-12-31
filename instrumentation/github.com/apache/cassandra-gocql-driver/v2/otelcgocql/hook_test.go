@@ -6,6 +6,7 @@ package gocql
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -343,4 +344,28 @@ func spanErrorType(span sdktrace.ReadOnlySpan) string {
 		}
 	}
 	return ""
+}
+
+func TestConnectSpanName(t *testing.T) {
+	ip4 := net.ParseIP("10.0.0.2")
+	ip6 := net.ParseIP("2001:db8::1")
+	tests := []struct {
+		name string
+		host net.IP
+		port int
+		want string
+	}{
+		{"no host", nil, 9042, "CONNECT"},
+		{"host and port", ip4, 9042, "CONNECT 10.0.0.2:9042"},
+		{"ipv6 host and port", ip6, 9042, "CONNECT [2001:db8::1]:9042"},
+		{"highest port", ip4, 65535, "CONNECT 10.0.0.2:65535"},
+		{"port above 65535", ip4, 65536, "CONNECT 10.0.0.2"},
+		{"port zero", ip4, 0, "CONNECT 10.0.0.2"},
+		{"negative port", ip4, -1, "CONNECT 10.0.0.2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, connectSpanName(tt.host, tt.port))
+		})
+	}
 }

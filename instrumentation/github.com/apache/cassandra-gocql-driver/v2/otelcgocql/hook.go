@@ -5,6 +5,7 @@ package gocql
 
 import (
 	"context"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -223,7 +224,8 @@ func batchSpanName(keyspace string) string {
 func connectSpanName(host net.IP, port int) string {
 	if len(host) > 0 {
 		addr := host.String()
-		if port > 0 {
+		// Same range as server.port, so the name never shows a port the span leaves out.
+		if port > 0 && port <= math.MaxUint16 {
 			return "CONNECT " + net.JoinHostPort(addr, strconv.Itoa(port))
 		}
 		return "CONNECT " + addr

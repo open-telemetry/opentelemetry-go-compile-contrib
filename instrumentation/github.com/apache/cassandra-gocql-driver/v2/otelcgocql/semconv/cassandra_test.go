@@ -189,3 +189,41 @@ func toAttrMap(attrs []attribute.KeyValue) map[string]any {
 	}
 	return attrMap
 }
+
+func TestServerPortRange(t *testing.T) {
+	host := net.ParseIP("10.0.0.2")
+	tests := []struct {
+		name string
+		port int
+		want int64 // 0 means server.port is not set
+	}{
+		{"lowest port", 1, 1},
+		{"default native port", 9042, 9042},
+		{"highest port", 65535, 65535},
+		{"port above 65535", 65536, 0},
+		{"port far out of range", 99999, 0},
+		{"port zero", 0, 0},
+		{"negative port", -1, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			builders := map[string][]attribute.KeyValue{
+				"query trace":    QueryClientTraceAttrs(QueryRequest{Host: host, Port: tt.port}),
+				"query metric":   QueryClientMetricAttrs(QueryRequest{Host: host, Port: tt.port}),
+				"batch trace":    BatchClientTraceAttrs(BatchRequest{Host: host, Port: tt.port}),
+				"batch metric":   BatchClientMetricAttrs(BatchRequest{Host: host, Port: tt.port}),
+				"connect trace":  ConnectClientTraceAttrs(ConnectRequest{Host: host, Port: tt.port}),
+				"connect metric": ConnectClientMetricAttrs(ConnectRequest{Host: host, Port: tt.port}),
+			}
+			for kind, attrs := range builders {
+				got := toAttrMap(attrs)
+				assert.Equal(t, "10.0.0.2", got["server.address"], kind)
+				if tt.want == 0 {
+					assert.NotContains(t, got, "server.port", kind)
+				} else {
+					assert.Equal(t, tt.want, got["server.port"], kind)
+				}
+			}
+		})
+	}
+}
