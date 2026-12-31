@@ -27,6 +27,7 @@ groups:
     attributes:
       - ref: db.system.name
       - ref: db.operation.name
+      - ref: db.operation.batch.size
       - ref: db.query.text
       - ref: network.transport
       - ref: server.address
