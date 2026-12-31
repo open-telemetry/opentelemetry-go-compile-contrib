@@ -32,6 +32,9 @@ const (
 	// publishMsgIndex is Publishing in PublishWithDeferredConfirm
 	// (receiver is 0). A signature change fails the instrumented build.
 	publishMsgIndex = 5
+
+	// allDeliveries is the delivery tag that, with multiple set, settles every outstanding delivery.
+	allDeliveries = 0
 )
 
 type amqpEnabler struct{}
@@ -531,7 +534,7 @@ func (p *pendingAcks) settle(tag uint64, multiple bool, err error) {
 	p.mu.Lock()
 	if multiple {
 		for t, s := range p.acks {
-			if t <= tag {
+			if tag == allDeliveries || t <= tag {
 				toEnd = append(toEnd, s)
 				delete(p.acks, t)
 			}
