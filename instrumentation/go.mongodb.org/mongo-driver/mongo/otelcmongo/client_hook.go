@@ -64,36 +64,49 @@ func chainMonitors(userMonitor, otel *event.CommandMonitor) *event.CommandMonito
 }
 
 // newLazyOtelMonitor returns a CommandMonitor that creates the otelmongo
-// monitor on the first event after pkg/runtime has initialized. A client can
+// monitor, and the recorder of db.client.operation.duration, on the first
+// event after pkg/runtime has initialized. A client can
 // be created during package initialization, when otelmongo.NewMonitor would
 // panic reading the global tracer provider and leave the client without a
 // monitor. Events before that are not traced.
 func newLazyOtelMonitor() *event.CommandMonitor {
 	var (
-		once    sync.Once
-		monitor *event.CommandMonitor
+		once     sync.Once
+		monitor  *event.CommandMonitor
+		recorder *durationRecorder
 	)
-	get := func() *event.CommandMonitor {
+	get := func() (*event.CommandMonitor, *durationRecorder) {
 		if !runtime.Ready() {
-			return nil
+			return nil, nil
 		}
-		once.Do(func() { monitor = otelmongo.NewMonitor() })
-		return monitor
+		once.Do(func() {
+			monitor = otelmongo.NewMonitor()
+			recorder = newDurationRecorder()
+		})
+		return monitor, recorder
 	}
 	return &event.CommandMonitor{
 		Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-			if m := get(); m != nil && m.Started != nil {
+			if m, _ := get(); m != nil && m.Started != nil {
 				m.Started(ctx, e)
 			}
 		},
 		Succeeded: func(ctx context.Context, e *event.CommandSucceededEvent) {
-			if m := get(); m != nil && m.Succeeded != nil {
+			m, r := get()
+			if m != nil && m.Succeeded != nil {
 				m.Succeeded(ctx, e)
+			}
+			if r != nil {
+				r.succeeded(ctx, e)
 			}
 		},
 		Failed: func(ctx context.Context, e *event.CommandFailedEvent) {
-			if m := get(); m != nil && m.Failed != nil {
+			m, r := get()
+			if m != nil && m.Failed != nil {
 				m.Failed(ctx, e)
+			}
+			if r != nil {
+				r.failed(ctx, e)
 			}
 		},
 	}

@@ -17,8 +17,9 @@ that also attaches `otelmongo.NewMonitor()` can produce duplicate spans.
 
 The hook creates the monitor on the first command callback after the
 instrumentation runtime is ready. Commands started before the OpenTelemetry
-tracer provider is installed can go untraced. A client created during package
-initialization can trace later commands once a provider is installed.
+tracer provider is installed can go untraced and unmeasured. A client created
+during package initialization can trace later commands once a provider is
+installed.
 
 With automatic client-side field level encryption, an internal client can
 inherit the outer client's monitor and also pass through `mongo.NewClient`,
@@ -40,7 +41,18 @@ port, including for Unix sockets.
 
 Set `OTEL_SEMCONV_STABILITY_OPT_IN=database/dup` to also emit the legacy
 database and network attributes. The monitor reads this setting when it is
-created. Command text capture is disabled. This module emits traces only.
+created. Command text capture is disabled.
+
+The hook also records the `db.client.operation.duration` histogram, in
+seconds, once per command, whether or not its span is sampled. The upstream
+v1 monitor records no metrics, so the hook records it with the attributes the
+v2 module uses: `db.system.name`, `db.operation.name`, `network.peer.address`
+(without the port), `network.peer.port` and `network.transport`, plus
+`db.namespace` on success and `error.type` on failure. The v1 driver reports a
+failure only as text, so `error.type` is the server's code name when the text
+starts with one, such as `NamespaceNotFound`, and `_OTHER` otherwise. The
+measurement is recorded with the operation's context, so an exemplar links to
+the span that was active for the operation, not to the command span.
 See the [Weaver contract](../../../../../schemas/otelc-contrib/groups/mongo.yaml)
 for the attribute list.
 

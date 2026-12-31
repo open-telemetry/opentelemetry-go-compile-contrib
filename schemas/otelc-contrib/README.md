@@ -21,7 +21,7 @@ schemas/otelc-contrib/
 │   ├── openai.yaml          # openai/openai-go GenAI client spans
 │   ├── anthropic.yaml       # anthropics/anthropic-sdk-go GenAI client spans
 │   ├── gemini.yaml          # google.golang.org/genai GenAI client spans
-│   ├── mongo.yaml           # MongoDB client spans and v2 command durations
+│   ├── mongo.yaml           # MongoDB client spans and command durations
 │   ├── elasticsearch.yaml   # olivere/elastic (v7) client spans + operation-duration metric
 │   ├── opensearch.yaml      # opensearch-project/opensearch-go (v5) client spans
 │   ├── cassandra.yaml       # apache/cassandra-gocql-driver (v2) client spans + operation-duration metric
@@ -66,7 +66,7 @@ signals an undeclared instrumentation.
 | `github.com/openai/openai-go` (v1/v2/v3)                           | `openai.yaml`        | GenAI client spans + operation-duration metric                         |
 | `github.com/anthropics/anthropic-sdk-go`                           | `anthropic.yaml`     | GenAI client spans + operation-duration metric                         |
 | `google.golang.org/genai`                                          | `gemini.yaml`        | GenAI client spans + operation-duration metric                         |
-| `go.mongodb.org/mongo-driver/mongo`                                | `mongo.yaml`         | DB client spans                                                        |
+| `go.mongodb.org/mongo-driver/mongo`                                | `mongo.yaml`         | DB client spans, `db.client.operation.duration` (`database.yaml`)      |
 | `go.mongodb.org/mongo-driver/v2/mongo`                             | `mongo.yaml`         | DB client spans, `db.client.operation.duration` (`database.yaml`)      |
 | `github.com/olivere/elastic/v7`                                    | `elasticsearch.yaml` | DB client spans, operation duration (`database.yaml`)                  |
 | `github.com/opensearch-project/opensearch-go/v5`                   | `opensearch.yaml`    | DB client spans                                                        |
