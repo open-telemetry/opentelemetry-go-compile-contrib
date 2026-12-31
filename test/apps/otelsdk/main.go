@@ -194,7 +194,6 @@ func evictionHandler(w http.ResponseWriter, r *http.Request) {
 // span while still returning a span explicitly attached to the context.
 func checkNoGLS() {
 	_, activeSpan := otel.Tracer("nogls").Start(context.Background(), "active-gls-span")
-	defer activeSpan.End()
 
 	// Ensure GLS actually holds activeSpan before testing bypass.
 	glsValid := trace.SpanFromContext(context.Background()).SpanContext().IsValid()
@@ -203,11 +202,15 @@ func checkNoGLS() {
 	valCtx := context.WithValue(context.Background(), key{}, "v")
 	valValid := otelcruntime.SpanFromContextWithoutGLS(valCtx).SpanContext().IsValid()
 	explicitCtx, explicitSpan := otel.Tracer("nogls").Start(context.Background(), "explicit-ctx-span")
-	defer explicitSpan.End()
 	explicitGot := otelcruntime.SpanFromContextWithoutGLS(explicitCtx).SpanContext()
+	explicitSpanID := explicitSpan.SpanContext().SpanID()
+	explicitSpan.End()
+	activeSpan.End()
+	noGLSExplicitGot := otelcruntime.SpanFromContextWithoutGLS(explicitCtx).SpanContext()
 
-	_, _ = fmt.Printf("OTEL_SDK_NOGLS: gls=%t background=%t valueCtx=%t explicit=%t\n",
-		glsValid, bgValid, valValid, explicitGot.SpanID() == explicitSpan.SpanContext().SpanID())
+	_, _ = fmt.Printf("OTEL_SDK_NOGLS: gls=%t background=%t valueCtx=%t explicit=%t emptyGLSExplicit=%t\n",
+		glsValid, bgValid, valValid, explicitGot.SpanID() == explicitSpanID,
+		noGLSExplicitGot.SpanID() == explicitSpanID)
 }
 
 // checkNewRoot verifies that a span started with trace.WithNewRoot is a root
