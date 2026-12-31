@@ -322,6 +322,9 @@ func TestParseOpName(t *testing.T) {
 		{"whitespace only", "   ", ""},
 		{"block comment", "/* comment */ SELECT * FROM users", "SELECT"},
 		{"multi-line block comment", "/* line 1\n line 2 */ INSERT INTO users ...", "INSERT"},
+		{"block comment starting with a slash", "/*/ comment */ SELECT * FROM users", "SELECT"},
+		{"empty block comment", "/**/ SELECT * FROM users", "SELECT"},
+		{"unterminated block comment starting with a slash", "/*/ SELECT * FROM users", ""},
 		{"line comment dash", "-- comment\nSELECT * FROM users", "SELECT"},
 		{"line comment slash", "// comment\nDELETE FROM users", "DELETE"},
 	}

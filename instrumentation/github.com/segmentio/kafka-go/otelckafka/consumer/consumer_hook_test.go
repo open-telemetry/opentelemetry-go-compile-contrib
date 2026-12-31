@@ -229,6 +229,19 @@ func TestExtractContext(t *testing.T) {
 	assert.True(t, extractedSc.IsRemote())
 }
 
+// TestExtractContext_HeaderlessDisablesGLSFallback verifies that extracting a
+// message without headers does not fall back to the GLS span.
+func TestExtractContext_HeaderlessDisablesGLSFallback(t *testing.T) {
+	setupTest(t)
+
+	ctx := ExtractContext(kafka.Message{Topic: "orders", Value: []byte("hello")})
+
+	require.NotNil(t, ctx)
+	assert.True(t, runtime.IsGLSFallbackDisabled(ctx),
+		"a headerless message must not fall back to the GLS span")
+	assert.False(t, trace.SpanContextFromContext(ctx).IsValid())
+}
+
 // -----------------------------------------------------------------------------
 // FetchMessage tests
 // -----------------------------------------------------------------------------
