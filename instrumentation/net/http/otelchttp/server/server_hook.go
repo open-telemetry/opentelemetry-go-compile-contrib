@@ -36,8 +36,9 @@ const (
 	// handlerPanicErrorType is recorded as error.type when a handler panics.
 	// The panic value is not available to the After hook, so a fixed
 	// low-cardinality class is used.
-	handlerPanicErrorType = "panic"
-	panicStackFrames      = 16
+	handlerPanicErrorType  = "panic"
+	panicStackFrames       = 16
+	handlerPanicCallerSkip = 2
 )
 
 var (
@@ -94,13 +95,11 @@ var serverEnabler = netHttpServerEnabler{}
 // a panic in a caller above ServeHTTP is not mistaken for a handler panic.
 func handlerPanicked() bool {
 	var pcs [panicStackFrames]uintptr
-	n := goruntime.Callers(2, pcs[:])
-	for _, pc := range pcs[:n] {
-		fn := goruntime.FuncForPC(pc - 1)
-		if fn == nil {
-			continue
-		}
-		name := fn.Name()
+	n := goruntime.Callers(handlerPanicCallerSkip, pcs[:])
+	frames := goruntime.CallersFrames(pcs[:n])
+	for {
+		frame, more := frames.Next()
+		name := frame.Function
 		if name == "runtime.gopanic" {
 			return true
 		}
@@ -109,8 +108,10 @@ func handlerPanicked() bool {
 			!strings.Contains(name, "OtelBeforeTrampoline") {
 			return false
 		}
+		if !more {
+			return false
+		}
 	}
-	return false
 }
 
 // withErrorType returns attrs with any existing error.type removed and the
@@ -266,12 +267,12 @@ func AfterServeHTTP(ictx hook.HookContext) {
 		span.SetAttributes(httpsemconv.HTTPServerRoute(route))
 	}
 
-	recordResponse(ictx, data, ctx, route, span)
+	recordResponse(ctx, ictx, data, route, span)
 }
 
 // recordResponse records response attributes, span status, and server metrics
 // for a request, handling a handler panic that unwinds through the After hook.
-func recordResponse(ictx hook.HookContext, data *hookData, ctx context.Context, route string, span trace.Span) {
+func recordResponse(ctx context.Context, ictx hook.HookContext, data *hookData, route string, span trace.Span) {
 	// Extract status code from wrapped ResponseWriter
 	panicked := handlerPanicked()
 	statusCode := http.StatusOK

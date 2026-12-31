@@ -1061,10 +1061,13 @@ func TestBeforeServerServeHTTP_RecordsSpanAndMetrics(t *testing.T) {
 
 // recoverPanicValue runs fn and returns the value it panicked with, or nil if
 // it returned normally.
-func recoverPanicValue(fn func()) (recovered any) {
-	defer func() { recovered = recover() }()
-	fn()
-	return nil
+func recoverPanicValue(fn func()) any {
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		fn()
+	}()
+	return recovered
 }
 
 func collectDurationDataPoint(t *testing.T, reader *sdkmetric.ManualReader) metricdata.HistogramDataPoint[float64] {
