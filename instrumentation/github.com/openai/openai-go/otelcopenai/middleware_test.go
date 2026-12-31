@@ -24,6 +24,7 @@ import (
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // setupTestMeter wires the package-level operationDuration histogram to a
@@ -852,5 +853,61 @@ func TestOmitsCacheReadTokens(t *testing.T) {
 				assertInt64Attribute(t, attrs, "gen_ai.usage.total_tokens", 30)
 			})
 		}
+	}
+}
+
+// TestOmitsUsageWhenNotReported checks that a non-streaming response without a
+// usage object leaves the usage attributes off the span. Recording 0 would look
+// like a measured value. A usage object that reports 0 is still recorded.
+func TestOmitsUsageWhenNotReported(t *testing.T) {
+	const body = `{"id":"resp-1","model":"test-model","choices":[{"finish_reason":"stop"}]`
+	usageKeys := []string{
+		"gen_ai.usage.input_tokens",
+		"gen_ai.usage.output_tokens",
+		"gen_ai.usage.total_tokens",
+	}
+	endpoints := []struct {
+		name  string
+		parse func([]byte, trace.Span)
+		// reported lists the usage attributes this endpoint records.
+		reported []string
+	}{
+		{"chat", func(b []byte, s trace.Span) { parseChatResponse(b, s, false) }, usageKeys},
+		{"completion", func(b []byte, s trace.Span) { parseCompletionResponse(b, s, false) }, usageKeys},
+		{"embedding", parseEmbeddingResponse, []string{usageKeys[0], usageKeys[2]}},
+	}
+
+	for _, ep := range endpoints {
+		record := func(t *testing.T, respBody string) []attribute.KeyValue {
+			t.Helper()
+			sr := tracetest.NewSpanRecorder()
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
+			_, span := tp.Tracer("test").Start(t.Context(), "test")
+			ep.parse([]byte(respBody), span)
+			span.End()
+			require.Len(t, sr.Ended(), 1)
+			return sr.Ended()[0].Attributes()
+		}
+
+		for name, respBody := range map[string]string{
+			"no usage field": body + `}`,
+			"null usage":     body + `,"usage":null}`,
+		} {
+			t.Run(ep.name+"/"+name, func(t *testing.T) {
+				attrs := record(t, respBody)
+				// The response parsed, so only usage is missing.
+				assertAttribute(t, attrs, "gen_ai.response.model", "test-model")
+				for _, key := range usageKeys {
+					assertNoAttribute(t, attrs, key)
+				}
+			})
+		}
+
+		t.Run(ep.name+"/reported zero", func(t *testing.T) {
+			attrs := record(t, body+`,"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}`)
+			for _, key := range ep.reported {
+				assertInt64Attribute(t, attrs, key, 0)
+			}
+		})
 	}
 }
