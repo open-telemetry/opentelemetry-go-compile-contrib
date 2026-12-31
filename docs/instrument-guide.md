@@ -219,12 +219,9 @@ appearing, instrumentation not applied), see [Troubleshooting](troubleshooting.m
 
 When implementing hooks, we must adhere to certain limitations:
 
-1. **Restricted Imports**: If we are instrumenting a library (e.g., `github.com/foo/bar`), our hook code can only import from:
-   - The Target Library (`github.com/foo/bar`)
-   - OpenTelemetry packages
-   - Standard Library packages
-
-   Importing other third-party libraries is not allowed.
+1. **Imports**:
+   - **Non-hook rules (`add_file` and `imports:` on raw/call/lit/struct rules)**: Must not add new compile-time imports to the instrumented package. Injected code can only import packages already imported by the target package (plus `unsafe` for `//go:linkname`). When injected code needs logic from another package, wire it through a `//go:linkname` bridge instead of adding an import.
+   - **Hook packages**: Technically, hook packages are compiled as regular Go packages and can import any library. However, to keep users' dependency graphs minimal, stick to the target library (`github.com/foo/bar`), OpenTelemetry packages, and the Go standard library unless another dependency is strictly necessary.
 
 2. **Generic Functions**: If the target function or method receiver is generic, we cannot use the `HookContext` parameter and return value APIs.
 
@@ -309,6 +306,16 @@ When implementing hooks, we must adhere to certain limitations:
    still attach it during initialization and check `runtime.Ready()` when the attached code
    runs, so a client created in a package-level variable keeps its instrumentation.
 
+### Hot-Path Overhead
+
+Hooks and attached middleware (such as Redis hooks or HTTP/gRPC wrappers) run on every instrumented call, so per-call allocations and lock contention add up quickly:
+
+- Cache tracer/meter instances and static attributes once rather than looking them up or reallocating them on every call.
+- Pre-allocate dynamic `[]attribute.KeyValue` slices with known capacity (`make([]attribute.KeyValue, 0, n)`) and reuse `metric.WithAttributeSet(attribute.NewSet(...))` for static/common metric attribute sets.
+- Guard expensive attribute computation behind `span.IsRecording()` for traces, `instrument.Enabled(ctx)` for metrics, and `runtime.Logger().Enabled(ctx, slog.LevelDebug)` for debug logs.
+- Pass state between paired `Before` and `After` hooks with a typed struct via `ictx.SetData` instead of using a global map.
+- When a hook needs to attach state to a target type or access unexported internals, prefer `add_struct_fields`, injected files, or `//go:linkname` over `reflect` or global tracking maps.
+
 ### GLS Operation for OTel SDK Instrumentation
 
 This section explains how goroutine-local storage (GLS) is used by the OTel SDK instrumentation.
@@ -389,9 +396,15 @@ GLS fallback is useful for compatibility with existing code that:
 
 This is especially helpful for auto-instrumentation scenarios where user code is unchanged.
 
+#### Context propagation in hooks
+
+Because `otelc` copies the parent's GLS trace context into newly spawned goroutines (`Clone()` via `runtime.newproc1`), if a goroutine starts a server or consumer while a span is open, worker goroutines inherit that span in GLS. When `ctx` carries no span, span creation and `trace.SpanFromContext` can fall back to GLS.
+
+For hooks handling incoming work (server or consumer spans, remote context extraction), check that an unrelated GLS span cannot become the parent of incoming work that has no trace headers. `pkg/runtime` provides `runtime.WithoutGLSFallback` and `runtime.SpanFromContextWithoutGLS`, though any broader handling across instrumentations is still under discussion. Avoid opting out blindly: client and internal spans rely on GLS fallback, and nested servers (such as Fiber inside `net/http`) still need to stay in the same trace.
+
 #### Operational Notes
 
-- GLS state is scoped to a goroutine. Correct context propagation across goroutines still depends on runtime propagation hooks.
+- New goroutines inherit a copy of the parent's GLS trace context via `runtime.newproc1`.
 - The fallback behavior only applies where configured by instrumentation rules.
 - This mechanism is intended for compile-time instrumentation internals; it is not a public API contract.
 
