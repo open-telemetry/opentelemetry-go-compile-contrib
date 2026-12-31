@@ -37,4 +37,4 @@ groups:
       - ref: http.route
       - ref: error.type
         requirement_level:
-          conditionally_required: If the request ended with an error.
+          conditionally_required: If the request ended with an error and the response is not a 4xx.
