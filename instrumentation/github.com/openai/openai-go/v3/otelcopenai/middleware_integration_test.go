@@ -841,7 +841,7 @@ func streamingChatResponse() func(*http.Request) (*http.Response, error) {
 func streamingChatRequest(t *testing.T) *http.Request {
 	t.Helper()
 	req, err := http.NewRequestWithContext(
-		context.Background(),
+		t.Context(),
 		http.MethodPost,
 		"http://api.openai.com/v1/chat/completions",
 		io.NopCloser(bytes.NewReader([]byte(`{"model":"gpt-4","stream":true}`))),

@@ -62,7 +62,7 @@ func spanAttrsMap(span sdktrace.ReadOnlySpan) map[string]any {
 
 func TestMatch_UpdatesSpanNameAndRoute(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	r := mux.NewRouter()
 	r.HandleFunc("/users/{id}", func(w http.ResponseWriter, _ *http.Request) {
@@ -86,7 +86,7 @@ func TestMatch_UpdatesSpanNameAndRoute(t *testing.T) {
 
 func TestMatch_SubrouterMatched(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodPost)
+	_, span := tr.Start(t.Context(), http.MethodPost)
 
 	root := mux.NewRouter()
 	sub := root.PathPrefix("/api/v1").Subrouter()
@@ -119,7 +119,7 @@ func TestMatch_SubrouterMatched(t *testing.T) {
 
 func TestMatch_SubrouterMatcherAfterSubrouterFails(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodPost)
+	_, span := tr.Start(t.Context(), http.MethodPost)
 
 	root := mux.NewRouter()
 	prefixRoute := root.PathPrefix("/api")
@@ -160,7 +160,7 @@ func TestMatch_SubrouterMatcherAfterSubrouterFails(t *testing.T) {
 func TestMatch_UnmatchedAndCustomErrorHandlers(t *testing.T) {
 	t.Run("root 404 not found", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodGet)
+		_, span := tr.Start(t.Context(), http.MethodGet)
 
 		r := mux.NewRouter()
 		r.HandleFunc("/users/{id}", func(http.ResponseWriter, *http.Request) {})
@@ -182,7 +182,7 @@ func TestMatch_UnmatchedAndCustomErrorHandlers(t *testing.T) {
 
 	t.Run("root 405 method not allowed", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodDelete)
+		_, span := tr.Start(t.Context(), http.MethodDelete)
 
 		r := mux.NewRouter()
 		r.HandleFunc("/users/{id}", func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodGet)
@@ -203,7 +203,7 @@ func TestMatch_UnmatchedAndCustomErrorHandlers(t *testing.T) {
 
 	t.Run("subrouter custom NotFoundHandler does not set parent prefix as route", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodGet)
+		_, span := tr.Start(t.Context(), http.MethodGet)
 
 		root := mux.NewRouter()
 		sub := root.PathPrefix("/api/v1").Subrouter()
@@ -231,7 +231,7 @@ func TestMatch_UnmatchedAndCustomErrorHandlers(t *testing.T) {
 
 	t.Run("subrouter custom MethodNotAllowedHandler does not set parent prefix as route", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodPost)
+		_, span := tr.Start(t.Context(), http.MethodPost)
 
 		root := mux.NewRouter()
 		prefixRoute := root.PathPrefix("/api/v1")
@@ -273,7 +273,7 @@ func TestMatch_UnmatchedAndCustomErrorHandlers(t *testing.T) {
 func TestMatch_RouteWithoutPathTemplateIsNoop(t *testing.T) {
 	t.Run("matcher-only route without path", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodGet)
+		_, span := tr.Start(t.Context(), http.MethodGet)
 
 		r := mux.NewRouter()
 		r.Methods(http.MethodGet).HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -296,7 +296,7 @@ func TestMatch_RouteWithoutPathTemplateIsNoop(t *testing.T) {
 
 	t.Run("empty path template route", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodGet)
+		_, span := tr.Start(t.Context(), http.MethodGet)
 
 		r := mux.NewRouter()
 		route := r.Path("").HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -319,7 +319,7 @@ func TestMatch_RouteWithoutPathTemplateIsNoop(t *testing.T) {
 
 func TestMatch_RealRouterServeHTTPFlow(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	r := mux.NewRouter()
 	sub := r.PathPrefix("/api").Subrouter()
@@ -346,7 +346,7 @@ func TestMatch_RealRouterServeHTTPFlow(t *testing.T) {
 func TestMatch_DisabledInstrumentationSkips(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "mux")
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	r := mux.NewRouter()
 	r.HandleFunc("/users/{id}", func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodGet)
@@ -366,7 +366,7 @@ func TestMatch_DisabledInstrumentationSkips(t *testing.T) {
 func TestMatch_MidFlightToggleUsesBeforeDecision(t *testing.T) {
 	t.Run("disabled at BeforeMatch stays disabled at AfterMatch", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodGet)
+		_, span := tr.Start(t.Context(), http.MethodGet)
 
 		r := mux.NewRouter()
 		r.HandleFunc("/users/{id}", func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodGet)
@@ -391,7 +391,7 @@ func TestMatch_MidFlightToggleUsesBeforeDecision(t *testing.T) {
 
 	t.Run("enabled at BeforeMatch completes and cleans up if disabled mid-flight", func(t *testing.T) {
 		sr, tr := setupContextTracer(t)
-		_, span := tr.Start(context.Background(), http.MethodGet)
+		_, span := tr.Start(t.Context(), http.MethodGet)
 
 		r := mux.NewRouter()
 		r.HandleFunc("/users/{id}", func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodGet)
@@ -419,7 +419,7 @@ func TestMatch_MidFlightToggleUsesBeforeDecision(t *testing.T) {
 func TestMatch_EnabledAllowlist(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "mux")
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), http.MethodGet)
+	_, span := tr.Start(t.Context(), http.MethodGet)
 
 	r := mux.NewRouter()
 	r.HandleFunc("/users/{id}", func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodGet)
@@ -472,7 +472,7 @@ func TestMatch_ConcurrentRequests(t *testing.T) {
 	var wg sync.WaitGroup
 	for range n {
 		wg.Go(func() {
-			_, span := tr.Start(context.Background(), http.MethodGet)
+			_, span := tr.Start(t.Context(), http.MethodGet)
 			defer span.End()
 
 			req := newRequestWithSpan(http.MethodGet, "/items/7", span)
@@ -491,7 +491,7 @@ func TestMatch_ConcurrentRequests(t *testing.T) {
 
 func TestMatch_RecordsRouteOnServerRouteHolder(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 
@@ -509,7 +509,7 @@ func TestMatch_RecordsRouteOnServerRouteHolder(t *testing.T) {
 
 func TestServeHTTP_InnerDeeperRouteOverridesOuterMux(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 
@@ -546,7 +546,7 @@ func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
 	})
 
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "mux")
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	r := mux.NewRouter()
 	req := httptest.NewRequest(http.MethodGet, "/m/items/8", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
@@ -557,7 +557,7 @@ func TestServeHTTP_DisabledAndNilSafe(t *testing.T) {
 
 func TestServeHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
 	_, tr := setupContextTracer(t)
-	ctx := httpsemconv.WithServerRoute(context.Background())
+	ctx := httpsemconv.WithServerRoute(t.Context())
 	_, span := tr.Start(ctx, http.MethodGet)
 	defer span.End()
 

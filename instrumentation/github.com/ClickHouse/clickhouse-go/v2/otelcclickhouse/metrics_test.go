@@ -41,7 +41,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 func durationPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.HistogramDataPoint[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		if sm.Scope.Name != instrumentationName {
 			continue
@@ -73,7 +73,7 @@ func TestQueryRecordsDuration(t *testing.T) {
 	reader := setupMetrics(t)
 
 	ictx := newMockHookContext()
-	BeforeQuery(ictx, newConn(), context.Background(), "SELECT count() FROM events WHERE id = ?", 1)
+	BeforeQuery(ictx, newConn(), t.Context(), "SELECT count() FROM events WHERE id = ?", 1)
 	AfterQuery(ictx, nil, nil)
 
 	points := durationPoints(t, reader)
@@ -95,7 +95,7 @@ func TestQueryDurationExcludesReadingRows(t *testing.T) {
 	setup(t)
 	reader := setupMetrics(t)
 
-	rows := query(context.Background(), t, "SELECT id FROM events")
+	rows := query(t.Context(), t, "SELECT id FROM events")
 	next(rows, true)
 	next(rows, false)
 
@@ -110,7 +110,7 @@ func TestSelectRecordsDurationOnce(t *testing.T) {
 	conn := newConn()
 
 	sel := newMockHookContext()
-	BeforeSelect(sel, conn, context.Background(), &[]string{}, "SELECT name FROM users")
+	BeforeSelect(sel, conn, t.Context(), &[]string{}, "SELECT name FROM users")
 	selectCtx, ok := sel.GetParam(ctxParamIndex).(context.Context)
 	require.True(t, ok)
 
@@ -132,11 +132,11 @@ func TestFailedCallsRecordDuration(t *testing.T) {
 	conn := newConn()
 
 	q := newMockHookContext()
-	BeforeQuery(q, conn, context.Background(), "SELECT * FROM missing")
+	BeforeQuery(q, conn, t.Context(), "SELECT * FROM missing")
 	AfterQuery(q, nil, &ch.Exception{Code: 60, Message: "Table analytics.missing does not exist"})
 
 	sel := newMockHookContext()
-	BeforeSelect(sel, conn, context.Background(), &[]string{}, "SELECT name FROM users")
+	BeforeSelect(sel, conn, t.Context(), &[]string{}, "SELECT name FROM users")
 	AfterSelect(sel, errors.New("connection reset"))
 
 	points := durationPoints(t, reader)
@@ -167,11 +167,11 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	conn := newConn()
 
 	q := newMockHookContext()
-	BeforeQuery(q, conn, context.Background(), "SELECT 1")
+	BeforeQuery(q, conn, t.Context(), "SELECT 1")
 	AfterQuery(q, nil, nil)
 
 	sel := newMockHookContext()
-	BeforeSelect(sel, conn, context.Background(), &[]string{}, "SELECT 2")
+	BeforeSelect(sel, conn, t.Context(), &[]string{}, "SELECT 2")
 	AfterSelect(sel, nil)
 
 	assert.Empty(t, sr.Ended(), "no span is sampled")
@@ -184,50 +184,50 @@ func TestOtherCallsRecordDuration(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		op   string
-		run  func(conn *fakeConn)
+		run  func(t *testing.T, conn *fakeConn)
 	}{
 		{
 			name: "QueryRow",
 			op:   "SELECT",
-			run: func(conn *fakeConn) {
+			run: func(t *testing.T, conn *fakeConn) {
 				ictx := newMockHookContext()
-				BeforeQueryRow(ictx, conn, context.Background(), "SELECT 1")
+				BeforeQueryRow(ictx, conn, t.Context(), "SELECT 1")
 				AfterQueryRow(ictx, errRow{})
 			},
 		},
 		{
 			name: "Exec",
 			op:   "INSERT",
-			run: func(conn *fakeConn) {
+			run: func(t *testing.T, conn *fakeConn) {
 				ictx := newMockHookContext()
-				BeforeExec(ictx, conn, context.Background(), "INSERT INTO events VALUES (1)")
+				BeforeExec(ictx, conn, t.Context(), "INSERT INTO events VALUES (1)")
 				AfterExec(ictx, nil)
 			},
 		},
 		{
 			name: "AsyncInsert",
 			op:   "INSERT",
-			run: func(conn *fakeConn) {
+			run: func(t *testing.T, conn *fakeConn) {
 				ictx := newMockHookContext()
-				BeforeAsyncInsert(ictx, conn, context.Background(), "INSERT INTO events VALUES (1)", true)
+				BeforeAsyncInsert(ictx, conn, t.Context(), "INSERT INTO events VALUES (1)", true)
 				AfterAsyncInsert(ictx, nil)
 			},
 		},
 		{
 			name: "Ping",
 			op:   "PING",
-			run: func(conn *fakeConn) {
+			run: func(t *testing.T, conn *fakeConn) {
 				ictx := newMockHookContext()
-				BeforePing(ictx, conn, context.Background())
+				BeforePing(ictx, conn, t.Context())
 				AfterPing(ictx, nil)
 			},
 		},
 		{
 			name: "PrepareBatch",
 			op:   "INSERT",
-			run: func(conn *fakeConn) {
+			run: func(t *testing.T, conn *fakeConn) {
 				ictx := newMockHookContext()
-				BeforePrepareBatch(ictx, conn, context.Background(), "INSERT INTO events")
+				BeforePrepareBatch(ictx, conn, t.Context(), "INSERT INTO events")
 				AfterPrepareBatch(ictx, nil, nil)
 			},
 		},
@@ -236,7 +236,7 @@ func TestOtherCallsRecordDuration(t *testing.T) {
 			setup(t)
 			reader := setupMetrics(t)
 
-			tt.run(newConn())
+			tt.run(t, newConn())
 
 			points := durationPoints(t, reader)
 			require.Len(t, points, 1)
@@ -258,7 +258,7 @@ func TestBatchSendRecordsDuration(t *testing.T) {
 	conn := newConn()
 
 	prep := newMockHookContext()
-	BeforePrepareBatch(prep, conn, context.Background(), "INSERT INTO events")
+	BeforePrepareBatch(prep, conn, t.Context(), "INSERT INTO events")
 	batchCtx, ok := prep.GetParam(ctxParamIndex).(context.Context)
 	require.True(t, ok, "BeforePrepareBatch must replace the context parameter")
 	AfterPrepareBatch(prep, nil, nil)
@@ -280,7 +280,7 @@ func TestBatchNotPreparedOnNativeConnRecordsNoDuration(t *testing.T) {
 	reader := setupMetrics(t)
 
 	send := newMockHookContext()
-	BeforeBatchSend(send, &fakeBatch{ctx: context.Background()})
+	BeforeBatchSend(send, &fakeBatch{ctx: t.Context()})
 	AfterBatchSend(send, nil)
 
 	assert.Empty(t, durationPoints(t, reader))
@@ -292,11 +292,11 @@ func TestOtherFailedCallsRecordDuration(t *testing.T) {
 	conn := newConn()
 
 	exec := newMockHookContext()
-	BeforeExec(exec, conn, context.Background(), "INSERT INTO missing VALUES (1)")
+	BeforeExec(exec, conn, t.Context(), "INSERT INTO missing VALUES (1)")
 	AfterExec(exec, &ch.Exception{Code: 60, Message: "Table analytics.missing does not exist"})
 
 	row := newMockHookContext()
-	BeforeQueryRow(row, conn, context.Background(), "SELECT 1")
+	BeforeQueryRow(row, conn, t.Context(), "SELECT 1")
 	AfterQueryRow(row, errRow{err: errors.New("connection reset")})
 
 	points := durationPoints(t, reader)
@@ -326,7 +326,7 @@ func TestOtherCallsRecordDurationWhenNotSampled(t *testing.T) {
 	reader := setupMetrics(t)
 
 	exec := newMockHookContext()
-	BeforeExec(exec, newConn(), context.Background(), "INSERT INTO events VALUES (1)")
+	BeforeExec(exec, newConn(), t.Context(), "INSERT INTO events VALUES (1)")
 	AfterExec(exec, nil)
 
 	assert.Empty(t, sr.Ended(), "no span is sampled")
@@ -360,15 +360,15 @@ func TestDisabledRecordsNoDuration(t *testing.T) {
 	conn := newConn()
 
 	q := newMockHookContext()
-	BeforeQuery(q, conn, context.Background(), "SELECT 1")
+	BeforeQuery(q, conn, t.Context(), "SELECT 1")
 	AfterQuery(q, nil, nil)
 
 	sel := newMockHookContext()
-	BeforeSelect(sel, conn, context.Background(), &[]string{}, "SELECT 1")
+	BeforeSelect(sel, conn, t.Context(), &[]string{}, "SELECT 1")
 	AfterSelect(sel, nil)
 
 	exec := newMockHookContext()
-	BeforeExec(exec, conn, context.Background(), "INSERT INTO events VALUES (1)")
+	BeforeExec(exec, conn, t.Context(), "INSERT INTO events VALUES (1)")
 	AfterExec(exec, nil)
 
 	assert.Empty(t, durationPoints(t, reader))

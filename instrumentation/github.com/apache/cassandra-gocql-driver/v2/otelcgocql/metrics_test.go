@@ -44,7 +44,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 func durationPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.HistogramDataPoint[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		if sm.Scope.Name != instrumentationName {
 			continue
@@ -84,13 +84,13 @@ func TestObserveQueryRecordsDuration(t *testing.T) {
 	obs.tracer = tp.Tracer(instrumentationName)
 
 	start := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
-	obs.ObserveQuery(context.Background(), gocql.ObservedQuery{
+	obs.ObserveQuery(t.Context(), gocql.ObservedQuery{
 		Keyspace:  "app_ks",
 		Statement: "SELECT name FROM users WHERE id = 1",
 		Start:     start,
 		End:       start.Add(25 * time.Millisecond),
 	})
-	obs.ObserveQuery(context.Background(), gocql.ObservedQuery{
+	obs.ObserveQuery(t.Context(), gocql.ObservedQuery{
 		Keyspace:  "app_ks",
 		Statement: "SELECT name FROM users WHERE id = 2",
 		Start:     start,
@@ -119,7 +119,7 @@ func TestObserveBatchRecordsDurationOnce(t *testing.T) {
 	obs.tracer = tp.Tracer(instrumentationName)
 
 	start := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
-	obs.ObserveBatch(context.Background(), gocql.ObservedBatch{
+	obs.ObserveBatch(t.Context(), gocql.ObservedBatch{
 		Keyspace:   "batch_ks",
 		Statements: []string{"INSERT INTO a VALUES (1)", "UPDATE b SET x = 2"},
 		Start:      start,
@@ -168,7 +168,7 @@ func TestNegativeDurationClampedToZero(t *testing.T) {
 	reader := setupMetrics(t)
 	start := time.Date(2026, 12, 24, 12, 0, 1, 0, time.UTC)
 	recordDuration(
-		context.Background(),
+		t.Context(),
 		start,
 		start.Add(-10*time.Millisecond),
 		gocqlsemconv.QueryClientMetricAttrs(gocqlsemconv.QueryRequest{}),
@@ -197,13 +197,13 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 	obs.tracer = tp.Tracer(instrumentationName)
 
 	start := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
-	obs.ObserveQuery(context.Background(), gocql.ObservedQuery{
+	obs.ObserveQuery(t.Context(), gocql.ObservedQuery{
 		Statement: "INSERT INTO users (id) VALUES (1)",
 		Start:     start,
 		End:       start.Add(10 * time.Millisecond),
 		Err:       errors.New("write timeout"),
 	})
-	obs.ObserveBatch(context.Background(), gocql.ObservedBatch{
+	obs.ObserveBatch(t.Context(), gocql.ObservedBatch{
 		Statements: []string{"INSERT INTO users (id) VALUES (2)"},
 		Start:      start,
 		End:        start.Add(12 * time.Millisecond),
@@ -231,8 +231,8 @@ func TestDisabledRecordsNoDuration(t *testing.T) {
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "gocql")
 
 	obs := newOtelObserver(nil, nil, nil)
-	obs.ObserveQuery(context.Background(), gocql.ObservedQuery{Statement: "SELECT 1"})
-	obs.ObserveBatch(context.Background(), gocql.ObservedBatch{Statements: []string{"SELECT 1"}})
+	obs.ObserveQuery(t.Context(), gocql.ObservedQuery{Statement: "SELECT 1"})
+	obs.ObserveBatch(t.Context(), gocql.ObservedBatch{Statements: []string{"SELECT 1"}})
 	obs.ObserveConnect(gocql.ObservedConnect{})
 
 	assert.Empty(t, durationPoints(t, reader))

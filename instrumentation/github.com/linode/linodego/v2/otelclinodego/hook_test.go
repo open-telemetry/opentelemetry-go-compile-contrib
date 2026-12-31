@@ -113,7 +113,7 @@ func TestBeforeAfterDoRequest_Success(t *testing.T) {
 	sr, reader := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(
 		(*linodego.Client)(nil),
 		parent,
@@ -149,7 +149,7 @@ func TestBeforeAfterDoRequest_Success(t *testing.T) {
 
 	// doRequest does not emit metrics (operation-level only).
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	require.False(t, hasMetric(rm, "linodego.client.request.duration"))
 	require.False(t, hasMetric(rm, "linodego.client.operation.duration"))
 }
@@ -158,7 +158,7 @@ func TestBeforeAfterDoRequest_ErrorWithStatus(t *testing.T) {
 	sr, _ := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext()
 
 	BeforeDoRequest(ictx, nil, parent, "GET", "linode/instances/999", nil, nil)
@@ -178,7 +178,7 @@ func TestBeforeAfterDoRequest_PlainError(t *testing.T) {
 	sr, _ := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext()
 
 	BeforeDoRequest(ictx, nil, parent, "GET", "linode/instances/1", nil, nil)
@@ -239,7 +239,7 @@ func TestBeforeAfterDoRequest_CustomServerAddress(t *testing.T) {
 	require.NoError(t, err)
 	c.SetBaseURL("https://my-mock-linode-api.example.com")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(&c, parent, "GET", "linode/instances/1", nil, nil)
 
 	BeforeDoRequest(ictx, &c, parent, "GET", "linode/instances/1", nil, nil)
@@ -259,7 +259,7 @@ func TestPublicMethodHooks_CustomServerAddress(t *testing.T) {
 	require.NoError(t, err)
 	c.SetBaseURL("https://my-mock-linode-api.example.com")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(&c, parent, 123)
 	ictx.FuncName = "GetInstance"
 
@@ -272,7 +272,7 @@ func TestPublicMethodHooks_CustomServerAddress(t *testing.T) {
 	assert.Equal(t, "my-mock-linode-api.example.com", attrs["server.address"])
 
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	addr, ok := metricAttr(rm, "linodego.client.operation.duration", "server.address")
 	require.True(t, ok, "expected server.address on operation duration metric")
 	assert.Equal(t, "my-mock-linode-api.example.com", addr)
@@ -282,7 +282,7 @@ func TestBeforeDoRequest_Disabled(t *testing.T) {
 	sr, _ := setupTestProviders(t)
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(nil, parent, "GET", "x", nil, nil)
 
 	BeforeDoRequest(ictx, nil, parent, "GET", "x", nil, nil)
@@ -299,7 +299,7 @@ func TestAfterDoRequest_DisabledAfterStart_Regression(t *testing.T) {
 	sr, _ := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(nil, parent, "GET", "linode/instances/1", nil, nil)
 	BeforeDoRequest(ictx, nil, parent, "GET", "linode/instances/1", nil, nil)
 
@@ -318,7 +318,7 @@ func TestPublicMethodHooks_Success(t *testing.T) {
 	sr, reader := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(nil, parent, 123)
 	ictx.FuncName = "GetInstance"
 
@@ -339,7 +339,7 @@ func TestPublicMethodHooks_Success(t *testing.T) {
 	assert.Equal(t, "GetInstance", attrs["code.function.name"])
 
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	require.True(t, hasMetric(rm, "linodego.client.operation.duration"))
 	require.False(t, hasMetric(rm, "linodego.client.request.duration"))
 	assert.NotContains(t, requireOperationMetricAttrs(t, reader), "error.type")
@@ -349,7 +349,7 @@ func TestPublicMethodHooks_Error(t *testing.T) {
 	sr, reader := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(nil, parent, 999)
 	ictx.FuncName = "GetInstance"
 
@@ -372,7 +372,7 @@ func TestPublicMethodHooks_PlainError(t *testing.T) {
 	sr, reader := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(nil, parent, 123)
 	ictx.FuncName = "GetInstance"
 
@@ -396,7 +396,7 @@ func TestPublicMethodHooks_NonErrorHTTPStatusOmitsErrorType(t *testing.T) {
 	sr, reader := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ictx := hooktest.NewMockHookContext(nil, ctx, 123)
 	ictx.FuncName = "GetInstance"
 	BeforeAPICall2(ictx, nil, ctx, 123)
@@ -415,9 +415,9 @@ func TestPublicMethodHooks_Disabled(t *testing.T) {
 	sr, _ := setupTestProviders(t)
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "linodego")
 
-	ictx := hooktest.NewMockHookContext(nil, context.Background())
+	ictx := hooktest.NewMockHookContext(nil, t.Context())
 	ictx.FuncName = "ListRegions"
-	BeforeAPICall1(ictx, nil, context.Background())
+	BeforeAPICall1(ictx, nil, t.Context())
 	AfterAPICall2(ictx, nil, nil)
 	assert.Empty(t, sr.Ended())
 }
@@ -429,7 +429,7 @@ func TestPublicMethodHooks_DisabledAfterStart_Regression(t *testing.T) {
 	sr, _ := setupTestProviders(t)
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "linodego")
 
-	parent := context.Background()
+	parent := t.Context()
 	ictx := hooktest.NewMockHookContext(nil, parent, 123)
 	ictx.FuncName = "GetInstance"
 	BeforeAPICall2(ictx, nil, parent, 123)
@@ -495,7 +495,7 @@ func metricAttr(rm metricdata.ResourceMetrics, metricName, key string) (string, 
 func requireOperationMetricAttrs(t *testing.T, reader *sdkmetric.ManualReader) map[string]any {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			if m.Name != "linodego.client.operation.duration" {
