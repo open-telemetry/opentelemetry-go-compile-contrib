@@ -9,6 +9,7 @@ The instrumentation is split across independent modules that are applied based o
 The provided modules are:
 
 * `instrumentation/go.opentelemetry.io/otel/init`
+* `instrumentation/go.opentelemetry.io/otel/otelcotel`
 * `instrumentation/go.opentelemetry.io/otel/sdk/trace`
 * `instrumentation/go.opentelemetry.io/otel/trace`
 
@@ -44,6 +45,13 @@ If this instrumentation is not applied, no span state is stored in GLS.
 This instrumentation hooks `trace.SpanFromContext` to provide a GLS fallback.
 
 Whenever `trace.SpanFromContext` returns, the hook checks whether the returned span contains a valid `SpanContext`. If it does, the return value is left unchanged. Otherwise, the hook attempts to retrieve the current span from GLS through the instrumented runtime and rewrites the return value if a span is found. If no span exists in GLS, or if the `go.opentelemetry.io/otel/sdk/trace` instrumentation was not applied (for example because the package was not present in the application's build graph), the original return value is left unchanged.
+
+### 4) Global tracer provider guard
+
+`otelcotel` protects the global tracer provider selected by otelc during trace setup.
+Earlier application registrations do not block setup, but tracers already bound to an earlier provider are not redirected.
+Application calls to `otel.SetTracerProvider` cannot replace the protected provider, even after `Shutdown`.
+If startup skips tracing (`OTEL_SDK_DISABLED=true` or `OTEL_TRACES_EXPORTER=none`), applications can still replace their own providers.
 
 ## Runtime Support
 

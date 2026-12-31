@@ -71,7 +71,7 @@ func TestOtelImplicitRulesWithoutOtelImports(t *testing.T) {
 //   - net/http server instrumentation (creates the span)
 func TestOtelSDKSpanFromContext(t *testing.T) {
 	t.Parallel()
-	testutil.Build(t, "", "otelsdk", "go", "build", "-a")
+	testutil.Build(t, "", "otelsdk", "go", "build", "-a", "-tags=otelcguard")
 
 	f := testutil.NewTestFixture(t)
 	f.SetEnv("OTEL_GLS_MAX_SPANS", "3")
@@ -154,6 +154,41 @@ func TestOtelSDKSpanFromContext(t *testing.T) {
 		"span-b is younger than span-a and must never be evicted while span-a is still the oldest entry")
 	require.Contains(t, output, "GLS span state tracker at capacity, evicting oldest entry",
 		"eviction must be logged at debug level")
+
+	t.Run("EarlyTracerProvider", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTELSDK_EARLY_PROVIDER", "1")
+		require.Contains(t, f.Run("otelsdk"), "application provider installed=false")
+		testutil.RequireSpan(t, f.Traces(), testutil.HasName("guard-span"))
+	})
+
+	t.Run("CachedTracerDelegation", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_SDK_DISABLED", "true")
+		f.SetEnv("OTELSDK_GUARD_WINDOW", "delegation")
+		require.Contains(t, f.Run("otelsdk"), "cached tracer recording: true")
+	})
+
+	t.Run("InFlightProviderStore", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTEL_SDK_DISABLED", "true")
+		f.SetEnv("OTELSDK_GUARD_WINDOW", "store")
+		require.Contains(t, f.Run("otelsdk"), "competing provider installed: false")
+	})
+
+	t.Run("SDKDisabled", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTELSDK_EARLY_PROVIDER", "1")
+		f.SetEnv("OTEL_SDK_DISABLED", "true")
+		require.Contains(t, f.Run("otelsdk"), "application provider installed=true")
+	})
+
+	t.Run("NoTraceExporter", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.SetEnv("OTELSDK_EARLY_PROVIDER", "1")
+		f.SetEnv("OTEL_TRACES_EXPORTER", "none")
+		require.Contains(t, f.Run("otelsdk"), "application provider installed=true")
+	})
 
 	t.Run("ExitFromMetricCallbackDuringShutdown", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

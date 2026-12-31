@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	_ "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	otelcruntime "go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
@@ -264,7 +265,23 @@ func exitDuringMetricCollection() {
 	}
 }
 
+// Simulate application code registering a provider during package initialization.
+func init() {
+	if os.Getenv("OTELSDK_EARLY_PROVIDER") == "1" {
+		otel.SetTracerProvider(noop.NewTracerProvider())
+	}
+}
+
 func main() {
+	if os.Getenv("OTELSDK_EARLY_PROVIDER") == "1" {
+		// Use a pointer to distinguish this registration from the value in init.
+		app := noop.NewTracerProvider()
+		otel.SetTracerProvider(&app)
+		fmt.Printf("application provider installed=%t\n", otel.GetTracerProvider() == &app)
+		_, span := otel.Tracer("guard").Start(context.Background(), "guard-span")
+		span.End()
+		return
+	}
 	if os.Getenv("OTELSDK_EXIT_IN_METRIC_CALLBACK") == "1" {
 		exitDuringMetricCollection()
 		return
