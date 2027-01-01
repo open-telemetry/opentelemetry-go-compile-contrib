@@ -7,6 +7,7 @@ package test
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"testing"
 
@@ -148,6 +149,58 @@ func TestHTTPServer(t *testing.T) {
 				span := f.RequireSingleSpan()
 				testutil.RequireAttribute(t, span, string(semconv.HTTPRouteKey), tc.wantRoute)
 				require.Equal(t, "GET "+tc.wantRoute, span.Name())
+			})
+		}
+	})
+
+	t.Run("baggage scope cleanup after normal and panic returns", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			panicQuery string
+			wantError  bool
+		}{
+			{name: "normal"},
+			{name: "panic", panicQuery: "?panic=true", wantError: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := testutil.NewTestFixture(t)
+				port := testutil.FreePort(t)
+				f.Start("httpserver", fmt.Sprintf("-port=%d", port))
+				testutil.WaitForTCP(t, fmt.Sprintf("127.0.0.1:%d", port))
+
+				req, err := http.NewRequest(
+					http.MethodGet,
+					fmt.Sprintf("http://127.0.0.1:%d/baggage/scope%s", port, tc.panicQuery),
+					nil,
+				)
+				require.NoError(t, err)
+				req.Header.Set("Baggage", "tenant=request")
+				resp, requestErr := http.DefaultClient.Do(req)
+				if tc.wantError {
+					require.Error(t, requestErr)
+					if resp != nil {
+						require.NoError(t, resp.Body.Close())
+					}
+				} else {
+					require.NoError(t, requestErr)
+					body, readErr := io.ReadAll(resp.Body)
+					require.NoError(t, readErr)
+					require.NoError(t, resp.Body.Close())
+					require.Equal(t, "true", string(body), "child must inherit request baggage")
+				}
+
+				releaseResp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/baggage/release", port))
+				require.NoError(t, err)
+				body, readErr := io.ReadAll(releaseResp.Body)
+				require.NoError(t, readErr)
+				require.NoError(t, releaseResp.Body.Close())
+				require.Equal(t, http.StatusOK, releaseResp.StatusCode)
+				require.Equal(
+					t,
+					"inherited-and-empty",
+					string(body),
+					"child must inherit baggage during the request and see it cleared after request completion",
+				)
 			})
 		}
 	})

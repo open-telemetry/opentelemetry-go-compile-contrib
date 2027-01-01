@@ -1,5 +1,13 @@
 version: "v1.2.0"
 
+baggage_gls_bridge:
+  target: go.opentelemetry.io/otelc-contrib/pkg/runtime
+  do:
+    - add_file:
+        file: baggage_gls_bridge.go
+        path: "go.opentelemetry.io/otelc-contrib/pkg/runtime"
+        links: []
+
 server_hook:
   target: net/http
   where:
