@@ -35,7 +35,7 @@ func newRecordingTracer(t *testing.T) *tracetest.SpanRecorder {
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	useTracer(t, tp.Tracer("test"))
-	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	return recorder
 }
@@ -1219,7 +1219,7 @@ func TestInitInstrumentationUsesGlobalProviders(t *testing.T) {
 		if prevTracer == nil {
 			initOnce = sync.Once{}
 		}
-		require.NoError(t, tp.Shutdown(context.Background()))
+		require.NoError(t, tp.Shutdown(context.WithoutCancel(t.Context())))
 	})
 
 	otel.SetTracerProvider(tp)

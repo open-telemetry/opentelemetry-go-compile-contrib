@@ -36,7 +36,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 	t.Cleanup(func() {
 		durationOnce = sync.Once{}
 		duration = nil
-		_ = mp.Shutdown(context.Background())
+		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return reader
 }
@@ -94,7 +94,7 @@ func mockConn(t *testing.T) *pgx.Conn {
 	}
 	conn, err := pgx.ConnectConfig(t.Context(), cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(t.Context())) })
 	return conn
 }
 
@@ -312,7 +312,7 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 		sdktrace.WithSampler(sdktrace.NeverSample()),
 		sdktrace.WithSpanProcessor(sr),
 	)
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	tr := &tracer{tr: tp.Tracer(instrumentationName)}
 	reader := setupMetrics(t)
 

@@ -38,7 +38,7 @@ func setupTest(t *testing.T) *tracetest.SpanRecorder {
 	propagator = propagation.TraceContext{}
 
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		initOnce = sync.Once{}
 		tracer = nil
 		propagator = nil
@@ -819,7 +819,7 @@ func useParentCtxSampler(t *testing.T, sr *tracetest.SpanRecorder) *parentCtxSam
 	t.Helper()
 	smp := &parentCtxSampler{}
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(smp), sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	tracer = tp.Tracer("test")
 	return smp
 }

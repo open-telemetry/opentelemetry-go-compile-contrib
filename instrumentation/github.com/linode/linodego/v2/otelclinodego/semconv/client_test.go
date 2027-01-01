@@ -132,7 +132,7 @@ func TestHTTPClientStatus(t *testing.T) {
 func TestMetricsRecord(t *testing.T) {
 	reader := metric.NewManualReader()
 	mp := metric.NewMeterProvider(metric.WithReader(reader))
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.WithoutCancel(t.Context())) })
 
 	m := NewMetrics(mp.Meter("test"))
 	ctx := t.Context()

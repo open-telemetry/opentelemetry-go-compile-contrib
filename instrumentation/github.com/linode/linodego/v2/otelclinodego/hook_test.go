@@ -39,8 +39,8 @@ func setupTestProviders(t *testing.T) (*tracetest.SpanRecorder, *sdkmetric.Manua
 	otel.SetMeterProvider(mp)
 
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
-		_ = mp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
+		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return sr, reader
 }

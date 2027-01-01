@@ -22,7 +22,7 @@ func setup(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
 	t.Helper()
 	sr := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	return sr, tp.Tracer("test")
 }
 

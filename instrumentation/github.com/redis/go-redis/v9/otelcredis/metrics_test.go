@@ -35,7 +35,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 		durationOnce = sync.Once{}
 		duration = nil
 		initOnce = sync.Once{}
-		_ = mp.Shutdown(context.Background())
+		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return reader
 }
@@ -46,7 +46,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 func durationPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.HistogramDataPoint[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		if sm.Scope.Name != instrumentationName {
 			continue
@@ -102,8 +102,8 @@ func TestCommandRecordsDuration(t *testing.T) {
 	o := newOtelRedisHook("localhost:6379", "tcp")
 	process := o.ProcessHook(func(context.Context, redis.Cmder) error { return nil })
 
-	require.NoError(t, process(context.Background(), redis.NewCmd(context.Background(), "get", "mykey")))
-	require.NoError(t, process(context.Background(), redis.NewCmd(context.Background(), "get", "other")))
+	require.NoError(t, process(t.Context(), redis.NewCmd(t.Context(), "get", "mykey")))
+	require.NoError(t, process(t.Context(), redis.NewCmd(t.Context(), "get", "other")))
 
 	points := durationPoints(t, reader)
 	require.Len(t, points, 1, "commands with the same attributes share a data point")
@@ -124,7 +124,7 @@ func TestCommandNilIsNotAFailure(t *testing.T) {
 	o := newOtelRedisHook("localhost:6379", "tcp")
 	process := o.ProcessHook(func(context.Context, redis.Cmder) error { return redis.Nil })
 
-	err := process(context.Background(), redis.NewCmd(context.Background(), "get", "missing"))
+	err := process(t.Context(), redis.NewCmd(t.Context(), "get", "missing"))
 	require.ErrorIs(t, err, redis.Nil)
 
 	points := durationPoints(t, reader)
@@ -140,7 +140,7 @@ func TestFailedCommandRecordsErrorType(t *testing.T) {
 		return errors.New("ERR unknown command 'bogus', with args beginning with: 'secret'")
 	})
 
-	require.Error(t, process(context.Background(), redis.NewCmd(context.Background(), "bogus", "secret")))
+	require.Error(t, process(t.Context(), redis.NewCmd(t.Context(), "bogus", "secret")))
 
 	points := durationPoints(t, reader)
 	require.Len(t, points, 1)
@@ -156,7 +156,7 @@ func TestPipelineRecordsDurationOnce(t *testing.T) {
 	setupTestTracer(t)
 	reader := setupMetrics(t)
 	o := newOtelRedisHook("localhost:6379", "tcp")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	cmds := []redis.Cmder{
 		redis.NewCmd(ctx, "set", "a", "1"),
@@ -177,7 +177,7 @@ func TestPipelineFailureRecordsErrorType(t *testing.T) {
 	sr := setupTestTracer(t)
 	reader := setupMetrics(t)
 	o := newOtelRedisHook("localhost:6379", "tcp")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// A cache miss only: the pipeline did not fail.
 	miss := redis.NewCmd(ctx, "get", "missing")
@@ -215,10 +215,10 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 		sdktrace.WithSpanProcessor(sr),
 	)
 	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	reader := setupMetrics(t)
 	o := newOtelRedisHook("localhost:6379", "tcp")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	process := o.ProcessHook(func(context.Context, redis.Cmder) error { return nil })
 	require.NoError(t, process(ctx, redis.NewCmd(ctx, "get", "mykey")))
@@ -247,7 +247,7 @@ func TestDisabledRecordsNoDuration(t *testing.T) {
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "")
 	t.Setenv("OTEL_GO_DISABLED_INSTRUMENTATIONS", "redis")
 	o := newOtelRedisHook("localhost:6379", "tcp")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	process := o.ProcessHook(func(context.Context, redis.Cmder) error { return nil })
 	require.NoError(t, process(ctx, redis.NewCmd(ctx, "get", "mykey")))

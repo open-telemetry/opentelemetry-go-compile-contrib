@@ -132,7 +132,7 @@ func TestPRLineFormatsAndTitleWithBy(t *testing.T) {
 * fix: sort by date in #106
 `
 
-	curated, err := curateReleaseNotes(context.Background(), inputNotes, nil)
+	curated, err := curateReleaseNotes(t.Context(), inputNotes, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestBreakingPrecedence(t *testing.T) {
 		},
 	}
 
-	curated, err := curateReleaseNotes(context.Background(), inputNotes, fetcher)
+	curated, err := curateReleaseNotes(t.Context(), inputNotes, fetcher)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestCategoryMapping(t *testing.T) {
 * refactor: clean up hook dispatch by @carol in https://github.com/org/repo/pull/30
 `
 
-	curated, err := curateReleaseNotes(context.Background(), inputNotes, nil)
+	curated, err := curateReleaseNotes(t.Context(), inputNotes, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestOmittedPRs(t *testing.T) {
 		},
 	}
 
-	curated, err := curateReleaseNotes(context.Background(), inputNotes, fetcher)
+	curated, err := curateReleaseNotes(t.Context(), inputNotes, fetcher)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -344,7 +344,7 @@ Some random preamble lines that should not be duplicated.
 **Full Changelog**: https://github.com/org/repo/compare/v1.1.0...v1.2.0
 `
 
-	curated, err := curateReleaseNotes(context.Background(), inputNotes, nil)
+	curated, err := curateReleaseNotes(t.Context(), inputNotes, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -374,7 +374,7 @@ func TestDeterministicOrder(t *testing.T) {
 * feat!: breaking change by @z in https://github.com/org/repo/pull/99
 `
 
-	curated, err := curateReleaseNotes(context.Background(), inputNotes, nil)
+	curated, err := curateReleaseNotes(t.Context(), inputNotes, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -416,7 +416,7 @@ func TestMalformedTitlesAndMetadata(t *testing.T) {
 	var logBuf bytes.Buffer
 	testLogger := log.New(&logBuf, "", 0)
 
-	curated, err := curateReleaseNotesWithLogger(context.Background(), inputNotes, fetcher, testLogger)
+	curated, err := curateReleaseNotesWithLogger(t.Context(), inputNotes, fetcher, testLogger)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestMalformedTitlesAndMetadata(t *testing.T) {
 
 func TestEmptyOrMissingWhatsChanged(t *testing.T) {
 	t.Run("blank input", func(t *testing.T) {
-		_, err := curateReleaseNotes(context.Background(), "   \n\t ", nil)
+		_, err := curateReleaseNotes(t.Context(), "   \n\t ", nil)
 		if err == nil {
 			t.Fatal("expected error for blank input, got nil")
 		}
@@ -469,7 +469,7 @@ func TestEmptyOrMissingWhatsChanged(t *testing.T) {
 		var logBuf bytes.Buffer
 		testLogger := log.New(&logBuf, "", 0)
 
-		curated, err := curateReleaseNotesWithLogger(context.Background(), input, nil, testLogger)
+		curated, err := curateReleaseNotesWithLogger(t.Context(), input, nil, testLogger)
 		if err != nil {
 			t.Fatalf("unexpected error for missing section: %v", err)
 		}
@@ -487,7 +487,7 @@ func TestEmptyOrMissingWhatsChanged(t *testing.T) {
 		var logBuf bytes.Buffer
 		testLogger := log.New(&logBuf, "", 0)
 
-		curated, err := curateReleaseNotesWithLogger(context.Background(), input, nil, testLogger)
+		curated, err := curateReleaseNotesWithLogger(t.Context(), input, nil, testLogger)
 		if err != nil {
 			t.Fatalf("unexpected error for empty section: %v", err)
 		}

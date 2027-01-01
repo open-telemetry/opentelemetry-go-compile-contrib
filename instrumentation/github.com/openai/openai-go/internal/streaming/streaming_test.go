@@ -977,7 +977,7 @@ func (r *indexedChunkReader) Close() error { return nil }
 func TestStreamingReader_ConcurrentReadCloseIsRaceFree(t *testing.T) {
 	sr := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 
 	deadline := time.Now().Add(2 * time.Second)
 	attempts := 0

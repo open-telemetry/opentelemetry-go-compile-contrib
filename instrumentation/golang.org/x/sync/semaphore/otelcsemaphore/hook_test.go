@@ -32,7 +32,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 	t.Cleanup(func() {
 		initOnce = sync.Once{}
 		acquireWait = nil
-		_ = mp.Shutdown(context.Background())
+		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return reader
 }
@@ -49,7 +49,7 @@ func enableSemaphore(t *testing.T) {
 func acquireWaitPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.HistogramDataPoint[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		if sm.Scope.Name != instrumentationName {
 			continue
@@ -167,7 +167,7 @@ func TestAcquireRecordsWait(t *testing.T) {
 			reader := setupMetrics(t)
 
 			ictx := hooktest.NewMockHookContext()
-			BeforeAcquire(ictx, semaphore.NewWeighted(1), context.Background(), 1)
+			BeforeAcquire(ictx, semaphore.NewWeighted(1), t.Context(), 1)
 			time.Sleep(2 * time.Millisecond)
 			AfterAcquire(ictx, tt.acquireErr)
 
@@ -192,7 +192,7 @@ func TestBeforeAcquireSkipsInvalidCalls(t *testing.T) {
 		{
 			name: "nil semaphore",
 			sem:  nil,
-			ctx:  context.Background(),
+			ctx:  t.Context(),
 			n:    1,
 		},
 		{
@@ -204,7 +204,7 @@ func TestBeforeAcquireSkipsInvalidCalls(t *testing.T) {
 		{
 			name: "negative weight",
 			sem:  semaphore.NewWeighted(1),
-			ctx:  context.Background(),
+			ctx:  t.Context(),
 			n:    -1,
 		},
 	}
@@ -232,7 +232,7 @@ func TestAcquireRecordsGroupedByErrorType(t *testing.T) {
 	sem := semaphore.NewWeighted(1)
 	record := func(err error) {
 		ictx := hooktest.NewMockHookContext()
-		BeforeAcquire(ictx, sem, context.Background(), 1)
+		BeforeAcquire(ictx, sem, t.Context(), 1)
 		AfterAcquire(ictx, err)
 	}
 	record(nil)
@@ -284,7 +284,7 @@ func TestAcquireRecordsNothingWhenDisabled(t *testing.T) {
 			reader := setupMetrics(t)
 
 			ictx := hooktest.NewMockHookContext()
-			BeforeAcquire(ictx, semaphore.NewWeighted(1), context.Background(), 1)
+			BeforeAcquire(ictx, semaphore.NewWeighted(1), t.Context(), 1)
 			AfterAcquire(ictx, nil)
 
 			assert.Empty(t, acquireWaitPoints(t, reader))
@@ -316,7 +316,7 @@ func TestAfterAcquireWithoutHistogramRecordsNothing(t *testing.T) {
 	ictx := hooktest.NewMockHookContext()
 	ictx.SetKeyData(enabledKey, true)
 	ictx.SetKeyData(startKey, time.Now())
-	ictx.SetKeyData(ctxKey, context.Background())
+	ictx.SetKeyData(ctxKey, t.Context())
 
 	require.NotPanics(t, func() {
 		AfterAcquire(ictx, nil)
@@ -370,7 +370,7 @@ func TestAfterAcquireUsesEnableStateFromBefore(t *testing.T) {
 	reader := setupMetrics(t)
 
 	ictx := hooktest.NewMockHookContext()
-	BeforeAcquire(ictx, semaphore.NewWeighted(1), context.Background(), 1)
+	BeforeAcquire(ictx, semaphore.NewWeighted(1), t.Context(), 1)
 	// Disabling the instrumentation mid-flight must not desync the pair.
 	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "another-instrumentation")
 	AfterAcquire(ictx, nil)
