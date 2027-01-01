@@ -111,3 +111,37 @@ func TestServerRouteHolder(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/mw/orders/{id}", route)
 }
+
+func TestServerErrorType(t *testing.T) {
+	t.Run("no holder", func(t *testing.T) {
+		SetServerErrorType(context.Background(), "*errors.errorString")
+		_, ok := ServerErrorType(context.Background())
+		assert.False(t, ok)
+	})
+
+	t.Run("nothing recorded", func(t *testing.T) {
+		_, ok := ServerErrorType(WithServerRoute(context.Background()))
+		assert.False(t, ok)
+	})
+
+	t.Run("empty value is ignored", func(t *testing.T) {
+		ctx := WithServerRoute(context.Background())
+		SetServerErrorType(ctx, "")
+		_, ok := ServerErrorType(ctx)
+		assert.False(t, ok)
+	})
+
+	t.Run("last value wins and request copies share it", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req = req.WithContext(WithServerRoute(req.Context()))
+		type key struct{}
+		inner := req.WithContext(context.WithValue(req.Context(), key{}, "v"))
+
+		SetServerErrorType(inner.Context(), "*errors.errorString")
+		SetServerErrorType(inner.Context(), "*fmt.wrapError")
+
+		got, ok := ServerErrorType(req.Context())
+		require.True(t, ok)
+		assert.Equal(t, "*fmt.wrapError", got)
+	})
+}

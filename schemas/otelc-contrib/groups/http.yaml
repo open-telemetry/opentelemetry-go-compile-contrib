@@ -12,6 +12,10 @@ groups:
   # of upstream HTTP telemetry this project emits, which weaver validates
   # against the pinned upstream dependency. The `http.client.*` groups come
   # first, followed by the `http.server.*` groups.
+  #
+  # On the `http.server.*` metrics, `error.type` is the status code of a 5xx
+  # response. For any other response it is the `error.type` that an inner
+  # router (gin.yaml, echo.yaml) set on the server span, if any.
   # ---------------------------------------------------------------------------
 
   - id: metric.otelc.http.client.request.body.size

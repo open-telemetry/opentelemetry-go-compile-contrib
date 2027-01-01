@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 
@@ -152,41 +153,44 @@ func recordRequestError(c echo.Context, err error) {
 	if c.Get(errRecordedKey) != nil {
 		return
 	}
-	span := trace.SpanFromContext(c.Request().Context())
-	if !span.IsRecording() {
-		return
-	}
+	// The span may be unsampled: the request metrics still need error.type,
+	// and the span calls are no-ops then.
+	ctx := c.Request().Context()
+	span := trace.SpanFromContext(ctx)
 	c.Set(errRecordedKey, struct{}{})
 
 	resp := c.Response()
 	if resp == nil {
-		setSpanError(span, err)
+		setSpanError(ctx, span, err)
 		return
 	}
 	if resp.Committed {
 		if !isClientErrorStatus(resp.Status) {
-			setSpanError(span, err)
+			setSpanError(ctx, span, err)
 		}
 		return
 	}
 	resp.Before(func() {
 		if !isClientErrorStatus(resp.Status) {
-			setSpanError(span, err)
+			setSpanError(ctx, span, err)
 		}
 	})
 	c.Set(errFinishKey, func() {
 		if !resp.Committed {
-			setSpanError(span, err)
+			setSpanError(ctx, span, err)
 		}
 	})
 }
 
-func setSpanError(span trace.Span, err error) {
+func setSpanError(ctx context.Context, span trace.Span, err error) {
 	span.SetStatus(codes.Error, err.Error())
 	span.RecordError(err)
 	// A failed request needs error.type. The net/http server hook sets it
-	// only for a 5xx response, later, so it replaces this value then.
-	span.SetAttributes(semconv.ErrorType(err))
+	// only for a 5xx response, later, so it replaces this value then. It also
+	// adds this value to the request metrics for any other response.
+	errorType := semconv.ErrorType(err)
+	span.SetAttributes(errorType)
+	httpsemconv.SetServerErrorType(ctx, errorType.Value.AsString())
 }
 
 func isClientErrorStatus(status int) bool {

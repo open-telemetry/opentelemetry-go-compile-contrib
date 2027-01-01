@@ -551,3 +551,60 @@ func TestBeforeNext_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/g/users/:id", got)
 }
+
+// serveWithErrors runs a gin request whose handler records errs and responds
+// with status, with a server route holder on the request context, and returns
+// the error type the holder received.
+func serveWithErrors(t *testing.T, span trace.Span, status int, errs ...error) (string, bool) {
+	t.Helper()
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ictx := hooktest.NewMockHookContext(c)
+		BeforeNext(ictx, c)
+		c.Next()
+		AfterNext(ictx)
+	})
+	r.GET("/users/:id", func(c *gin.Context) {
+		for _, err := range errs {
+			_ = c.Error(err)
+		}
+		c.Status(status)
+	})
+
+	ctx := httpsemconv.WithServerRoute(trace.ContextWithSpan(t.Context(), span))
+	req := httptest.NewRequest(http.MethodGet, "/users/42", nil).WithContext(ctx)
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	return httpsemconv.ServerErrorType(ctx)
+}
+
+func TestAfterNext_RecordsErrorTypeForServerMetrics(t *testing.T) {
+	_, tr := setupContextTracer(t)
+
+	t.Run("2xx after errors gets the last error's type", func(t *testing.T) {
+		_, span := tr.Start(t.Context(), "GET")
+		defer span.End()
+		got, ok := serveWithErrors(t, span, http.StatusOK, errors.New("cache miss"), fallbackError{})
+		require.True(t, ok)
+		assert.Equal(t, semconv.ErrorType(fallbackError{}).Value.AsString(), got)
+	})
+
+	t.Run("unsampled span still records it", func(t *testing.T) {
+		got, ok := serveWithErrors(t, trace.SpanFromContext(t.Context()), http.StatusOK, fallbackError{})
+		require.True(t, ok, "the request metrics are recorded for unsampled requests too")
+		assert.Equal(t, semconv.ErrorType(fallbackError{}).Value.AsString(), got)
+	})
+
+	t.Run("4xx records nothing", func(t *testing.T) {
+		_, span := tr.Start(t.Context(), "GET")
+		defer span.End()
+		_, ok := serveWithErrors(t, span, http.StatusBadRequest, errors.New("bad input"))
+		assert.False(t, ok)
+	})
+
+	t.Run("no errors records nothing", func(t *testing.T) {
+		_, span := tr.Start(t.Context(), "GET")
+		defer span.End()
+		_, ok := serveWithErrors(t, span, http.StatusOK)
+		assert.False(t, ok)
+	})
+}

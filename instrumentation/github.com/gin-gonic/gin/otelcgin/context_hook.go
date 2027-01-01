@@ -131,6 +131,11 @@ func AfterNext(ictx hook.HookContext) {
 		return
 	}
 
+	// The net/http server hook adds error.type to the request metrics, which
+	// are recorded whether or not the span is sampled.
+	errorType := semconv.ErrorType(c.Errors.Last().Err)
+	httpsemconv.SetServerErrorType(c.Request.Context(), errorType.Value.AsString())
+
 	span := trace.SpanFromContext(c.Request.Context())
 	if !span.IsRecording() {
 		return
@@ -143,5 +148,5 @@ func AfterNext(ictx hook.HookContext) {
 	// A failed request needs error.type. The net/http server hook sets it
 	// only for a 5xx response, later, so it replaces this value then. Use the
 	// type of the last error, the one gin treats as the request's error.
-	span.SetAttributes(semconv.ErrorType(c.Errors.Last().Err))
+	span.SetAttributes(errorType)
 }

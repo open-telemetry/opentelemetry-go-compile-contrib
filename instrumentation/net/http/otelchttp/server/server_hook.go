@@ -240,6 +240,10 @@ func AfterServeHTTP(ictx hook.HookContext) {
 		metricAttrs := []attribute.KeyValue(nil)
 		if statusCode >= 500 && statusCode < 600 {
 			metricAttrs = append(metricAttrs, otelsemconv.ErrorTypeKey.String(strconv.Itoa(statusCode)))
+		} else if errorType, found := httpsemconv.ServerErrorType(ctx); found {
+			// An inner router (Gin, Echo) marked the request as failed
+			// without a 5xx response and set error.type on the span.
+			metricAttrs = append(metricAttrs, otelsemconv.ErrorTypeKey.String(errorType))
 		}
 		metrics.RecordMetrics(
 			ctx,
