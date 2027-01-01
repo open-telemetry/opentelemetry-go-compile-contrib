@@ -855,3 +855,65 @@ func TestServeHTTP_NestedUnderOuterRouterOverridesOuterRoute(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "/e/items/:id", got)
 }
+
+// serveEchoError runs a POST /users request whose handler reports err through
+// c.Error and then answers with status (0 means it writes nothing), with a
+// server route holder on the request context. It returns the error type the
+// holder received.
+func serveEchoError(t *testing.T, span trace.Span, status int) (string, bool) {
+	t.Helper()
+	e := echo.New()
+	e.HTTPErrorHandler = func(error, echo.Context) {}
+	e.POST("/users", func(c echo.Context) error {
+		err := fmt.Errorf("validate user: %w", errValidation)
+		BeforeError(hooktest.NewMockHookContext(c), c, err)
+		c.Error(err)
+		if status == 0 {
+			return nil
+		}
+		return c.String(status, "done")
+	})
+
+	ctx := httpsemconv.WithServerRoute(trace.ContextWithSpan(t.Context(), span))
+	req := httptest.NewRequest(http.MethodPost, "/users", nil).WithContext(ctx)
+	c := e.NewContext(req, httptest.NewRecorder())
+	e.Router().Find(http.MethodPost, req.URL.Path, c)
+	AfterFind(hooktest.NewMockHookContext(c))
+	require.NoError(t, c.Handler()(c))
+	finishRequest(c)
+	return httpsemconv.ServerErrorType(ctx)
+}
+
+func TestRecordRequestError_RecordsErrorTypeForServerMetrics(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	want := semconv.ErrorType(fmt.Errorf("validate user: %w", errValidation)).Value.AsString()
+
+	t.Run("200 after the error", func(t *testing.T) {
+		_, span := tr.Start(t.Context(), "POST")
+		defer span.End()
+		got, ok := serveEchoError(t, span, http.StatusOK)
+		require.True(t, ok)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("implicit 200 when nothing is written", func(t *testing.T) {
+		_, span := tr.Start(t.Context(), "POST")
+		defer span.End()
+		got, ok := serveEchoError(t, span, 0)
+		require.True(t, ok)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("unsampled span still records it", func(t *testing.T) {
+		got, ok := serveEchoError(t, trace.SpanFromContext(t.Context()), http.StatusOK)
+		require.True(t, ok, "the request metrics are recorded for unsampled requests too")
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("4xx records nothing", func(t *testing.T) {
+		_, span := tr.Start(t.Context(), "POST")
+		defer span.End()
+		_, ok := serveEchoError(t, span, http.StatusBadRequest)
+		assert.False(t, ok)
+	})
+}

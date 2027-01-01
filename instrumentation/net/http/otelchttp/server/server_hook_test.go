@@ -1058,3 +1058,83 @@ func TestBeforeServerServeHTTP_RecordsSpanAndMetrics(t *testing.T) {
 	}
 	assert.Equal(t, uint64(1), durationCount)
 }
+
+// durationErrorType returns error.type on the http.server.request.duration
+// point, if set.
+func durationErrorType(t *testing.T, reader *sdkmetric.ManualReader) (string, bool) {
+	t.Helper()
+	var got metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &got))
+	for _, scope := range got.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "http.server.request.duration" {
+				continue
+			}
+			hist, ok := m.Data.(metricdata.Histogram[float64])
+			require.True(t, ok)
+			require.Len(t, hist.DataPoints, 1)
+			val, exists := hist.DataPoints[0].Attributes.Value(semconv.ErrorTypeKey)
+			return val.AsString(), exists
+		}
+	}
+	t.Fatal("http.server.request.duration metric not recorded")
+	return "", false
+}
+
+func TestServeHTTP_MetricErrorTypeFromInnerRouter(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    int
+		errorType string
+		want      string
+		wantSet   bool
+	}{
+		{
+			name:      "error on a 200",
+			status:    http.StatusOK,
+			errorType: "*errors.errorString",
+			want:      "*errors.errorString",
+			wantSet:   true,
+		},
+		{
+			name:      "error on a 302",
+			status:    http.StatusFound,
+			errorType: "*fmt.wrapError",
+			want:      "*fmt.wrapError",
+			wantSet:   true,
+		},
+		{
+			name:      "5xx keeps the status code",
+			status:    http.StatusBadGateway,
+			errorType: "*errors.errorString",
+			want:      "502",
+			wantSet:   true,
+		},
+		{name: "no error recorded", status: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+			initOnce = sync.Once{}
+			setupTestTracer(t)
+			reader := setupTestMeter(t)
+
+			ictx := hooktest.NewMockHookContext()
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/x", nil)
+			BeforeServeHTTP(ictx, nil, httptest.NewRecorder(), req)
+			r, ok := ictx.GetParam(requestIndex).(*http.Request)
+			require.True(t, ok)
+			w, ok := ictx.GetParam(responseWriterIndex).(http.ResponseWriter)
+			require.True(t, ok)
+
+			// Simulate gin or echo recording the error type for the request.
+			httpsemconv.SetServerErrorType(r.Context(), tt.errorType)
+			w.WriteHeader(tt.status)
+			AfterServeHTTP(ictx)
+
+			got, set := durationErrorType(t, reader)
+			assert.Equal(t, tt.wantSet, set)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

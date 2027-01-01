@@ -21,6 +21,9 @@ type routeHolder struct {
 	depth      int
 	routeDepth int
 	resolved   bool
+	// errorType is the error.type an inner router set on the server span for
+	// a request that failed without a 5xx response.
+	errorType string
 }
 
 func serverRouteHolder(ctx context.Context) *routeHolder {
@@ -95,4 +98,31 @@ func ServerRoute(ctx context.Context) (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.route, h.resolved
+}
+
+// SetServerErrorType records the error.type an inner router (such as Gin or
+// Echo) set on the server span, so the server hook can add it to the request
+// metrics too. The last value recorded wins.
+func SetServerErrorType(ctx context.Context, errorType string) {
+	if errorType == "" {
+		return
+	}
+	h := serverRouteHolder(ctx)
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.errorType = errorType
+}
+
+// ServerErrorType returns the error.type recorded on ctx, if any.
+func ServerErrorType(ctx context.Context) (string, bool) {
+	h := serverRouteHolder(ctx)
+	if h == nil {
+		return "", false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.errorType, h.errorType != ""
 }

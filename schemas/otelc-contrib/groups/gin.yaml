@@ -18,6 +18,8 @@ groups:
   #     `c.Errors` as span exceptions when the handler chain reported any,
   #     and sets `error.type` to the type of the last error. For a 5xx
   #     response the `net/http` hook later replaces it with the status code.
+  #     For any other response, the `net/http` hook also adds this
+  #     `error.type` to the `http.server.*` metrics, sampled or not.
   #
   # Nothing is set when no route matches (e.g. a 404) or when the span is not
   # recording. Span status and recorded exceptions are span fields rather than

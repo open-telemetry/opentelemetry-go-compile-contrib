@@ -19,7 +19,9 @@ groups:
   #     handler `return err` (5xx / plain error) as a span exception, and
   #     sets `error.type` to the error's type. 4xx including 404/405 is left
   #     unset. For a 5xx response the `net/http` hook later replaces
-  #     `error.type` with the status code.
+  #     `error.type` with the status code. For any other response, the
+  #     `net/http` hook also adds this `error.type` to the `http.server.*`
+  #     metrics, sampled or not.
   #
   # Nothing is set when no route matches (e.g. a 404) or when the span is not
   # recording. Span status and recorded exceptions are span fields rather than
