@@ -41,7 +41,7 @@ func setupTestMeter(t *testing.T) *sdkmetric.ManualReader {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_ = mp.Shutdown(context.Background())
+		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 		operationDuration = nil
 	})
 	return reader

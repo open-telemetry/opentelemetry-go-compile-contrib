@@ -37,7 +37,7 @@ func TestBeforeNewServer(t *testing.T) {
 		sdktrace.WithSyncer(exporter),
 	)
 	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 
 	tests := []struct {
 		name          string
@@ -155,7 +155,7 @@ func TestServerStatsHandler_TagRPC(t *testing.T) {
 	oldTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 	})
 
@@ -251,7 +251,7 @@ func TestServerStatsHandler_HandleRPC_PayloadEvents(t *testing.T) {
 	oldTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 	})
 	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))
@@ -299,7 +299,7 @@ func TestServerStatsHandler_HandleRPC_WithError(t *testing.T) {
 	oldTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 	})
 	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))
@@ -382,7 +382,7 @@ func TestServerStatsHandler_ChainedHandler_EndsOwnSpan(t *testing.T) {
 	oldTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 	})
 	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))
@@ -501,7 +501,7 @@ func TestServerStatsHandler_OTELExporterFiltering(t *testing.T) {
 	oldTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 	})
 
@@ -593,7 +593,7 @@ func TestServerStatsHandler_SkippedRPC_DoesNotTouchCallerSpan(t *testing.T) {
 	oldTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 	})
 	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))
@@ -705,7 +705,7 @@ func TestServerStatsHandler_UnsampledRPC_NoExport(t *testing.T) {
 	oldTracer := tracer
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 		tracer = oldTracer
 	})
@@ -736,7 +736,7 @@ func TestServerStatsHandler_HandleRPC_UsesStatsEndTime(t *testing.T) {
 	oldTracer := tracer
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 		tracer = oldTracer
 	})
@@ -791,7 +791,7 @@ func TestServerStatsHandler_ClientAddressOnTrailersOnlyResponse(t *testing.T) {
 	oldTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		otel.SetTracerProvider(oldTP)
 	})
 	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))

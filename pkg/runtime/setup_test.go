@@ -583,9 +583,9 @@ func TestForceFlushProviders(t *testing.T) {
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExp)))
 	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(errLogProcessor{forceFlushCount: &logFlushes}))
 	t.Cleanup(func() {
-		require.NoError(t, tp.Shutdown(context.Background()))
-		require.NoError(t, mp.Shutdown(context.Background()))
-		require.NoError(t, lp.Shutdown(context.Background()))
+		require.NoError(t, tp.Shutdown(context.WithoutCancel(t.Context())))
+		require.NoError(t, mp.Shutdown(context.WithoutCancel(t.Context())))
+		require.NoError(t, lp.Shutdown(context.WithoutCancel(t.Context())))
 	})
 
 	tracerProvider = tp
@@ -628,9 +628,9 @@ func TestForceFlushMultipleErrors(t *testing.T) {
 	})))
 	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(errLogProcessor{flushErr: loggerErr}))
 	t.Cleanup(func() {
-		require.NoError(t, tp.Shutdown(context.Background()))
-		require.NoError(t, lp.Shutdown(context.Background()))
-		require.NoError(t, mp.Shutdown(context.Background()))
+		require.NoError(t, tp.Shutdown(context.WithoutCancel(t.Context())))
+		require.NoError(t, lp.Shutdown(context.WithoutCancel(t.Context())))
+		require.NoError(t, mp.Shutdown(context.WithoutCancel(t.Context())))
 	})
 
 	tracerProvider = tp
@@ -659,7 +659,7 @@ func TestForceFlushCanceledContext(t *testing.T) {
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithSpanProcessor(sdktrace.NewBatchSpanProcessor(spanExp, sdktrace.WithBatchTimeout(time.Hour))),
 	)
-	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	// runProviderOp passes ctx uniformly to all configured providers; meter and logger stay nil
 	// here because BatchSpanProcessor.ForceFlush checks ctx.Err() deterministically upfront.
@@ -682,13 +682,13 @@ func restoreProviders(t *testing.T) {
 	origGlobalTracer := otel.GetTracerProvider()
 	t.Cleanup(func() {
 		if tracerProvider != nil && tracerProvider != origTracer {
-			_ = tracerProvider.Shutdown(context.Background())
+			_ = tracerProvider.Shutdown(context.WithoutCancel(t.Context()))
 		}
 		if meterProvider != nil && meterProvider != origMeter {
-			_ = meterProvider.Shutdown(context.Background())
+			_ = meterProvider.Shutdown(context.WithoutCancel(t.Context()))
 		}
 		if loggerProvider != nil && loggerProvider != origLogger {
-			_ = loggerProvider.Shutdown(context.Background())
+			_ = loggerProvider.Shutdown(context.WithoutCancel(t.Context()))
 		}
 		if current := otel.GetTracerProvider(); current != origGlobalTracer {
 			otel.SetTracerProvider(origGlobalTracer)
@@ -991,7 +991,7 @@ func TestNewSpanProcessorUsesSimpleSpanProcessor(t *testing.T) {
 	t.Setenv("OTEL_GO_SIMPLE_SPAN_PROCESSOR", "TRUE")
 	exporter := tracetest.NewInMemoryExporter()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(newSpanProcessor(exporter)))
-	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	_, span := provider.Tracer("test").Start(t.Context(), "test")
 	span.End()
@@ -1026,7 +1026,7 @@ func TestNewSpanProcessorRespectsMaxExportBatchSizeEnv(t *testing.T) {
 	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "3600000")
 	exporter := &batchRecorder{}
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(newSpanProcessor(exporter)))
-	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	for range 5 {
 		_, span := provider.Tracer("test").Start(t.Context(), "test")
@@ -1047,7 +1047,7 @@ func TestNewSpanProcessorRespectsScheduleDelayEnv(t *testing.T) {
 	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "10")
 	exporter := tracetest.NewInMemoryExporter()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(newSpanProcessor(exporter)))
-	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	_, span := provider.Tracer("test").Start(t.Context(), "test")
 	span.End()

@@ -46,12 +46,14 @@ func TestRegisterTraceAndSpanIDFunc_TraceOnly(t *testing.T) {
 
 func TestSpanFromContextWithoutGLS(t *testing.T) {
 	var nilCtx context.Context
+	bgCtx := context.Background() //nolint:usetesting // verifies behavior with context.Background
+	todoCtx := context.TODO()     //nolint:usetesting // verifies behavior with context.TODO
 	assert.False(t, SpanFromContextWithoutGLS(nilCtx).SpanContext().IsValid())
-	assert.False(t, SpanFromContextWithoutGLS(context.Background()).SpanContext().IsValid())
-	assert.False(t, SpanFromContextWithoutGLS(context.TODO()).SpanContext().IsValid())
+	assert.False(t, SpanFromContextWithoutGLS(bgCtx).SpanContext().IsValid())
+	assert.False(t, SpanFromContextWithoutGLS(todoCtx).SpanContext().IsValid())
 
 	type ctxKey struct{}
-	withVal := context.WithValue(context.Background(), ctxKey{}, "value")
+	withVal := context.WithValue(t.Context(), ctxKey{}, "value")
 	assert.False(t, SpanFromContextWithoutGLS(withVal).SpanContext().IsValid())
 
 	sc := trace.NewSpanContext(trace.SpanContextConfig{
@@ -59,7 +61,7 @@ func TestSpanFromContextWithoutGLS(t *testing.T) {
 		SpanID:     trace.SpanID{2},
 		TraceFlags: trace.FlagsSampled,
 	})
-	withSpan := trace.ContextWithSpanContext(context.Background(), sc)
+	withSpan := trace.ContextWithSpanContext(t.Context(), sc)
 	assert.Equal(t, sc, SpanFromContextWithoutGLS(withSpan).SpanContext())
 }
 
@@ -69,7 +71,7 @@ func TestSpanFromContextWithoutGLSDoesNotAllocate(t *testing.T) {
 	defer RegisterSpanFromGLSFunc(original)
 
 	type key struct{}
-	ctx := context.WithValue(context.Background(), key{}, "v")
+	ctx := context.WithValue(t.Context(), key{}, "v")
 	assert.Zero(t, testing.AllocsPerRun(100, func() {
 		SpanFromContextWithoutGLS(ctx)
 	}))

@@ -38,7 +38,7 @@ func setupTestTracer(t *testing.T) (*tracetest.SpanRecorder, *sdktrace.TracerPro
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	return sr, tp
 }
 
@@ -47,7 +47,7 @@ func setupTestMeter(t *testing.T) *sdkmetric.ManualReader {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	otel.SetMeterProvider(provider)
-	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = provider.Shutdown(context.WithoutCancel(t.Context())) })
 	return reader
 }
 
@@ -671,7 +671,7 @@ func BenchmarkServeHTTPHooks(b *testing.B) {
 	initOnce = *new(sync.Once)
 	tp := sdktrace.NewTracerProvider()
 	otel.SetTracerProvider(tp)
-	b.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	b.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(b.Context())) })
 
 	req := httptest.NewRequest("GET", "http://example.com/path", nil)
 	w := httptest.NewRecorder()
@@ -1045,7 +1045,7 @@ func TestBeforeServerServeHTTP_RecordsSpanAndMetrics(t *testing.T) {
 	assert.Equal(t, trace.SpanKindServer, ended[0].SpanKind())
 
 	var got metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &got))
+	require.NoError(t, reader.Collect(t.Context(), &got))
 	var durationCount uint64
 	for _, scope := range got.ScopeMetrics {
 		for _, m := range scope.Metrics {

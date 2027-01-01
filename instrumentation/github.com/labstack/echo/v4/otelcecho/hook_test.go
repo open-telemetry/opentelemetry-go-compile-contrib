@@ -64,7 +64,7 @@ func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return sr, tp.Tracer("test")
 }

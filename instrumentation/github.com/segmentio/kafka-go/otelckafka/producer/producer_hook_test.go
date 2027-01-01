@@ -40,7 +40,7 @@ func setupTest(t *testing.T) *tracetest.SpanRecorder {
 	propagator = propagation.TraceContext{}
 
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 		initOnce = sync.Once{}
 		tracer = nil
 		propagator = nil

@@ -71,7 +71,7 @@ func metricAttrMap(set attribute.Set) map[string]any {
 func TestNewClientMetrics_HistogramConfigAndRecording(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.WithoutCancel(t.Context())) })
 
 	metrics := NewClientMetrics(mp.Meter("test"))
 	req := DatabaseSqlRequest{
@@ -110,7 +110,7 @@ func TestNewClientMetrics_HistogramConfigAndRecording(t *testing.T) {
 func TestClientMetrics_ErrorPathSetsErrorType(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.WithoutCancel(t.Context())) })
 
 	metrics := NewClientMetrics(mp.Meter("test"))
 	req := DatabaseSqlRequest{
@@ -262,7 +262,7 @@ func TestClientMetrics_NilAndZeroSafety(t *testing.T) {
 
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.WithoutCancel(t.Context())) })
 
 	metrics := NewClientMetrics(mp.Meter("test"))
 	var nilCtx context.Context

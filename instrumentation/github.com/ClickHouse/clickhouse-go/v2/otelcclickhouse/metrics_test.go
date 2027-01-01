@@ -30,7 +30,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 	durationOnce = sync.Once{}
 	t.Cleanup(func() {
 		durationOnce = sync.Once{}
-		_ = mp.Shutdown(context.Background())
+		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return reader
 }

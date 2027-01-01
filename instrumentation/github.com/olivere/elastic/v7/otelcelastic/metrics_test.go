@@ -28,14 +28,14 @@ func setupTestMeter(t *testing.T, opts ...sdkmetric.Option) *sdkmetric.ManualRea
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(append(opts, sdkmetric.WithReader(reader))...)
 	otel.SetMeterProvider(mp)
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.WithoutCancel(t.Context())) })
 	return reader
 }
 
 func durationPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.HistogramDataPoint[float64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			if m.Name != "db.client.operation.duration" {
@@ -140,7 +140,7 @@ func TestDuration_CoversTheRequest(t *testing.T) {
 	opt := elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"}
 	ictx := hooktest.NewMockHookContext()
 	start := time.Now()
-	BeforePerformRequest(ictx, nil, context.Background(), opt)
+	BeforePerformRequest(ictx, nil, t.Context(), opt)
 	requestStart := time.Now()
 	time.Sleep(20 * time.Millisecond)
 	requestTime := time.Since(requestStart)
@@ -166,7 +166,7 @@ func TestDuration_KeepsTheCallerContext(t *testing.T) {
 	}))
 
 	ictx := hooktest.NewMockHookContext()
-	ctx := context.WithValue(context.Background(), ctxKey{}, "caller value")
+	ctx := context.WithValue(t.Context(), ctxKey{}, "caller value")
 	BeforePerformRequest(ictx, nil, ctx, elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"})
 	AfterPerformRequest(ictx, &elastic.Response{StatusCode: 200}, nil)
 
@@ -196,7 +196,7 @@ func TestDuration_RecordedWhenSpanIsNotSampled(t *testing.T) {
 		sdktrace.WithSpanProcessor(sr),
 	)
 	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	reader := setupTestMeter(t)
 
 	performRequest(elastic.PerformRequestOptions{Method: "POST", Path: "/orders/_search"}, nil, errors.New("timeout"))

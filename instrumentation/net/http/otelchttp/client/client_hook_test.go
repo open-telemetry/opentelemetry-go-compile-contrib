@@ -35,7 +35,7 @@ func setupTestTracer(t *testing.T) (*tracetest.SpanRecorder, *sdktrace.TracerPro
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	return sr, tp
 }
 
@@ -44,7 +44,7 @@ func setupTestMeter(t *testing.T) *sdkmetric.ManualReader {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	otel.SetMeterProvider(provider)
-	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = provider.Shutdown(context.WithoutCancel(t.Context())) })
 	return reader
 }
 
@@ -677,7 +677,7 @@ func BenchmarkRoundTripHooks(b *testing.B) {
 	initOnce = *new(sync.Once)
 	tp := sdktrace.NewTracerProvider()
 	otel.SetTracerProvider(tp)
-	b.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	b.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(b.Context())) })
 
 	transport := &http.Transport{}
 	req := httptest.NewRequest("GET", "http://example.com/path", nil)
@@ -832,12 +832,14 @@ func TestHasOtelhttpClientSpan(t *testing.T) {
 
 	type ctxKey struct{}
 	var nilCtx context.Context
+	bgCtx := context.Background() //nolint:usetesting // verifies behavior with context.Background
+	todoCtx := context.TODO()     //nolint:usetesting // verifies behavior with context.TODO
 	assert.False(t, hasOtelhttpClientSpan(nilCtx))
-	assert.False(t, hasOtelhttpClientSpan(context.Background()))
-	assert.False(t, hasOtelhttpClientSpan(context.TODO()))
-	assert.False(t, hasOtelhttpClientSpan(context.WithValue(context.Background(), ctxKey{}, "v")))
+	assert.False(t, hasOtelhttpClientSpan(bgCtx))
+	assert.False(t, hasOtelhttpClientSpan(todoCtx))
+	assert.False(t, hasOtelhttpClientSpan(context.WithValue(t.Context(), ctxKey{}, "v")))
 
-	ctx, span := otel.Tracer(otelhttpScope).Start(context.Background(), "HTTP GET",
+	ctx, span := otel.Tracer(otelhttpScope).Start(t.Context(), "HTTP GET",
 		trace.WithSpanKind(trace.SpanKindClient))
 	t.Cleanup(func() { span.End() })
 	assert.True(t, hasOtelhttpClientSpan(ctx))

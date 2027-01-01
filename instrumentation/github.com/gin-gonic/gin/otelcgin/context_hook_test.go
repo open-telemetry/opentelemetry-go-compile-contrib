@@ -63,7 +63,7 @@ func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() {
-		_ = tp.Shutdown(context.Background())
+		_ = tp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return sr, tp.Tracer("test")
 }
@@ -324,7 +324,7 @@ func (fallbackError) Error() string { return "fallback failed" }
 
 func TestAfterNext_ErrorTypeFromLastErrorOn2xx(t *testing.T) {
 	sr, tr := setupContextTracer(t)
-	_, span := tr.Start(context.Background(), "GET")
+	_, span := tr.Start(t.Context(), "GET")
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
@@ -340,7 +340,7 @@ func TestAfterNext_ErrorTypeFromLastErrorOn2xx(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/users/42", nil)
-	req = req.WithContext(trace.ContextWithSpan(context.Background(), span))
+	req = req.WithContext(trace.ContextWithSpan(t.Context(), span))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	span.End()

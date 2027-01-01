@@ -482,6 +482,12 @@ linters:
       enable-all: true
 
     usetesting:
+      # Enable/disable `context.Background()` detections.
+      # Default: false
+      context-background: true
+      # Enable/disable `context.TODO()` detections.
+      # Default: false
+      context-todo: true
       # Enable/disable `os.TempDir()` detections.
       # Default: false
       os-temp-dir: true

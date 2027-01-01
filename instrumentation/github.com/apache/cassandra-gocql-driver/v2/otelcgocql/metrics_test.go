@@ -36,7 +36,7 @@ func setupMetrics(t *testing.T) *sdkmetric.ManualReader {
 	t.Cleanup(func() {
 		durationOnce = sync.Once{}
 		duration = dbconv.ClientOperationDuration{}
-		_ = mp.Shutdown(context.Background())
+		_ = mp.Shutdown(context.WithoutCancel(t.Context()))
 	})
 	return reader
 }
@@ -77,7 +77,7 @@ func pointAttrs(p metricdata.HistogramDataPoint[float64]) map[attribute.Key]attr
 func TestObserveQueryRecordsDuration(t *testing.T) {
 	sr := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	reader := setupMetrics(t)
 
 	obs := newOtelObserver(nil, nil, nil)
@@ -112,7 +112,7 @@ func TestObserveQueryRecordsDuration(t *testing.T) {
 func TestObserveBatchRecordsDurationOnce(t *testing.T) {
 	sr := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	reader := setupMetrics(t)
 
 	obs := newOtelObserver(nil, nil, nil)
@@ -140,7 +140,7 @@ func TestObserveBatchRecordsDurationOnce(t *testing.T) {
 func TestObserveConnectAndErrorType(t *testing.T) {
 	sr := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	reader := setupMetrics(t)
 
 	obs := newOtelObserver(nil, nil, nil)
@@ -190,7 +190,7 @@ func TestDurationRecordedWhenNotSampled(t *testing.T) {
 		sdktrace.WithSampler(sdktrace.NeverSample()),
 		sdktrace.WithSpanProcessor(sr),
 	)
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
 	reader := setupMetrics(t)
 
 	obs := newOtelObserver(nil, nil, nil)
