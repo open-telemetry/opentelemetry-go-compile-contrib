@@ -12,6 +12,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
+
+	"go.opentelemetry.io/otel"
 )
 
 var port = flag.String("port", "8080", "The server port")
@@ -38,6 +41,7 @@ func withRequestID(next http.Handler) http.Handler {
 }
 
 func main() {
+	underSpan := flag.Bool("under-span", false, "Serve with an active spawner span on the spawning goroutine")
 	flag.Parse()
 
 	addr := fmt.Sprintf(":%s", *port)
@@ -55,6 +59,17 @@ func main() {
 		_, _ = fmt.Fprintf(w, "item:%s", r.PathValue("id"))
 	})
 	http.Handle("/v2/", http.StripPrefix("/v2", v2Mux))
+
+	if *underSpan {
+		// Keep a spawner span open while Serve accepts connections so
+		// net/http's connection goroutines inherit it in GLS.
+		_, spawner := otel.Tracer("httpserver").Start(context.Background(), "spawner")
+		var endOnce sync.Once
+		http.HandleFunc("/spawner/end", func(w http.ResponseWriter, _ *http.Request) {
+			endOnce.Do(func() { spawner.End() })
+			w.WriteHeader(http.StatusOK)
+		})
+	}
 
 	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatalf("failed to serve: %v", err)

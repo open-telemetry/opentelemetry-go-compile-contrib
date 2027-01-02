@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.20.0"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -144,6 +145,33 @@ func TestGRPCServer(t *testing.T) {
 			testutil.RequireGRPCServerSemconv(t, serverSpan, "greeter.Greeter", "SayHello", 0)
 		})
 	}
+
+	t.Run("headerless RPC under open spawner span", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		port := testutil.FreePort(t)
+		addr := fmt.Sprintf("localhost:%d", port)
+
+		srv := f.Start("grpcserver", fmt.Sprintf("-port=%d", port), "-under-span")
+		testutil.WaitForTCP(t, addr)
+
+		client := NewGRPCClient(t, addr)
+		client.SayHello(t, "HeaderlessUser")
+
+		err := srv.Cmd.Wait()
+		require.NoError(t, err)
+		f.WaitForSpans(2)
+
+		spawner := testutil.RequireSpan(t, f.Traces(),
+			func(s ptrace.Span) bool { return s.Name() == "spawner" },
+		)
+		serverSpan := testutil.RequireSpan(t, f.Traces(),
+			testutil.IsServer,
+			testutil.HasAttribute(string(semconv.RPCSystemKey), "grpc"),
+		)
+		require.True(t, serverSpan.ParentSpanID().IsEmpty(), "a headerless gRPC request must start a new trace")
+		require.NotEqual(t, spawner.TraceID(), serverSpan.TraceID(),
+			"a headerless gRPC request must not join the spawner span's trace")
+	})
 }
 
 // GRPCClient wraps a test gRPC client connection.

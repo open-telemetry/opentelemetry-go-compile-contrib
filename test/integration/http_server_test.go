@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 
 	"go.opentelemetry.io/otelc-contrib/test/testutil"
@@ -150,5 +151,36 @@ func TestHTTPServer(t *testing.T) {
 				require.Equal(t, "GET "+tc.wantRoute, span.Name())
 			})
 		}
+	})
+
+	t.Run("headerless request under open spawner span", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		port := testutil.FreePort(t)
+
+		f.Start("httpserver", fmt.Sprintf("-port=%d", port), "-under-span")
+		testutil.WaitForTCP(t, fmt.Sprintf("127.0.0.1:%d", port))
+
+		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/hello?name=headerless", port))
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		f.WaitForSpans(1)
+
+		endResp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/spawner/end", port))
+		require.NoError(t, err)
+		require.NoError(t, endResp.Body.Close())
+		require.Equal(t, http.StatusOK, endResp.StatusCode)
+		f.WaitForSpans(3)
+
+		spawner := testutil.RequireSpan(t, f.Traces(),
+			func(s ptrace.Span) bool { return s.Name() == "spawner" },
+		)
+		serverSpan := testutil.RequireSpan(t, f.Traces(),
+			testutil.IsServer,
+			func(s ptrace.Span) bool { return s.Name() == "GET /hello" },
+		)
+		require.True(t, serverSpan.ParentSpanID().IsEmpty(), "a headerless HTTP request must start a new trace")
+		require.NotEqual(t, spawner.TraceID(), serverSpan.TraceID(),
+			"a headerless HTTP request must not join the spawner span's trace")
 	})
 }

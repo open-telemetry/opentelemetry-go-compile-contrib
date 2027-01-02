@@ -176,6 +176,11 @@ func (h *serverStatsHandler) TagRPC(ctx context.Context, info *stats.RPCTagInfo)
 		return ctx
 	}
 
+	// Incoming metadata is the only trace parent a server boundary may use;
+	// gRPC connection/stream goroutines inherit any GLS span open when Serve
+	// started. Keep any explicit context span intact while blocking GLS fallback.
+	ctx = runtime.WithoutGLSFallback(ctx)
+
 	// Extract trace context from incoming metadata
 	ctx = grpcsemconv.Extract(ctx, propagator)
 

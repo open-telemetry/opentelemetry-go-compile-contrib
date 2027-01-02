@@ -6,13 +6,16 @@ package server
 import (
 	"context"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
 	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -841,4 +844,93 @@ func TestClientAddr(t *testing.T) {
 		"the peer on the context is the fallback")
 	assert.Empty(t, clientAddr(t.Context(), &stats.InHeader{}))
 	assert.Empty(t, clientAddr(peer.NewContext(t.Context(), &peer.Peer{}), &stats.InHeader{}))
+}
+
+type parentCtxSampler struct {
+	mu   sync.Mutex
+	ctxs []context.Context
+}
+
+func (s *parentCtxSampler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
+	s.mu.Lock()
+	s.ctxs = append(s.ctxs, p.ParentContext)
+	s.mu.Unlock()
+	return sdktrace.AlwaysSample().ShouldSample(p)
+}
+
+func (*parentCtxSampler) Description() string { return "parentCtxSampler" }
+
+func (s *parentCtxSampler) started() []context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]context.Context(nil), s.ctxs...)
+}
+
+func TestServerStatsHandler_HeaderlessDisablesGLSFallback(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "grpc")
+	initInstrumentation()
+
+	exporter := tracetest.NewInMemoryExporter()
+	smp := &parentCtxSampler{}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(smp), sdktrace.WithSyncer(exporter))
+	oldTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		_ = tp.Shutdown(context.Background())
+		otel.SetTracerProvider(oldTP)
+	})
+	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))
+	oldProp := propagator
+	propagator = propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	)
+	t.Cleanup(func() { propagator = oldProp })
+
+	handler := newServerStatsHandler()
+	incoming := metadata.NewIncomingContext(t.Context(), metadata.Pairs("baggage", "tenant=alpha"))
+	ctx := handler.TagRPC(incoming, &stats.RPCTagInfo{
+		FullMethodName: "/grpc.testing.TestService/UnaryCall",
+	})
+	assert.Equal(t, "alpha", baggage.FromContext(ctx).Member("tenant").Value(),
+		"baggage must still be extracted alongside disabling GLS fallback")
+	handler.HandleRPC(ctx, &stats.End{})
+
+	started := smp.started()
+	require.Len(t, started, 1)
+	assert.True(t, runtime.IsGLSFallbackDisabled(started[0]),
+		"incoming gRPC server boundary must disable GLS span fallback")
+
+	spans := exporter.GetSpans()
+	require.Len(t, spans, 1)
+	assert.False(t, spans[0].Parent.IsValid(), "headerless RPC must start a root span")
+}
+
+func TestServerStatsHandler_KeepsExplicitContextSpan(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "grpc")
+	initInstrumentation()
+
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	oldTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		_ = tp.Shutdown(context.Background())
+		otel.SetTracerProvider(oldTP)
+	})
+	tracer = tp.Tracer(instrumentationName, trace.WithInstrumentationVersion(runtime.ModuleVersion()))
+
+	callerCtx, callerSpan := tracer.Start(t.Context(), "caller")
+	t.Cleanup(func() { callerSpan.End() })
+
+	handler := newServerStatsHandler()
+	ctx := handler.TagRPC(callerCtx, &stats.RPCTagInfo{
+		FullMethodName: "/grpc.testing.TestService/UnaryCall",
+	})
+	handler.HandleRPC(ctx, &stats.End{})
+
+	spans := exporter.GetSpans()
+	require.Len(t, spans, 1)
+	assert.Equal(t, callerSpan.SpanContext().SpanID(), spans[0].Parent.SpanID(),
+		"an explicit span on ctx must stay the parent")
 }

@@ -15,9 +15,11 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/stats"
 
@@ -69,18 +71,23 @@ type rpcMethodKey struct{}
 // makes the log line useful: a test cannot instead treat the client holding its
 // response as proof the span is buffered, because gRPC fires stats.End only
 // after the response has been written.
-type rpcTracker struct{}
+type rpcTracker struct {
+	onEnd func()
+}
 
 func (rpcTracker) TagRPC(ctx context.Context, info *stats.RPCTagInfo) context.Context {
 	return context.WithValue(ctx, rpcMethodKey{}, info.FullMethodName)
 }
 
-func (rpcTracker) HandleRPC(ctx context.Context, rs stats.RPCStats) {
+func (r rpcTracker) HandleRPC(ctx context.Context, rs stats.RPCStats) {
 	if _, ok := rs.(*stats.End); !ok {
 		return
 	}
 	method, _ := ctx.Value(rpcMethodKey{}).(string)
 	slog.Info(grpcpb.RPCCompletedLog(method))
+	if r.onEnd != nil {
+		r.onEnd()
+	}
 }
 
 func (rpcTracker) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
@@ -90,6 +97,7 @@ func (rpcTracker) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Con
 func (rpcTracker) HandleConn(context.Context, stats.ConnStats) {}
 
 func main() {
+	underSpan := flag.Bool("under-span", false, "Serve with an active spawner span on the spawning goroutine")
 	flag.Parse()
 
 	addr := fmt.Sprintf(":%d", *port)
@@ -99,10 +107,29 @@ func main() {
 	}
 	defer lis.Close()
 
-	s := grpc.NewServer(grpc.StatsHandler(rpcTracker{}))
+	var rpcEndCh chan struct{}
+	var rpcEndOnce sync.Once
+	var onEnd func()
+	if *underSpan {
+		rpcEndCh = make(chan struct{})
+		onEnd = func() { rpcEndOnce.Do(func() { close(rpcEndCh) }) }
+	}
+
+	s := grpc.NewServer(grpc.StatsHandler(rpcTracker{onEnd: onEnd}))
 	pb.RegisterGreeterServer(s, &server{})
 
 	slog.Info("server started", "address", lis.Addr())
+	if *underSpan {
+		// Start serving while a span is active on the calling goroutine so
+		// connection goroutines inherit it in GLS. Once one RPC completes,
+		// close the spawner span and stop the server cleanly so both flush.
+		_, spawner := otel.Tracer("grpcserver").Start(context.Background(), "spawner")
+		go serve(s, lis)
+		<-rpcEndCh
+		spawner.End()
+		s.Stop()
+		return
+	}
 	if *drain > 0 {
 		// Register before serving, so the handler is in place by the time a
 		// test can complete an RPC and send the signal.

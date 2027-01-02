@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -30,6 +31,7 @@ import (
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
 
 	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
+	"go.opentelemetry.io/otelc-contrib/pkg/runtime"
 )
 
 func setupTestTracer(t *testing.T) (*tracetest.SpanRecorder, *sdktrace.TracerProvider) {
@@ -1057,4 +1059,79 @@ func TestBeforeServerServeHTTP_RecordsSpanAndMetrics(t *testing.T) {
 		}
 	}
 	assert.Equal(t, uint64(1), durationCount)
+}
+
+type parentCtxSampler struct {
+	mu   sync.Mutex
+	ctxs []context.Context
+}
+
+func (s *parentCtxSampler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
+	s.mu.Lock()
+	s.ctxs = append(s.ctxs, p.ParentContext)
+	s.mu.Unlock()
+	return sdktrace.AlwaysSample().ShouldSample(p)
+}
+
+func (*parentCtxSampler) Description() string { return "parentCtxSampler" }
+
+func (s *parentCtxSampler) started() []context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]context.Context(nil), s.ctxs...)
+}
+
+func TestBeforeServeHTTP_HeaderlessDisablesGLSFallback(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+
+	sr := tracetest.NewSpanRecorder()
+	smp := &parentCtxSampler{}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(smp), sdktrace.WithSpanProcessor(sr))
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	initInstrumentation()
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/items", nil)
+	req.Header.Set("Baggage", "tenant=alpha")
+	ctx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(ctx, nil, httptest.NewRecorder(), req)
+	wrappedReq, ok := ctx.GetParam(requestIndex).(*http.Request)
+	require.True(t, ok)
+	assert.Equal(t, "alpha", baggage.FromContext(wrappedReq.Context()).Member("tenant").Value(),
+		"baggage must still be extracted alongside disabling GLS fallback")
+	AfterServeHTTP(ctx)
+
+	started := smp.started()
+	require.Len(t, started, 1)
+	assert.True(t, runtime.IsGLSFallbackDisabled(started[0]),
+		"incoming HTTP server boundary must disable GLS span fallback")
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.False(t, ended[0].Parent().IsValid(), "headerless request must start a root span")
+}
+
+func TestBeforeServeHTTP_KeepsExplicitContextSpan(t *testing.T) {
+	t.Setenv("OTEL_GO_ENABLED_INSTRUMENTATIONS", "nethttp")
+	initOnce = sync.Once{}
+	sr, tp := setupTestTracer(t)
+	initInstrumentation()
+
+	callerCtx, callerSpan := tp.Tracer("caller").Start(t.Context(), "caller")
+	t.Cleanup(func() { callerSpan.End() })
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/items", nil).WithContext(callerCtx)
+	ctx := hooktest.NewMockHookContext()
+	BeforeServeHTTP(ctx, nil, httptest.NewRecorder(), req)
+	AfterServeHTTP(ctx)
+
+	ended := sr.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, callerSpan.SpanContext().SpanID(), ended[0].Parent().SpanID(),
+		"an explicit span on r.Context must stay the parent")
 }
