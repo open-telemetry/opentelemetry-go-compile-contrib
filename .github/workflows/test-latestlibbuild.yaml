@@ -83,6 +83,12 @@ jobs:
             arch: arm64
           - os: windows-latest
             arch: amd64
+        # Windows shard 0 exhausted the package timeout; split Windows into three.
+        include:
+          - shard: 2
+            platform:
+              os: windows-latest
+              arch: amd64
     runs-on: ${{ matrix.platform.os }}
     steps:
       - name: Checkout code
@@ -106,7 +112,7 @@ jobs:
           GOARCH: ${{ matrix.platform.arch }}
           LATESTLIBBUILD_TEST_RUN: ${{ needs.changes.outputs.run }}
           SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: "2"
+          SHARD_TOTAL: ${{ matrix.platform.os == 'windows-latest' && '3' || '2' }}
         run: make test-latestlibbuild
 
   done:
