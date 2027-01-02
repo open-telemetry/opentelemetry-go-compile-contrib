@@ -64,7 +64,10 @@ func TestBaggageScopeNestedEmptyMasksSurviveOutOfOrderEnd(t *testing.T) {
 
 	EndBaggageScope(emptyB)
 	require.Empty(t, GetBaggageFromGLS(), "ending B must not expose A while C remains active")
+	require.NotNil(t, emptyB.previous, "B must retain its restoration link while C is active")
 	EndBaggageScope(emptyC)
+	require.Nil(t, emptyB.previous, "pruning ended B must release its restoration link")
+	require.Nil(t, emptyC.previous, "ending C must release its restoration link")
 	require.Equal(t, "A", GetBaggageFromGLS().Member("tenant").Value())
 	EndBaggageScope(outer)
 	require.Empty(t, GetBaggageFromGLS())
@@ -230,6 +233,7 @@ func TestBaggageScopeCrossGoroutineEndRestoresOwnerOuterOnly(t *testing.T) {
 		GetBaggageFromGLS().Member("tenant").Value(),
 		"the owner must restore its live outer scope on lookup",
 	)
+	require.Nil(t, inner.previous, "owner lookup must release the ended scope's restoration link")
 	EndBaggageScope(outer)
 	require.Empty(t, GetBaggageFromGLS())
 }
@@ -257,6 +261,7 @@ func TestBaggageScopeConcurrentLookupAndEnd(t *testing.T) {
 	bag, err := baggage.Parse("tenant=shared")
 	require.NoError(t, err)
 	scope := BeginBaggageScope(bag)
+	slot.Store(&slotValue{value: scope.Clone()})
 	start := make(chan struct{})
 	ready := make(chan struct{})
 	stop := make(chan struct{})
@@ -297,6 +302,7 @@ func TestBaggageScopeConcurrentLookupAndEnd(t *testing.T) {
 		t.Fatalf("unexpected baggage during concurrent termination: %q", value)
 	default:
 	}
+	slot.Store(&slotValue{value: scope})
 	require.Empty(t, GetBaggageFromGLS())
 	require.Nil(t, scope.state.baggage.Load())
 }

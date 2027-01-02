@@ -44,7 +44,7 @@ func (state *baggageScopeState) Clone() any {
 // BaggageScope is the owner-only token used to restore the prior local scope.
 // Its shared state is separate so child goroutines cannot retain this token.
 type BaggageScope struct {
-	previous any
+	previous any // Owner-local restoration chain; Clone propagates only state.
 	state    *baggageScopeState
 }
 
@@ -104,7 +104,9 @@ func EndBaggageScope(scope *BaggageScope) {
 	}
 	scope.state.baggage.Store(nil)
 	if current := baggageGLS.load(); current == scope {
-		baggageGLS.swap(livePrevious(scope.previous))
+		previous := livePrevious(scope.previous)
+		baggageGLS.swap(previous)
+		scope.previous = nil
 	}
 }
 
@@ -149,7 +151,8 @@ func livePrevious(value any) any {
 			if scope == nil || scope.state == nil || !scope.state.ended.Load() {
 				return value
 			}
-			value = scope.previous
+			// Only the owner stores BaggageScope in GLS; children receive state.
+			value, scope.previous = scope.previous, nil
 		case *baggageScopeState:
 			if scope == nil || !scope.ended.Load() {
 				return value
