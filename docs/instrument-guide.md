@@ -212,6 +212,11 @@ same attribute key, the registered detector wins, and `OTEL_RESOURCE_ATTRIBUTES`
 a detector must not block. When it does not apply to the current environment, it returns
 an empty resource and a `nil` error.
 
+Users can turn off the built-in detectors with
+[`OTEL_GO_DISABLED_RESOURCE_DETECTORS`](configuration.md#resource-detectors). The variable
+does not affect registered detectors, so check `runtime.Instrumented` before registering one,
+as above.
+
 ### Limitations
 
 The constraints below apply to hook implementations. For runtime symptoms (spans not

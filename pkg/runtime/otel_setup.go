@@ -36,6 +36,11 @@ var instConfigCache atomic.Pointer[configCache]
 //   - OTEL_RESOURCE_ATTRIBUTES: Key-value pairs (e.g., "service.name=myapp,service.version=1.2.3")
 //   - OTEL_SERVICE_NAME: Service name for telemetry
 //
+// Resource Configuration:
+//   - OTEL_GO_DISABLED_RESOURCE_DETECTORS: Comma-separated built-in resource
+//     detectors to turn off (process, os, container, host), or single attributes
+//     they set (e.g., "host,process.command_args"). Default: none, all of them run
+//
 // Exporter Configuration (applies independently to each signal; traces,
 // metrics, and logs are all enabled by default and configured symmetrically):
 //   - OTEL_TRACES_EXPORTER: Traces exporter: otlp (default), console, none
