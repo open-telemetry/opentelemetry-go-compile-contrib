@@ -117,8 +117,14 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 			"remote_addr", r.RemoteAddr)
 	}
 
+	// Incoming headers are the only trace parent a server boundary may use;
+	// net/http connection goroutines spawned by Serve inherit any GLS span open
+	// when the server started. Keep any explicit context span intact while
+	// blocking GLS fallback.
+	parent := runtime.WithoutGLSFallback(r.Context())
+
 	// Extract trace context from incoming request headers
-	ctx := propagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+	ctx := propagator.Extract(parent, propagation.HeaderCarrier(r.Header))
 	ctx = httpsemconv.WithServerRoute(ctx)
 
 	// Get trace attributes from semconv
