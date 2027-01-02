@@ -109,7 +109,7 @@ otelc go build -o myapp .
 
 ## Documentation
 
-- [Runtime Configuration](docs/configuration.md): Runtime environment variables for root span filtering, instrumentation selection, and GLS limits.
+- [Runtime Configuration](docs/configuration.md): Runtime environment variables for root span filtering, instrumentation selection, resource detectors, and GLS limits.
 - [Adding a New Instrumentation Hook](docs/instrument-guide.md): Guide for developing, testing, and contributing new instrumentation modules.
 - [Rule Specification Reference][upstream-rules]: Canonical specification for `otelc.yaml` rule syntax, selectors, and modifiers in the upstream `otelc` repository.
 - [Troubleshooting Guide](docs/troubleshooting.md): Common runtime issues, package initialization order (`runtime.Ready()`), and runtime selection gates.

@@ -27,6 +27,46 @@ Every compiled-in instrumentation can be enabled or disabled at runtime via:
 
 See [Runtime Selection](troubleshooting.md#runtime-selection) in the troubleshooting guide for details and examples.
 
+## Resource Detectors
+
+The injected runtime detects the process, operating system, container and host
+it runs on, and adds what it finds to the resource of all exported telemetry.
+Set `OTEL_GO_DISABLED_RESOURCE_DETECTORS` to a comma-separated list of names to
+turn detectors off. By default, all of them run.
+
+| Name | Attributes |
+| --- | --- |
+| `process` | `process.pid`, `process.executable.name`, `process.executable.path`, `process.command_args`, `process.owner`, `process.runtime.name`, `process.runtime.version`, `process.runtime.description` |
+| `os` | `os.type`, `os.description` |
+| `container` | `container.id` |
+| `host` | `host.name` |
+
+To turn off a single attribute, use its key from the table as the name:
+
+```bash
+# On Kubernetes, host.name is the pod name by default. Leave it out, and do not
+# export the command line.
+OTEL_GO_DISABLED_RESOURCE_DETECTORS=host,process.command_args ./myapp
+```
+
+> [!WARNING]
+> `process.command_args` contains the full command line of the process,
+> including any password or token passed as an argument. Turn it off if your
+> application receives secrets that way.
+
+Except on Windows, `os.description` contains the hostname as well, as in the
+output of `uname -a`. If the hostname must not be exported at all, turn off both
+`host` and `os.description`.
+
+Names are matched case-insensitively, and spaces around them are ignored. An
+unknown name has no effect. The runtime logs a warning for it, but logging is
+off by default, so set `OTEL_LOG_LEVEL=warn` to check the list for typos.
+
+The variable does not affect the `telemetry.sdk.*` and `service.*` attributes,
+the [detectors registered by an instrumentation](instrument-guide.md#resource-detectors),
+or the attributes set in `OTEL_RESOURCE_ATTRIBUTES`. For example, a `host.name`
+set there is still exported when `host` is turned off.
+
 ## Goroutine-Local Storage (GLS) Limits
 
 The OTel SDK GLS fallback bounds its per-goroutine span chain and shared span end-state map via:

@@ -26,7 +26,8 @@ type detectorRegistry struct {
 //
 // The resource merges in this order, and a later source overrides an earlier
 // one for the same attribute key:
-//  1. The built-in detectors (telemetry SDK, service, process, OS, container, host).
+//  1. The built-in detectors (telemetry SDK, service, process, OS, container, host),
+//     except those that OTEL_GO_DISABLED_RESOURCE_DETECTORS turns off.
 //  2. The registered detectors, in registration order.
 //  3. The OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME environment variables.
 //

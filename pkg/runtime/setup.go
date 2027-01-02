@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -128,19 +129,16 @@ func logLevel() slog.Level {
 // WithTelemetrySDK stamps telemetry.sdk.name/language/version, which
 // resource.Default() includes but resource.New() does not unless asked.
 // WithService stamps service.name (unknown_service:<executable>) and
-// service.instance.id. Registered detectors run after the built-in ones.
+// service.instance.id. OTEL_GO_DISABLED_RESOURCE_DETECTORS turns off the other
+// built-in detectors. Registered detectors run after the built-in ones.
 // WithFromEnv stays last so OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES
 // still win.
 func newResource(ctx context.Context) *resource.Resource {
-	res, err := resource.New(ctx,
-		resource.WithTelemetrySDK(),
-		resource.WithService(),
-		resource.WithProcess(),
-		resource.WithOS(),
-		resource.WithContainer(),
-		resource.WithHost(),
-		resource.WithDetectors(resourceDetectors.seal()...),
-		resource.WithFromEnv())
+	res, err := resource.New(ctx, slices.Concat(
+		[]resource.Option{resource.WithTelemetrySDK(), resource.WithService()},
+		builtinResourceOptions(os.Getenv(disabledResourceDetectorsKey)),
+		[]resource.Option{resource.WithDetectors(resourceDetectors.seal()...), resource.WithFromEnv()},
+	)...)
 	if err != nil {
 		// resource.New returns what the detectors that did succeed found along
 		// with the error. One malformed OTEL_RESOURCE_ATTRIBUTES entry or one
