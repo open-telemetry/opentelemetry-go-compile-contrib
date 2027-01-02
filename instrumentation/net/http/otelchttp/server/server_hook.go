@@ -13,6 +13,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
@@ -83,6 +84,7 @@ type hookData struct {
 	span              trace.Span
 	start             time.Time
 	activeMetricAttrs attribute.Set
+	baggageScope      *runtime.BaggageScope
 }
 
 func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWriter, r *http.Request) {
@@ -155,6 +157,7 @@ func BeforeServeHTTP(ictx hook.HookContext, recv interface{}, w http.ResponseWri
 		span:              span,
 		start:             time.Now(),
 		activeMetricAttrs: activeMetricAttrs,
+		baggageScope:      runtime.BeginBaggageScope(baggage.FromContext(ctx)),
 	})
 }
 
@@ -192,6 +195,7 @@ func AfterServeHTTP(ictx hook.HookContext) {
 
 	span := data.span
 	defer span.End()
+	defer runtime.EndBaggageScope(data.baggageScope)
 
 	// Inner routers (nested ServeMux, Gin, Echo, Chi, Mux) resolve their
 	// route before any enclosing ServeMux finishes and record it on the
